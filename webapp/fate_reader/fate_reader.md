@@ -11773,31 +11773,47 @@ actually has. Nothing new is said; what changes is that each sentence arrives la
 | ------- | ------ |
 | Kết luận cung | the palace's own `summary` — the one carryable approved line |
 | Cơ chế nền | `synthesis_roles.base_structure` as the anchor (**named, with brightness**), then each `DOMAIN_CORE` firing's `user_summary_vi` projected into the palace's domain, then the mechanism that leaves behind |
-| Yếu tố hỗ trợ | `REINFORCES` relations, then the cát tinh resident in the cung |
-| Yếu tố gây áp lực / đối trọng | `LIMITS` relations, then the sát tinh resident in the cung |
-| Cách cơ chế này biểu hiện | the `TRANSFORMATION` / `EXPRESSION` / `TIMING` modifiers — Tứ Hóa, độ sáng, Tuần/Triệt, Tràng Sinh — plus `CHANGES_EXPRESSION` and `CONDITIONS` relations |
-| Bối cảnh ngoài cung | `architecture_synthesis.context_line` for this cung, plus `REDIRECTS` |
+| Yếu tố hỗ trợ | `REINFORCES` relations, the cát tinh resident in the cung, then each `SUPPORT`-role auxiliary star's own meaning (`aux_stars`) |
+| Yếu tố gây áp lực / đối trọng | `LIMITS` relations, the sát tinh resident in the cung, then each `PRESSURE`-role auxiliary star's own meaning |
+| Cách cơ chế này biểu hiện | the `TRANSFORMATION` / `EXPRESSION` / `TIMING` modifiers — Tứ Hóa, độ sáng, Tuần/Triệt, Tràng Sinh — plus `CHANGES_EXPRESSION` and `CONDITIONS` relations, then the `MODIFIER`-role auxiliary stars |
+| Bối cảnh ngoài cung | `architecture_synthesis.context_line` for this cung, plus `REDIRECTS`, plus the `CONTEXT_ONLY` stars stated as board facts |
 | Mâu thuẫn chính | `deep.tensions` that declared **both** sides, plus the axis tension this palace is half of |
 | Khi biểu hiện thuận / Khi mất cân bằng | `strengths` / `challenges`, capped at three |
 | Nói gọn | one composed sentence, which of two templates depending on whether a counterweight exists |
-| Cơ sở luận giải | the technical anchors, last, so terminology never leads |
+| Cơ sở luận giải | the technical anchors, then each spoken star's **boundaries**, then the two withheld notes — last, so terminology never leads |
+
+That order is the contract, and it is asserted rather than described: check 5 of
+`check_fate_reader_aux_stars.py` walks every block title on 96 palace bodies and fails if the ranks
+are not ascending. It is also exactly the order the brief asked for — **DOMAIN CORE → auxiliary
+support / pressure → Tứ Hóa & modifiers → external context → compositional synthesis**.
 
 ### Three decisions that were tempting to get wrong
 
-**A phụ tinh is named and is not given a meaning.** The brief asked for Thiên Khôi, Địa Kiếp,
-Kình Dương and their neighbours to be visible and grouped by the job they do, and they now are —
-grouped by the **cát / hung nature `star_traits` already publishes** and §0.3 already colours the
-board with. What this module refuses to do is attach a sentence of meaning to one of them, because
-**this ruleset has no approved meaning for any minor star**: `sources.py` carries placement rules
-saying *where* Thiên Khôi goes and nothing anywhere says what it does. Writing one here would be the
-presentation layer inventing doctrine. `TPL_MINOR_STAR_NOTE` says so on the page rather than leaving
-a reader to assume the omission is an oversight.
+**A phụ tinh is named, grouped by the job it does, and — since `aux_stars.py` — given a meaning.**
+This section used to say the opposite, and it was right at the time: the module named Thiên Khôi,
+Địa Kiếp and Kình Dương, sorted them into the cát/hung columns `star_traits` publishes, and printed
+`TPL_MINOR_STAR_NOTE` to say the ruleset had no meaning for any of them. That covered **78 of the
+engine's 90 auxiliary stars**. See [The auxiliary-star interpretation registry](#the-auxiliary-star-interpretation-registry-aux_starspy)
+below: the registry now holds one approved, already-projected meaning per star, and this module
+renders it exactly as it renders a rule's `user_summary_vi` — it chooses *where* the line goes and
+writes no astrology of its own. The note survives, reworded, and names only the stars still withheld,
+because a blanket disclaimer over stars that *do* carry a meaning tells the reader to discount the
+paragraph they just read.
+
+**A star's job is not its column.** `cát` and `hung` decide which side of the cell §0.3 draws a name
+on. They do not decide what the star does in a reading, and reading them as good and bad is the
+flattening the registry was asked to remove. `stars_by_role()` groups by the registry's declared
+role — Thiên Mã is cát and is a *modifier*, Thiên Diêu is hung and is a *modifier*, Thiên Thương is
+hung and is a *fact about the board* — while `named_stars()` keeps reading from the published nature,
+so the board and the body never disagree about a column. **No auxiliary role is a core role**, so a
+phụ tinh cannot reach the block that defines the domain; `selftest()` asserts that against
+`synthesis_roles.CORE_ROLES` and check 5 asserts it again on real charts.
 
 **A dimension may only be named by something that declared one.** A `REINFORCES` relation *is*
 "two factors declared the same dimension", so `TPL_SUPPORT_SYNTHESIS` may say the group reinforces
-that chiều. A star carries a nature and no dimension at all, so it gets `TPL_SUPPORT_NATURE`, which
-reports the classification and stops. The first draft used the dimension sentence for both and
-quietly asserted that Thiên Y reinforces *phong cách làm việc*, which nothing had said.
+that chiều. A star name carries a nature and no dimension, so it gets `TPL_SUPPORT_NATURE`, which
+reports the classification and stops. A star *meaning* carries dimensions of its own, declared in the
+registry, which is why it is allowed to say what it says.
 
 **The domain is the palace's, not the axis's.** `domain_projection` projects into one of **five
 axes**, which is right for an axis card and too coarse here — Phu Thê and Tử Tức are both `FAMILY`,
@@ -11818,6 +11834,190 @@ asserts both halves: a resident chính tinh is always named with its brightness,
 never names one.
 
 ### One factor set, one definition
+
+`product_synthesis.palace_firings()` is the rebuild of the missing resident `DOMAIN_CORE`, extracted
+out of `synthesize_palace` so both composers read the identical set. Two copies would put a
+structure in one section of the drill-down and not in the other — a bug that is invisible until
+somebody reads both.
+
+---
+
+## The auxiliary-star interpretation registry: `aux_stars.py`
+
+The engine places **110 star identities** on a natal board and, until this module, it had an approved
+meaning for **26** of them. The gap was not hidden — `palace_mechanism` printed a sentence saying so
+on almost every palace — but it was large, and it was the difference between a reading and an
+inventory.
+
+### What the engine actually places, asked of the engine
+
+The inventory is **derived from the placement code**, never re-typed. `tuvi._support_star_branches`,
+`tuvi._minor_star_branches` and the three ring lists are the single declaration; `SUPPORT_STAR_NAMES`
+and `MINOR_STAR_NAMES` are `tuple(...)` of a call to those functions with canonical arguments, and
+`tuvi.star_inventory()` publishes the result. That matters because a coverage audit against a
+hand-copied list proves nothing: it drifts the first time a star is added in one place and not the
+other, silently, in the direction that produces no error.
+
+| Kind | Count | Where it comes from |
+| ---- | ----- | ------------------- |
+| chính tinh | 14 | `_TU_VI_SERIES` + `_THIEN_PHU_SERIES` |
+| **phụ tinh — trợ / sát tinh** | **14** | `_support_star_branches` (Lộc Tồn … Thiên Mã) |
+| **phụ tinh — the rest** | **40** | `_minor_star_branches` (Đào Hoa … Đường Phù) |
+| **vòng Tràng Sinh** | **12** | `_TRANG_SINH` |
+| **vòng Thái Tuế** | **12** | `_THAI_TUE` |
+| **vòng Bác Sĩ** | **12** | `_BAC_SI` |
+| tứ hóa labels | 4 | `_HOA_LABEL` |
+| Tuần / Triệt | 2 | `_place_tuan_triet` |
+| **auxiliary total** | **90** | `tuvi.AUX_STAR_NAMES` |
+
+Lưu tinh (29 `L.` overlays for the viewing year) are the *same identities* on a different board and
+are out of scope here, as đại vận and lưu niên are.
+
+### Coverage, before and after
+
+| | before | after |
+| - | ------ | ----- |
+| auxiliary stars with an explicit interpretation status | **12 / 90 (13 %)** | **90 / 90 (100 %)** |
+| …carrying a readable meaning | 12 (the vòng Tràng Sinh, owned by `product_interpretation.TRANG_SINH_RULES`) | **81** — 69 written here, 12 still owned there |
+| …deliberately withheld, each with a stated reason | 0 (78 were simply absent) | **9** |
+
+Every one of the 90 carries exactly **one** of four statuses, and `audit()` computes them against
+`tuvi.star_inventory()` rather than against the registry's own keys — an audit that asks the registry
+what the registry covers can only ever answer 100 %.
+
+| Status | Count | Meaning |
+| ------ | ----- | ------- |
+| `INTERPRETABLE` | 81 | a meaning exists and may be read into a palace |
+| `CONTEXT_ONLY` | 4 | real and reportable, but a fact about the **board** rather than the person |
+| `SOURCE_PENDING` | 4 | the doctrine this ruleset names does not settle what it means |
+| `PRODUCT_DECISION_REQUIRED` | 1 | doctrine exists and the product declines to read it |
+
+### The nine that are withheld, and why
+
+| Star | Status | Why |
+| ---- | ------ | --- |
+| Thiên Thọ | `PRODUCT_DECISION_REQUIRED` | doctrine reads it as span of life. This product does not read span of life anywhere — `pi.FORBIDDEN_SUBJECTS` blocks the vocabulary outright — so the gap is a **decision**, and has to be visible as one rather than as a missing entry. |
+| Thiên Tài | `SOURCE_PENDING` | placed from cung Mệnh + year branch; the named Vietnamese sources do not agree on its content. |
+| Lưu Hà | `SOURCE_PENDING` | no settled reading in the named work. |
+| Đường Phù | `SOURCE_PENDING` | sources differ and none is locked. |
+| Đẩu Quân | `SOURCE_PENDING` | the **placement** is already a declared school split (`FR_AN_DAU_QUAN_v1.0` is `NEEDS_REVIEW`). Interpreting a star whose position is contested stacks one guess on another. |
+| Thiên Thương | `CONTEXT_ONLY` | placed at `(menh - 7) % 12`, so it lands on **Nô Bộc on every chart ever built**. |
+| Thiên Sứ | `CONTEXT_ONLY` | placed at `(menh - 5) % 12` — **Tật Ách on every chart**. |
+| Thiên La | `CONTEXT_ONLY` | nailed to Thìn. |
+| Địa Võng | `CONTEXT_ONLY` | nailed to Tuất. |
+
+**The last four are the finding, not the omission.** None of them can distinguish one chart from
+another, so a per-palace meaning for any of them would be a sentence that is true of everybody — the
+most expensive kind of wrong, because it reads as insight. They are named, explained as a property of
+the board (`TPL_AUX_BOARD_FACT`), and never given a personal reading.
+
+### One meaning, twelve palaces — the projection, not a corpus
+
+Ninety stars × twelve palaces is 1,080 paragraphs, and a corpus that size rots. So each star declares
+**one atomic core meaning written in the placeholder voice** ("lĩnh vực này…") plus the
+`product_interpretation` dimensions it speaks in, and the palace reading is derived in three steps:
+
+1. an **axis override** (`by_axis`) when the generic reading is genuinely wrong in that domain — or
+   `None`, which withholds it there;
+2. otherwise `domain_projection.substitute_noun`, which swaps the placeholder for the axis's own noun;
+3. either way, the palace's own frame noun from `product_synthesis.PALACE_FRAME` wraps it, so the
+   twelve cung differ even where two share an axis.
+
+`for_palace()` returns `None` — a real answer — for four separate reasons: the star is unregistered,
+its meaning is owned elsewhere, its status does not speak, or **this axis declines it**, either
+explicitly or because every dimension it speaks in is one the axis contract excludes. That last is
+what keeps Đào Hoa out of a health reading without keeping it out of the registry, and the palace
+body says so with `TPL_AUX_NOT_IN_DOMAIN` rather than falling silent.
+
+The two kinds of silence are kept apart deliberately, and the wording is the whole point: *withheld*
+means the registry has no meaning for the star; *not in domain* means it has one and this palace
+declines it. Reporting them as one number would tell a reader "we know nothing about Văn Xương" when
+what is true is "we know what Văn Xương means and it says nothing about health".
+
+Địa Kiếp, read across the five palaces the brief named:
+
+| Cung | Reading |
+| ---- | ------- |
+| Mệnh | Đời sống bên trong có chỗ hao: phần công sức bỏ ra hay rơi rớt trên đường trước khi tới đích |
+| Quan Lộc | Công việc có chỗ hao: phần công sức bỏ ra hay rơi rớt trên đường trước khi tới đích |
+| Tài Bạch | Tài chính có chỗ rò: phần làm ra hao bớt trên đường, và chỗ hao thường không nằm ở khoản lớn |
+| Phu Thê | Quan hệ gần tốn phần vun đắp: công bỏ ra hay rơi rớt trước khi thành cái người kia nhận được |
+| Tật Ách | Nền sức khỏe hao trước khi thấy: sức đi mất trên đường chứ không mất ở đích |
+
+### Both sides, always
+
+`AuxStar.__post_init__` refuses an `INTERPRETABLE` star that declares only `favourable` or only
+`difficult`. A benefic with no cost and a malefic with no use are the same error, and the registry
+cannot hold one even transiently. The rendered pair is one sentence (`TPL_AUX_BOTH_SIDES`) rather
+than two blocks, so a caller cannot render the half it liked.
+
+### Boundaries are data, and they are rendered
+
+Every interpretable star declares the inferences it does **not** license, and they reach the page in
+`Cơ sở luận giải`. A boundary a reader never sees is a boundary the reader supplies themselves,
+wrongly. The four the brief named, verbatim from the registry:
+
+- *Phục Binh nói về phần chưa lộ ra của hoàn cảnh, không suy ra việc bị phản bội.*
+- *Địa Kiếp là điều kiện hao hụt của cách biểu hiện, không suy ra một biến cố sụp đổ đã định trước.*
+- *Đào Hoa nói về sức hút và mức được chú ý, không suy ra một sự việc tình cảm nào.*
+- *Thiên Mã nói về nhu cầu dịch chuyển và mức ưa đổi, không suy ra việc xuất ngoại hay chuyển chỗ ở.*
+
+Note what they may not say. `pi.FORBIDDEN_SUBJECTS` blocks *phá sản*, *ly hôn* and *chẩn đoán* **even
+inside a denial** — the list is blunt on purpose, and `sources.py` explains why — so a boundary has to
+be phrased around the banned noun rather than negating it. `pi.FORBIDDEN_ABSOLUTES` blocks *chắc
+chắn*, so the boundaries say "không suy ra" rather than "không chắc chắn". Both are enforced at
+construction.
+
+### Provenance: two fields, because they are two questions
+
+`doctrine` says whether the star's **semantic field** is settled in the classical Vietnamese material
+this ruleset names (`DOCTRINE_COMMON` 86 / `DOCTRINE_CONTESTED` 3 / `DOCTRINE_NONE` 1). `authority`
+says who wrote the **sentence**, and for every star here that is `PRODUCT_INTERPRETATION`: this app
+reduced the doctrine to a dimension vocabulary and phrased it.
+
+**Nothing in this file is source-locked, and `provenance_audit()["sourceLocked"]` is asserted to be
+`0`.** Two independent reasons, and either alone is sufficient: the placement records in `sources.py`
+are all `SOURCE_PENDING` (the work is named, the page is not), and a placement source may never
+license interpretation at all — `sources.assert_scope` raises `ScopeViolation` for exactly that
+category error. Each speaking star still cites the engine placement record it stands on, so the
+provenance chain is *where the star goes* → locked to a named work, pending a page; *what it means* →
+this product, saying so.
+
+### What it may not do
+
+**No pairwise interaction rules were added — zero.** A rendered line names one star and speaks about
+the palace's domain. It never says one star acts on another, and
+`check_fate_reader_aux_stars.py` proves it by running **2,475 rendered lines** through
+`causal_guard.claims(..., strict=True)`, the mode reserved for copy this codebase writes itself. The
+distinction `causal_guard` exists to hold — compositional synthesis is free, doctrinal interaction
+needs a named rule — is untouched.
+
+That check earned its keep immediately. The first build rendered boundaries under the heading
+**"Giới hạn luận giải"**, and `giải` is a `RESOLVES` verb; a boundary sentence already contains two
+things the guard reads as factors — the star's own name, and the stage **Suy** hiding inside the
+phrase *không suy ra* — so all **375** rendered boundaries became causal claims in strict mode while
+the registry's own self-test, which did not know the heading, reported clean. The stem is now "Giới
+hạn của cách đọc này", and the causal scan lives in `palace_mechanism.selftest()`, where the
+templates are, rather than in the registry: a meaning is safe or unsafe **as rendered**, and the stem
+is part of what is rendered.
+
+### Verifying it
+
+```powershell
+cd webapp
+python tools\check_fate_reader_aux_stars.py
+```
+
+Seven groups: coverage against the engine's inventory, provenance, projection across all twelve cung,
+the causal guard, palace bodies on **8 charts × 12 cung** (12 of them vô chính diệu), role/column
+agreement, and the "no star reads identically on two different axes" test. `aux_stars.selftest()` and
+`palace_mechanism.selftest()` both run inside it, so the check suite is one command. The 60-chart
+`check_fate_reader_reading_v2.py` sweep — including check 48, the semantic-drift test that every
+collapsed sentence is approved text or a declared template — passes 87/87 with the registry live.
+
+---
+
+## One factor set, one definition
 
 `product_synthesis.palace_firings()` is the rebuild of the missing resident `DOMAIN_CORE`, extracted
 out of `synthesize_palace` so both composers read the identical set. Two copies would put a

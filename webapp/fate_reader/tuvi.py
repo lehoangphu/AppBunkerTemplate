@@ -1539,23 +1539,35 @@ def _sexagenary_index(can: int, chi: int) -> int:
     return 0
 
 
+# The two chính tinh series, as data. Lifted out of the placement loop so the *names* have one
+# declaration that both the engine and :mod:`fate_reader.aux_stars` read — an inventory that copies
+# the list instead of deriving it is an inventory that can be right today and wrong after one edit,
+# and there is no way to notice.
+_TU_VI_SERIES: tuple[tuple[str, int], ...] = (
+    ("Tử Vi", 0), ("Thiên Cơ", -1), ("Thái Dương", -3), ("Vũ Khúc", -4),
+    ("Thiên Đồng", -5), ("Liêm Trinh", -8),
+)
+_THIEN_PHU_SERIES: tuple[tuple[str, int], ...] = (
+    ("Thiên Phủ", 0), ("Thái Âm", 1), ("Tham Lang", 2), ("Cự Môn", 3),
+    ("Thiên Tướng", 4), ("Thiên Lương", 5), ("Thất Sát", 6), ("Phá Quân", 10),
+)
+
+#: The fourteen, in placement order.
+MAJOR_STAR_NAMES: tuple[str, ...] = tuple(
+    name for name, _offset in _TU_VI_SERIES + _THIEN_PHU_SERIES)
+
+
 def _place_major_stars(ordered: list[Palace], cuc: int, day: int) -> None:
     tu_vi = _place_tu_vi(cuc, day)
     thien_phu = (4 - tu_vi) % 12
 
     # Tử Vi series, counter-clockwise from Tử Vi.
-    for name, offset in [
-        ("Tử Vi", 0), ("Thiên Cơ", -1), ("Thái Dương", -3), ("Vũ Khúc", -4),
-        ("Thiên Đồng", -5), ("Liêm Trinh", -8),
-    ]:
+    for name, offset in _TU_VI_SERIES:
         branch = (tu_vi + offset) % 12
         _add_star(ordered, branch, name, "chính", _brightness(name, branch))
 
     # Thiên Phủ series, clockwise from Thiên Phủ.
-    for name, offset in [
-        ("Thiên Phủ", 0), ("Thái Âm", 1), ("Tham Lang", 2), ("Cự Môn", 3),
-        ("Thiên Tướng", 4), ("Thiên Lương", 5), ("Thất Sát", 6), ("Phá Quân", 10),
-    ]:
+    for name, offset in _THIEN_PHU_SERIES:
         branch = (thien_phu + offset) % 12
         _add_star(ordered, branch, name, "chính", _brightness(name, branch))
 
@@ -1565,6 +1577,50 @@ def _life_forward(year_can: int, gender: str) -> bool:
     yang_year = year_can % 2 == 0
     male = gender.strip().lower() in ("nam", "male", "m")
     return (yang_year and male) or (not yang_year and not male)
+
+
+def _support_star_branches(
+    year_can: int,
+    year_chi: int,
+    hour_branch: int,
+    month: int,
+    gender: str,
+) -> dict[str, int]:
+    """``name -> branch`` for the trợ / sát tinh, in placement order.
+
+    Split out of :func:`_place_support_stars` so the *names* are derivable without running a chart.
+    Insertion order is the placement order and is load-bearing: a palace lists its stars in the order
+    they were added, so re-ordering this dict re-orders the board.
+    """
+    loc_ton = _LOC_TON[year_can]
+    khoi, viet = _KHOI_VIET[year_can]
+    # Hỏa Tinh / Linh Tinh: from the tam-hợp khởi points, counted by the birth hour in the life
+    # direction — Dương Nam / Âm Nữ count Hỏa thuận and Linh nghịch, Âm Nam / Dương Nữ the reverse.
+    hoa_start, linh_start = _HOA_LINH_START[year_chi]
+    hoa_step = 1 if _life_forward(year_can, gender) else -1
+    return {
+        "Lộc Tồn": loc_ton,
+        "Kình Dương": (loc_ton + 1) % 12,
+        "Đà La": (loc_ton - 1) % 12,
+        "Văn Xương": (10 - hour_branch) % 12,
+        "Văn Khúc": (4 + hour_branch) % 12,
+        "Tả Phụ": (3 + month) % 12,
+        "Hữu Bật": (11 - month) % 12,
+        "Thiên Khôi": khoi,
+        "Thiên Việt": viet,
+        # Địa Không / Địa Kiếp: from Hợi, Kiếp thuận and Không nghịch by the birth hour.
+        "Địa Kiếp": (11 + hour_branch) % 12,
+        "Địa Không": (11 - hour_branch) % 12,
+        "Hỏa Tinh": (hoa_start + hoa_step * hour_branch) % 12,
+        "Linh Tinh": (linh_start - hoa_step * hour_branch) % 12,
+        # Thiên Mã: fixed on a tứ-Sinh branch by the year branch's tam hợp.
+        "Thiên Mã": _THIEN_MA[year_chi % 4],
+    }
+
+
+#: The fourteen trợ / sát tinh, in placement order. Derived from the placement function itself with
+#: canonical arguments, so it cannot drift from what the engine actually places.
+SUPPORT_STAR_NAMES: tuple[str, ...] = tuple(_support_star_branches(0, 0, 0, 1, "nam"))
 
 
 def _place_support_stars(
@@ -1579,37 +1635,12 @@ def _place_support_stars(
     cuc: int,
     gender: str,
 ) -> None:
-    loc_ton = _LOC_TON[year_can]
-    _add_star(ordered, loc_ton, "Lộc Tồn")
-    _add_star(ordered, (loc_ton + 1) % 12, "Kình Dương")
-    _add_star(ordered, (loc_ton - 1) % 12, "Đà La")
-
-    _add_star(ordered, (10 - hour_branch) % 12, "Văn Xương")
-    _add_star(ordered, (4 + hour_branch) % 12, "Văn Khúc")
-
-    _add_star(ordered, (3 + month) % 12, "Tả Phụ")
-    _add_star(ordered, (11 - month) % 12, "Hữu Bật")
-
-    khoi, viet = _KHOI_VIET[year_can]
-    _add_star(ordered, khoi, "Thiên Khôi")
-    _add_star(ordered, viet, "Thiên Việt")
-
-    # Địa Không / Địa Kiếp: from Hợi, Kiếp thuận and Không nghịch by the birth hour.
-    _add_star(ordered, (11 + hour_branch) % 12, "Địa Kiếp")
-    _add_star(ordered, (11 - hour_branch) % 12, "Địa Không")
-
-    # Hỏa Tinh / Linh Tinh: from the tam-hợp khởi points, counted by the birth hour in the life
-    # direction — Dương Nam / Âm Nữ count Hỏa thuận and Linh nghịch, Âm Nam / Dương Nữ the reverse.
-    hoa_start, linh_start = _HOA_LINH_START[year_chi]
-    hoa_step = 1 if _life_forward(year_can, gender) else -1
-    _add_star(ordered, (hoa_start + hoa_step * hour_branch) % 12, "Hỏa Tinh")
-    _add_star(ordered, (linh_start - hoa_step * hour_branch) % 12, "Linh Tinh")
-
-    # Thiên Mã: fixed on a tứ-Sinh branch by the year branch's tam hợp.
-    _add_star(ordered, _THIEN_MA[year_chi % 4], "Thiên Mã")
+    for name, branch in _support_star_branches(year_can, year_chi, hour_branch, month,
+                                               gender).items():
+        _add_star(ordered, branch, name)
 
     _place_minor_stars(ordered, year_can, year_chi, hour_branch, month, day, menh, than)
-    _place_vong_stars(ordered, year_can, year_chi, cuc, loc_ton, gender)
+    _place_vong_stars(ordered, year_can, year_chi, cuc, _LOC_TON[year_can], gender)
     _place_tuan_triet(ordered, year_can, year_chi)
 
     # Tứ Hóa attach to whichever palace holds their target star.
@@ -1618,8 +1649,7 @@ def _place_support_stars(
             _add_star(ordered, hoa["branch"], f"{hoa['label']} ({hoa['star']})", "hóa")
 
 
-def _place_minor_stars(
-    ordered: list[Palace],
+def _minor_star_branches(
     year_can: int,
     year_chi: int,
     hour_branch: int,
@@ -1627,8 +1657,8 @@ def _place_minor_stars(
     day: int,
     menh: int,
     than: int,
-) -> None:
-    """The full set of phụ tinh a complete chart carries, beyond the headline trợ/sát tinh.
+) -> dict[str, int]:
+    """``name -> branch`` for the full set of phụ tinh, in placement order.
 
     Every rule here is the classical "an sao" placement and is cross-checked against a tuvi.vn
     reference chart (Đinh Mão, giờ Tỵ, âm nữ) — Đào Hoa, Hồng Loan, Thiên Khốc/Hư/Hình/Diêu, Tam
@@ -1641,8 +1671,9 @@ def _place_minor_stars(
     van_khuc = (4 + hour_branch) % 12
     ta_phu = (3 + month) % 12
     huu_bat = (11 - month) % 12
+    loc_ton = _LOC_TON[year_can]
 
-    stars = {
+    return {
         "Đào Hoa": _TAM_HOP_DAO_HOA[year_chi],
         "Hồng Loan": (3 - year_chi) % 12,
         "Thiên Hỷ": (9 - year_chi) % 12,
@@ -1682,12 +1713,27 @@ def _place_minor_stars(
         # Thiên Thương always sits on Nô Bộc, Thiên Sứ on Tật Ách (fixed offsets from Mệnh).
         "Thiên Thương": (menh - 7) % 12,
         "Thiên Sứ": (menh - 5) % 12,
+        "Quốc Ấn": (loc_ton + 8) % 12,
+        "Đường Phù": (loc_ton + 5) % 12,
     }
-    loc_ton = _LOC_TON[year_can]
-    stars["Quốc Ấn"] = (loc_ton + 8) % 12
-    stars["Đường Phù"] = (loc_ton + 5) % 12
 
-    for name, branch in stars.items():
+
+#: Every phụ tinh beyond the headline trợ / sát tinh, in placement order.
+MINOR_STAR_NAMES: tuple[str, ...] = tuple(_minor_star_branches(0, 0, 0, 1, 1, 0, 0))
+
+
+def _place_minor_stars(
+    ordered: list[Palace],
+    year_can: int,
+    year_chi: int,
+    hour_branch: int,
+    month: int,
+    day: int,
+    menh: int,
+    than: int,
+) -> None:
+    for name, branch in _minor_star_branches(year_can, year_chi, hour_branch, month, day,
+                                             menh, than).items():
         _add_star(ordered, branch, name)
 
 
@@ -1784,6 +1830,75 @@ def _place_tuan_triet(ordered: list[Palace], year_can: int, year_chi: int) -> No
         _add_star(ordered, b, "Tuần", "tuần")
     for b in _TRIET[year_can]:
         _add_star(ordered, b, "Triệt", "triệt")
+
+
+# --- The canonical star universe -------------------------------------------------------------------
+#
+# Everything below is *derived* from the placement code above, never re-typed. That is the whole
+# point: :mod:`fate_reader.aux_stars` has to be able to prove it covers every auxiliary star this
+# engine really places, and a coverage audit against a hand-copied list proves nothing — it drifts
+# silently the first time a star is added here and not there, which is exactly the direction that
+# produces no error and no missing output.
+
+#: The twelve vòng Tràng Sinh stages, in cycle order.
+TRANG_SINH_NAMES: tuple[str, ...] = tuple(_TRANG_SINH)
+#: The twelve vòng Thái Tuế stars, in cycle order.
+THAI_TUE_NAMES: tuple[str, ...] = tuple(_THAI_TUE)
+#: The twelve vòng Bác Sĩ stars, in cycle order.
+BAC_SI_NAMES: tuple[str, ...] = tuple(_BAC_SI)
+#: The two voids. Drawn as bars rather than stars, and never auxiliary stars.
+VOID_NAMES: tuple[str, ...] = ("Tuần", "Triệt")
+#: The four tứ hóa labels. A hóa reaches a palace as ``Hóa Lộc (Thái Âm)``; the label is the identity.
+HOA_NAMES: tuple[str, ...] = tuple(_HOA_LABEL)
+
+GROUP_TRO_SAT = "TRO_SAT_TINH"
+GROUP_PHU_TINH = "PHU_TINH"
+GROUP_VONG_TRANG_SINH = "VONG_TRANG_SINH"
+GROUP_VONG_THAI_TUE = "VONG_THAI_TUE"
+GROUP_VONG_BAC_SI = "VONG_BAC_SI"
+
+#: Every **auxiliary** star the natal board carries, grouped by the placement family that puts it
+#: there. "Auxiliary" here means exactly what it means on the board: not one of the fourteen chính
+#: tinh, not a tứ hóa label, not a void bar, and not a lưu (viewing-year) overlay.
+AUX_STAR_GROUPS: dict[str, tuple[str, ...]] = {
+    GROUP_TRO_SAT: SUPPORT_STAR_NAMES,
+    GROUP_PHU_TINH: MINOR_STAR_NAMES,
+    GROUP_VONG_TRANG_SINH: TRANG_SINH_NAMES,
+    GROUP_VONG_THAI_TUE: THAI_TUE_NAMES,
+    GROUP_VONG_BAC_SI: BAC_SI_NAMES,
+}
+
+#: Flat, ordered, and the number the coverage audit counts against.
+AUX_STAR_NAMES: tuple[str, ...] = tuple(
+    name for group in AUX_STAR_GROUPS.values() for name in group)
+
+#: ``star name -> group id``.
+AUX_STAR_GROUP_OF: dict[str, str] = {
+    name: group_id for group_id, names in AUX_STAR_GROUPS.items() for name in names}
+
+
+def star_inventory() -> dict:
+    """The engine's own answer to "which stars do you place, and how many of each kind?".
+
+    Read by :mod:`fate_reader.aux_stars` and by the check tool, so the inventory a report quotes is
+    the engine's, not a description of it.
+    """
+    return {
+        "major": list(MAJOR_STAR_NAMES),
+        "auxiliary": list(AUX_STAR_NAMES),
+        "auxiliaryGroups": {group: list(names) for group, names in AUX_STAR_GROUPS.items()},
+        "hoa": list(HOA_NAMES),
+        "voids": list(VOID_NAMES),
+        "counts": {
+            "major": len(MAJOR_STAR_NAMES),
+            "auxiliary": len(AUX_STAR_NAMES),
+            "hoa": len(HOA_NAMES),
+            "voids": len(VOID_NAMES),
+            "total": len(MAJOR_STAR_NAMES) + len(AUX_STAR_NAMES) + len(HOA_NAMES)
+                     + len(VOID_NAMES),
+            **{group: len(names) for group, names in AUX_STAR_GROUPS.items()},
+        },
+    }
 
 
 def _build_dai_van(
