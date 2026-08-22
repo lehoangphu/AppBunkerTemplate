@@ -479,14 +479,23 @@ per-app login.
   `GET /auth/me` (JSON `{enabled, authenticated, user}` for client-side use). `_safe_next()` allows
   only same-site relative paths, so `next` can never be an open redirect.
 - **Native apps sign in through `POST /auth/native`.** Google refuses to run its OAuth inside an
-  embedded WebView (`disallowed_useragent`), so the AppBunker Android app (`mobileapp/appbunker/`)
-  cannot use `/auth/login`. It signs in natively, then posts the resulting Google **ID token** here.
-  `native()` verifies it via Google's tokeninfo endpoint — audience must equal `GOOGLE_CLIENT_ID`
-  (the native client requests the token with the web client id as its server client id, so there is
-  **no new secret and no new env var**), issuer must be Google, an unverified email is rejected —
-  then sets exactly the same `session["user"]` the web callback does. The app's WebView shares that
-  one cookie, so the whole site is signed in. Returns `503` when Google is unconfigured, like the
-  rest of `/auth/*`.
+  embedded WebView (`disallowed_useragent`), so neither the AppBunker Android app
+  (`mobileapp/appbunker/`) nor the Timer iOS app (`mobileapp/timer/`) can use `/auth/login`. Each
+  signs in natively, then posts the resulting Google **ID token** here. `native()` verifies it via
+  Google's tokeninfo endpoint — issuer must be Google, an unverified email is rejected, and the
+  audience must be **one of this project's own OAuth client ids** — then sets exactly the same
+  `session["user"]` the web callback does. The app's WebView shares that one cookie, so the whole
+  site is signed in. Returns `503` when Google is unconfigured, like the rest of `/auth/*`.
+- **The audience is a set, and that is not a loosening.** An ID token's `aud` names the client the
+  sign-in was configured against, and the platforms disagree: Android's Credential Manager addresses
+  it to the **web** client (`GOOGLE_CLIENT_ID`), while an iOS build addresses it to the web client
+  when a `serverClientID` is set and to its **own** client otherwise. Google's documented rule is to
+  check `aud` is "one of your app's client ids", which is what `auth._native_audiences()` does —
+  `GOOGLE_CLIENT_ID` plus the optional `GOOGLE_IOS_CLIENT_ID`. Both are clients of the same Google
+  Cloud project, so a token addressed to either was still issued to us; anybody else's client is
+  still refused, and that refusal is the property the check exists for. Neither is a secret — a
+  client id is public, and an iOS client has no secret at all. Leaving `GOOGLE_IOS_CLIENT_ID` unset
+  changes nothing for the web and Android flows.
 - **Templates see the user everywhere.** `auth.init_app` registers a context processor exposing
   `current_user` (the dict or `None`) and `auth_enabled` (bool), so any template can react to sign-in.
 - **Session cookie config.** `init_app` sets `app.secret_key` from `FLASK_SECRET_KEY` (random
@@ -501,7 +510,8 @@ per-app login.
   every app loads exactly as before. Sign-in is purely additive — nothing else depends on it, and the
   existing anonymous per-app `listenerId` identity is untouched.
 - **Configuration.** Uses `Authlib` (OIDC discovery) + `requests`. Env vars `GOOGLE_CLIENT_ID`,
-  `GOOGLE_CLIENT_SECRET`, `FLASK_SECRET_KEY` — set in the repo-root `.env`, the machine's golden
+  `GOOGLE_CLIENT_SECRET`, `FLASK_SECRET_KEY` — plus the optional `GOOGLE_IOS_CLIENT_ID` for the iOS
+  shell — set in the repo-root `.env`, the machine's golden
   env file (see [The golden env file](#the-golden-env-file)), and on the
   App Service. In Google Cloud Console the OAuth client must register a redirect URI **per host and
   port** it runs on: `http://localhost:{8000,9002,9003}/auth/callback` for dev and

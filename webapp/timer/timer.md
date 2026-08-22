@@ -364,6 +364,15 @@ and on any tap while a chain is speaking, because iOS *interrupts* the context r
 suspending it — see [On an iPhone, "play it" is not enough](#on-an-iphone-play-it-is-not-enough--and-this-is-what-made-the-app-silent-there).
 A screen wake lock is requested while running and released on pause, finish or reset.
 
+**The same intent is also sent to a native shell when one is hosting the page.**
+`acquireWakeLock`/`releaseWakeLock` post `{type: "wakeLock", on}` to the
+`window.webkit.messageHandlers.timerNative` handler if it exists. This is not a duplicate of the
+Web API — it is the only thing that works inside the iOS app, where the Screen Wake Lock API is not
+available at all and `navigator.wakeLock` is `undefined`, so the branch above returns immediately and
+the screen would sleep part-way through a countdown. The shell holds `isIdleTimerDisabled` instead.
+The handler is absent in every browser, so the call is a no-op on the web and the page never depends
+on a shell being there. See [`mobileapp/timer`](../../mobileapp/timer).
+
 `navigator.vibrate` is fired alongside each sound, with its own pattern — and **not at all** for
 `none`, because a "silent" timer that buzzes is not silent.
 

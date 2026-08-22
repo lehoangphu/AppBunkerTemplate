@@ -1,0 +1,68 @@
+name: Timer
+options:
+  bundleIdPrefix: org.appbunker
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    from: 7.1.0
+
+targets:
+  Timer:
+    type: application
+    platform: iOS
+    sources:
+      - path: Timer
+    dependencies:
+      - package: GoogleSignIn
+        product: GoogleSignIn
+    # The client ids and the site URL are build settings, not source, so a fork can point the app at
+    # another Google project or a local server without editing Swift. See Config.xcconfig.example.
+    configFiles:
+      Debug: Config.xcconfig
+      Release: Config.xcconfig
+    info:
+      path: Timer/Info.plist
+      properties:
+        CFBundleDisplayName: Timer
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Without this manifest iOS never creates a scene, so SceneDelegate is never asked for a
+        # window and the app launches to a black screen. The delegate class itself is chosen in
+        # code (AppDelegate.configurationForConnecting), so only the storyboard-free shell is here.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default
+        # A chain that ends while the app is backgrounded still has to ring, and the bell is played
+        # by the page. Without this the audio session is suspended the moment the app leaves the
+        # foreground and the timer finishes silently.
+        UIBackgroundModes:
+          - audio
+        # Google Sign-In returns to the app through this scheme. It must equal the REVERSED_CLIENT_ID
+        # of the iOS OAuth client — GOOGLE_IOS_CLIENT_ID with its dot-separated components reversed —
+        # which is why it comes from the xcconfig rather than being hardcoded.
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLSchemes:
+              - $(GOOGLE_IOS_REVERSED_CLIENT_ID)
+        GIDClientID: $(GOOGLE_IOS_CLIENT_ID)
+        GIDServerClientID: $(GOOGLE_WEB_CLIENT_ID)
+        TimerBaseURL: $(TIMER_BASE_URL)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.appbunker.timer
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"

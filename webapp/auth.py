@@ -54,6 +54,42 @@ def is_configured() -> bool:
     return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
 
 
+def _native_audiences() -> set[str]:
+    """Every OAuth client id a native app's ID token may legitimately be addressed to.
+
+    Google's own guidance is to check that ``aud`` is **one of your app's client ids** (plural), and
+    the reason is that the platforms do not agree on which one they use:
+
+    * **Android** (Credential Manager, ``setServerClientId``) addresses the token to the **web**
+      client, which is why ``GOOGLE_CLIENT_ID`` alone was enough while AppBunker was the only
+      native app.
+    * **iOS** (``GIDSignIn``) addresses it to whichever client the sign-in was configured against:
+      with a ``serverClientID`` set it is the web client, and without one it is the **iOS** client.
+
+    So the audience an iOS build presents depends on its own configuration, and a backend pinned to
+    a single id fails whenever that configuration differs from what it assumed — as a 401 that reads
+    like a bad credential and is really a mismatched audience.
+
+    Accepting a *set* is therefore the documented rule rather than a loosening of it. Every entry is
+    a client of this same Google Cloud project, so a token addressed to any of them was still issued
+    to us; a token minted for somebody else's client is still refused, and that refusal is the whole
+    point of the check — it is what stops a token obtained by an unrelated app being replayed here
+    to mint a session.
+    """
+    return {
+        value for value in (
+            os.environ.get("GOOGLE_CLIENT_ID"),
+            os.environ.get("GOOGLE_IOS_CLIENT_ID"),
+        ) if value
+    }
+    return {
+        value for value in (
+            os.environ.get("GOOGLE_CLIENT_ID"),
+            os.environ.get("GOOGLE_IOS_CLIENT_ID"),
+        ) if value
+    }
+
+
 def current_user() -> dict | None:
     """The signed-in user (``sub``/``email``/``name``/``picture``) or ``None``."""
     return session.get(_SESSION_KEY)
@@ -155,10 +191,13 @@ def _verify_google_id_token(token: str) -> dict | None:
 
     Used by the native-app login. We ask Google's tokeninfo endpoint to validate the signature and
     expiry (so we never ship Google's public keys), then enforce the two claims that make the token
-    *ours*: the audience must be this site's OAuth client, and the issuer must be Google. An
-    unverified email is rejected so a spoofed address can never seed a session.
+    *ours*: the audience must be one of this project's OAuth clients (:func:`_native_audiences` — the
+    web client for Android, the iOS client for iOS), and the issuer must be Google. An unverified
+    email is rejected so a spoofed address can never seed a session.
     """
-    client_id = os.environ.get("GOOGLE_CLIENT_ID")
+    audiences = _native_audiences()
+    if not audiences:
+        return None
     try:
         resp = requests.get(_GOOGLE_TOKENINFO_URL, params={"id_token": token}, timeout=10)
     except requests.RequestException:
@@ -170,7 +209,7 @@ def _verify_google_id_token(token: str) -> dict | None:
         info = resp.json()
     except ValueError:
         return None
-    if info.get("aud") != client_id:
+    if info.get("aud") not in audiences:
         return None
     if info.get("iss") not in _GOOGLE_ISSUERS:
         return None
@@ -189,9 +228,12 @@ def native():
     disallowed user agent — so the ``/auth/login`` dance can never complete there. The native app
     instead signs in with Google natively, obtains an OpenID Connect ID token, and posts it here. We
     verify it and set exactly the same ``session["user"]`` the web callback sets, so the app's WebView
-    shares one signed-in session with the rest of the site. The audience it must match is the very
-    same ``GOOGLE_CLIENT_ID`` the web flow uses (the native client requests the token with this as its
-    server client id), so there is no new secret and no new env var.
+    shares one signed-in session with the rest of the site.
+
+    The audience it must match is any of this project's own OAuth clients — the web
+    ``GOOGLE_CLIENT_ID`` and, when a native build is configured against its own client instead,
+    ``GOOGLE_IOS_CLIENT_ID``. See :func:`_native_audiences` for why that is a set rather than one
+    value. Neither adds a secret: a client id is public by construction.
     """
     if not is_configured():
         return jsonify(error="Google sign-in is not configured"), 503
