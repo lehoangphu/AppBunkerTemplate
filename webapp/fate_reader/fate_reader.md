@@ -12270,6 +12270,36 @@ blocked by source policy at all — `tuvi._BRIGHTNESS` holds the 14 chính tinh 
 miếu/hãm data for a phụ tinh to be conditioned on, and the current consequence is an *over*-claim
 (§6.1), not a withheld reading.
 
+### The four layers, and the one line that contradicted the chart
+
+[`docs/four_layer_audit.md`](./docs/four_layer_audit.md) maps the app onto FACT → KNOWLEDGE →
+REASONING → PRESENTATION and asks whether Layer 3 is locked too tight. It is not: **63 product rules
+cover the whole product with no combination table at all** — no 14×12 star×palace, no 90×12
+aux×palace, no star×hóa. `synthesis_roles.domain_core_firings` rebuilds the approved
+`PR_STAR_AT_MENH_*` rule as the resident `DOMAIN_CORE` of *any* palace and `domain_projection` casts
+it into that palace's axis, which is Layer 3 projecting a premise rather than a table enumerating
+one. Seven of the eight cases audited were already correct, and `architecture_synthesis.py:42-50`
+forbids deriving meaning from a star-family name in exactly the two examples anyone would try.
+
+What the audit did find is sharper than a missing permission: `Firing.state_vi` hard-coded
+`"{subject} thủ Mệnh."` for `SCOPE_STAR_AT_MENH` and never read `self.palace`. Since
+`domain_core_firings` mints precisely that scope at other palaces, every rebuilt core announced
+itself as sitting at Mệnh — **13 of 13 on one chart, 38 of 38 across three**, on a chart whose Mệnh
+held a different star entirely. That is not a Layer 4 embellishment, it is a Layer 1 statement
+contradicting the chart it describes. Nothing rendered it yet, which is exactly why it was worth
+fixing at the source rather than in the consumer that would eventually have shipped it. The property
+now reads `self.palace`, reusing the repo's existing `"… tại cung {palace}"` phrasing, and the drift
+is provably zero: `evaluate()` only ever fires that scope at Mệnh, so every firing that reaches
+`claims.py` takes the old branch and the product-claim fingerprints are byte-identical across three
+charts.
+
+One finding is deliberately left for a product decision — brightness fires at **Mệnh only (1 of
+14)** even though every resident chính tinh carries a độ sáng and all three `PR_BRIGHTNESS_*` rules
+are `ACTIVE`. Both premises are present and the composition is simply never formed, so Layer 3 is
+genuinely under-permitted there; but granting it adds a modifier line at thirteen palaces on every
+chart, and making the app say more is not what that audit was for. §5 of the audit records the exact
+mechanism and the minimal patch.
+
 ---
 
 ## One factor set, one definition

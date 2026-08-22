@@ -1571,10 +1571,28 @@ class Firing:
         xét" and ``PR_BRIGHTNESS_STRONG_v1`` says "Mức sáng: Miếu/Vượng/Đắc" — and printing that to a
         reader tells them a modifier applies while withholding *what it applies to*, which is the
         only part they needed.
+
+        ``SCOPE_STAR_AT_MENH`` is the one scope whose state line names a **palace**, and the rule id
+        is the reason it has to be computed rather than asserted. :func:`product_interpretation.
+        evaluate` only ever fires those rules at Mệnh, but they are the atomic meaning of the star,
+        so :func:`fate_reader.synthesis_roles.domain_core_firings` legitimately rebuilds the same
+        approved rule as the resident ``DOMAIN_CORE`` of *any* palace — Layer 3 projecting a premise,
+        not inventing one. A state line hard-coded to "thủ Mệnh" then contradicted the chart it was
+        describing: measured on one chart, **13 of 13** rebuilt cores announced "… thủ Mệnh" while
+        sitting at Huynh Đệ, Phu Thê, Tài Bạch, Quan Lộc and the rest.
+
+        Nothing rendered it yet, which is exactly why it is worth fixing here rather than in the
+        consumer that would eventually have shipped it: the false sentence was already built and was
+        one caller away from a reader. Reading ``self.palace`` cannot change what a claim says —
+        every firing that reaches :mod:`fate_reader.claims` comes from ``evaluate``, where this
+        scope is Mệnh by construction — so the claim text, ``semanticSnapshotId`` and
+        ``provenanceHash`` are untouched.
         """
         if self.scope in (SCOPE_PALACE_DOMAIN, SCOPE_MENH_CUC, SCOPE_YIN_YANG):
             return self.rule.trang_thai_vi
         if self.scope == SCOPE_STAR_AT_MENH:
+            if self.palace and self.palace != "Mệnh":
+                return f"{self.subject_vi} tại cung {self.palace}."
             return f"{self.subject_vi} thủ Mệnh."
         if self.scope == SCOPE_BRIGHTNESS:
             return f"{self.subject_vi} — mức sáng."
