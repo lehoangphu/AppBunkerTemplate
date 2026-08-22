@@ -458,6 +458,66 @@ python tools\generate_pwa_icons.py
   zooms on focus regardless of the viewport lock, so keep search boxes, composers and fields at
   16 px or larger.
 
+## Search engines and scrapers — the whole site is `noindex`
+
+`webapp/robots.py` is the one place that decides who may fetch what, wired into `app.py` once so it
+covers every blueprint, every template and every static asset. **appbunker.org is a personal
+prototype and is not meant to be a search result**, so a new app inherits the policy with zero
+wiring — there is no per-app opt-in and there must not be one.
+
+Three levers, in increasing order of force:
+
+| Lever | Where | What it does |
+| ----- | ----- | ------------ |
+| `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex, …` | an `after_request` on **every** response | The deindexing signal. A header, not a tag, because a manifest, a stylesheet or a generated PDF is indexable on its own and cannot carry a `<meta>`. |
+| `<meta name="robots">` | `templates/base.html`, from the `robots_meta` context value | Belt to the header's braces, for anything that reads HTML but not headers. Sits **outside** `{% block pwa %}`, so an app that overrides that block (LegalRally) still gets it. |
+| `GET /robots.txt` | a route, generated per mode | Asks well-behaved crawlers not to fetch, and names the AI-training tokens in their own groups. |
+| `403` at the door | a `before_request` gate | For user agents that identify as AI/SEO/archive scrapers. Politeness files are advisory; this is not. |
+
+### `Disallow: /` does not deindex anything — this is the whole design
+
+The obvious implementation (`User-agent: * / Disallow: /` and nothing else) is **worse than doing
+nothing** for a site already in an index. A crawler that is disallowed never fetches the page, so it
+never reads `noindex`, so the URL stays indexed — as a bare, snippet-less result — indefinitely.
+Google documents this outright: for a page to be *dropped*, it must be **crawlable** so the
+`noindex` can be read.
+
+So the default mode is `deindex`, not `block`, and the modes are switchable with the single
+environment variable `SEARCH_INDEXING` (unset ⇒ `deindex`, so production needs no app setting):
+
+| `SEARCH_INDEXING` | Search engines that honour `noindex` | Everyone else | AI/SEO/archive scrapers |
+| ----------------- | ------------------------------------ | ------------- | ----------------------- |
+| `deindex` (default) | may crawl, and are told `noindex` on every response | `Disallow: /` | `403` |
+| `block` | `Disallow: /` **and** `403` | `Disallow: /` | `403` |
+| `allow` | ordinary site — no headers, no meta, no restrictions | — | — |
+
+`deindex` is the state that makes the site *disappear*. `block` is the state that stops it being
+*fetched*, and is only the right answer once the index is already empty — flip to it later with an
+app setting, not a code change.
+
+### Two things are never refused, and both are load-bearing
+
+- **`/robots.txt` itself.** Google treats a `403` on `robots.txt` as *"no crawl restrictions
+  known"* — the exact opposite of what the status code looks like it is saying. Refusing the file
+  is how you accidentally invite the crawl you were trying to prevent.
+- **`/health` and `/health/db`.** They are how a deploy is proved to be up; a probe with an odd user
+  agent must never be turned away by a policy about search engines.
+
+### What is deliberately *not* on the deny list
+
+`curl`, `python-requests`, Playwright and headless Chromium. Every tool in `webapp/tools`, the
+MasterBuilder worker agents and the deployment checks talk to this site with them, and a headless
+browser is how half the `check_*.py` files work. A user-agent deny list only ever catches crawlers
+that are honest about being crawlers, so blocking an ambiguous agent costs a real caller and buys
+nothing against anyone who simply changes their string.
+
+Verify the whole policy — all three modes, no browser, no network — with:
+
+```powershell
+cd webapp
+python tools\check_robots.py
+```
+
 ## Platform sign-in — Google OAuth shared across every app
 
 `webapp/auth.py` adds one Google login for the whole site. Because every app is a blueprint on the

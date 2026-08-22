@@ -4,6 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="{{ pwa.viewport }}" />
     <title>{% block title %}Prototype{% endblock %}</title>
+    {# Keep this site out of search results. The header set by webapp/robots.py is the directive
+       that actually counts (it covers JSON, assets and PDFs too); this tag is the belt to that
+       braces, for anything that reads the HTML but not the response headers. #}
+    {% if robots_meta %}<meta name="robots" content="{{ robots_meta }}" />{% endif %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
 
     {# Progressive Web App: each app (and this launcher) is installable with its own identity. The

@@ -36,6 +36,7 @@ the pattern for adding a new app.
 | Route              | Description                                                     |
 | ------------------ | --------------------------------------------------------------- |
 | `/`                | Home page listing every app on offer                            |
+| `/robots.txt`      | Crawler policy — see `SEARCH_INDEXING` in `.env.example`        |
 | `/translatordemo`  | TranslatorDemo — live speech translation, two engines, two modes |
 | `/vietnamese`      | Translator for Vietnamese — GPT realtime only, bilingual UI     |
 | `/health`          | JSON health check, including the registered app count           |

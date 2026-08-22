@@ -11,6 +11,7 @@ import auth
 import catalog
 import db
 import pwa
+import robots
 from anle import bp as anle_bp
 from bookreader import bp as bookreader_bp
 from bookreader.stream import register_stream as register_bookreader_stream
@@ -43,6 +44,11 @@ app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 # origin, so a user logs in once and stays logged in across all apps. Disables itself cleanly when
 # GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are unset. See webapp/auth.py.
 auth.init_app(app)
+
+# Site-wide crawler policy: noindex on every response, a robots.txt that names the AI-training
+# tokens, and a 403 for user agents that identify as scrapers. Registered before the blueprints so
+# its before_request gate runs ahead of any app's own. See webapp/robots.py.
+robots.init_app(app)
 
 app.register_blueprint(translatordemo_bp)
 app.register_blueprint(vietnamese_bp)
