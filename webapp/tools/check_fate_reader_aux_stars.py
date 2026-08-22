@@ -32,6 +32,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from fate_reader import aux_star_positional as positional  # noqa: E402
 from fate_reader import aux_stars as ax  # noqa: E402
 from fate_reader import causal_guard as cg  # noqa: E402
 from fate_reader import domain_projection as dp  # noqa: E402
@@ -312,6 +313,134 @@ print(f"modifiers drawn from the hung column: {len(hung_modifiers)}")
 print("  (a non-empty split on both sides is the point: a role is not a verdict)")
 if not cat_modifiers or not hung_modifiers:
     fail("the role vocabulary has collapsed back onto the cát/hung split")
+
+
+# --- 7. Positional strength — the audit, the table, and the conditioning ------------------------------
+
+section("7. Positional strength of phụ tinh")
+
+report = positional.audit()
+for problem in positional.selftest():
+    fail(f"aux_star_positional.selftest: {problem}")
+
+print(f"auxiliary stars classified   : {report['classified']}/{report['engineAuxiliaryCount']} "
+      f"(complete={report['complete']})")
+for state in positional.POSITIONAL_STATES:
+    print(f"  {state:<16}: {report['byStateCount'][state]}")
+print(f"has real doctrine            : {report['hasDoctrineCount']} "
+      f"(= ADOPTED + CONTESTED, no third count to disagree)")
+if report["byStateCount"][positional.ADOPTED] != 4:
+    fail("the adopted set moved without the audit moving with it")
+
+print(f"\ntable                        : {report['table']}")
+print(f"review status                : {report['tableSource']['reviewStatus']} "
+      f"(never LOCKED — it is product-chosen)")
+for star, cells in report["tableCells"].items():
+    ordered = " ".join(f"{branch}={cells[branch]}" for branch in tuvi.CHI if branch in cells)
+    print(f"  {star:<11}: {len(cells):>2} ô | {ordered}")
+
+# Every cell the table grades must be a cell the engine can actually produce, and every cell the
+# engine produces for an adopted star must be graded. Proven on real charts rather than asserted:
+# a missing cell is a silent fallback to the unconditional text this work exists to stop printing.
+reached: dict[str, set[str]] = {star: set() for star in positional.adopted_stars()}
+ungraded = 0
+for spec in CHARTS:
+    chart = tuvi.build_chart(*spec).to_dict()
+    for palace in chart["palaces"]:
+        for star in palace.get("stars") or []:
+            name = str(star.get("name") or "")
+            if name not in reached:
+                continue
+            grade = str(star.get("bright") or "")
+            if not grade:
+                ungraded += 1
+                fail(f"{name} @ {tuvi.CHI[int(palace['branch'])]}: đã nhận nhưng không có độ sáng")
+            reached[name].add(tuvi.CHI[int(palace["branch"])])
+print(f"\nadopted stars seen ungraded on a real chart : {ungraded} (want 0)")
+for star, branches in reached.items():
+    print(f"  {star:<11}: gặp {len(branches):>2} địa chi trên {len(CHARTS)} lá số")
+
+# The conditioning itself: the two expression halves must move with the band, and the core must not.
+section("7b. Conditioning moves the expression, never the meaning")
+
+for star in positional.adopted_stars():
+    entry = ax.get(star)
+    if not entry.by_state:
+        fail(f"{star}: adopted but the registry conditions nothing")
+        continue
+    cores = set()
+    pairs = set()
+    for band in entry.by_state:
+        grade = next(word for word, b in
+                     ((w, pi.brightness_band(w)) for w in tuvi._BR_WORD.values()) if b == band)
+        reading = ax.for_palace(star, "Mệnh", grade)
+        cores.add(reading.core)
+        pairs.add((reading.favourable, reading.difficult))
+        if not reading.conditioned:
+            fail(f"{star} @ {grade}: bảng có ô nhưng bản đọc không đổi theo mức")
+        if not reading.favourable or not reading.difficult:
+            # A band that keeps only the cost is exactly the "Hãm = xấu" flattening the brief
+            # refuses, and it is the one that would look reasonable while shipping.
+            fail(f"{star} @ {grade}: mất một trong hai mặt")
+    if len(cores) != 1:
+        fail(f"{star}: nghĩa nền đổi theo vị trí — điều kiện hoá đã chạm vào core")
+    if len(pairs) != len(entry.by_state):
+        fail(f"{star}: hai mức sáng cho cùng một cặp biểu hiện — bảng không phân biệt được gì")
+    print(f"  {star:<11}: {len(entry.by_state)} mức, {len(pairs)} cặp biểu hiện khác nhau, "
+          f"{len(cores)} nghĩa nền")
+
+# A star nobody adopted must still read exactly as it did before this work: the change is
+# conditioning four stars, not touching ninety.
+untouched = 0
+for name in tuvi.AUX_STAR_NAMES:
+    entry = ax.get(name)
+    if entry is None or entry.owner or entry.status not in ax.SPEAKING_STATUSES:
+        continue
+    if positional.is_adopted(name):
+        continue
+    plain = ax.for_palace(name, "Mệnh")
+    graded = ax.for_palace(name, "Mệnh", "Miếu")
+    if plain is None:
+        continue
+    untouched += 1
+    if (plain.core, plain.favourable, plain.difficult) != \
+            (graded.core, graded.favourable, graded.difficult):
+        fail(f"{name}: sao chưa được nhận mà bản đọc vẫn đổi theo độ sáng")
+print(f"\nunadopted stars whose reading is unchanged by a grade: {untouched}")
+
+# BEFORE / AFTER, printed rather than only asserted, because the point of this change is that a
+# reader can see the condition. BEFORE is what the registry said on every chart until now.
+section("7c. BEFORE / AFTER on real palaces")
+
+shown = 0
+for spec in CHARTS:
+    chart = tuvi.build_chart(*spec).to_dict()
+    for palace in chart["palaces"]:
+        name = str(palace.get("name") or "")
+        grades = pm.aux_star_grades(chart, name)
+        for star, grade in sorted(grades.items()):
+            if not positional.is_adopted(star) or shown >= 8:
+                continue
+            before = ax.for_palace(star, name)
+            after = ax.for_palace(star, name, grade)
+            if before is None or after is None:
+                continue
+            shown += 1
+            born = f"{spec[0]:02d}/{spec[1]:02d}/{spec[2]}"
+            print(f"\n{star} tại {name} ({tuvi.CHI[int(palace['branch'])]}, {grade}) — {born}")
+            print(f"  nghĩa nền  : {after.core[:96]}")
+            print(f"  BEFORE thuận: {before.favourable[:96]}")
+            print(f"  AFTER  thuận: {after.favourable[:96]}")
+            print(f"  BEFORE lệch : {before.difficult[:96]}")
+            print(f"  AFTER  lệch : {after.difficult[:96]}")
+            if before.core != after.core:
+                fail(f"{star} @ {name}: nghĩa nền bị đổi bởi độ sáng")
+
+variance_rows = sum(len(tuvi.build_chart(*spec).to_dict()["auxBrightnessVariance"])
+                    for spec in CHARTS)
+print(f"\nô được công bố là 'cách đọc khác' trên {len(CHARTS)} lá số: {variance_rows}")
+if variance_rows == 0:
+    fail("cột đối chiếu không bao giờ hiện — một bất đồng không ai thấy là một bất đồng bị giấu")
 
 
 # --- verdict ----------------------------------------------------------------------------------------

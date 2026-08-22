@@ -95,6 +95,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import aux_star_positional as positional
 from . import domain_projection as dp
 from . import product_interpretation as pi
 from . import sources
@@ -215,6 +216,19 @@ class AuxStar:
     #: Per-axis semantic override. ``None`` means *withhold in this axis* — a real answer, and the
     #: honest one when a star's field has no reading in that domain at all.
     by_axis: dict[str, str | None] = field(default_factory=dict)
+    #: Per-**positional-state** override of the two expression halves, keyed by the brightness band
+    #: (:data:`fate_reader.product_interpretation.BRIGHTNESS_BANDS`) → ``(favourable, difficult)``.
+    #:
+    #: Only the four stars :mod:`fate_reader.aux_star_positional` adopts carry this, and it exists
+    #: to remove an over-claim rather than to add detail: doctrine grants Kình Dương's *"quyết
+    #: đoán, dám cắt phần thừa"* **conditionally on position**, and until there was a table this
+    #: registry printed it unconditionally on every chart.
+    #:
+    #: ``core`` is deliberately **not** conditioned. The star's base meaning is the same star at
+    #: every branch; what moves is how cleanly and at what cost that meaning comes out. Conditioning
+    #: the core would make Kình Dương at Thìn a different star from Kình Dương at Tý, which is not
+    #: what a độ sáng grade says.
+    by_state: dict[str, tuple[str, str]] = field(default_factory=dict)
     doctrine: str = DOCTRINE_COMMON
     authority: str = AUTHORITY_PRODUCT
     #: Selection weight when a palace carries more stars than a block may name. Declared, so the
@@ -257,6 +271,16 @@ class AuxStar:
                 raise RegistryError(f"{self.name}: INTERPRETABLE mà không khai giới hạn luận giải")
         if self.status != STATUS_INTERPRETABLE and self.by_axis:
             raise RegistryError(f"{self.name}: chỉ sao INTERPRETABLE mới có chiếu theo trục")
+        if self.by_state:
+            if self.status != STATUS_INTERPRETABLE or self.owner:
+                raise RegistryError(f"{self.name}: chỉ sao INTERPRETABLE mới điều kiện theo vị trí")
+            for band, pair in self.by_state.items():
+                if band not in pi.BRIGHTNESS_BANDS:
+                    raise RegistryError(f"{self.name}: mức sáng {band!r} ngoài từ vựng đã có")
+                if len(pair) != 2 or not all(str(text).strip() for text in pair):
+                    # The same rule as the unconditional pair, for the same reason: a band that
+                    # names only the use or only the cost is the half-reading this registry refuses.
+                    raise RegistryError(f"{self.name}: mức sáng {band} thiếu một trong hai mặt")
         if self.status == STATUS_CONTEXT_ONLY and self.role != ROLE_CONTEXT:
             raise RegistryError(f"{self.name}: CONTEXT_ONLY phải mang vai trò CONTEXT")
 
@@ -279,7 +303,9 @@ class AuxStar:
     def all_text(self) -> tuple[str, ...]:
         """Every string this entry can put in front of a reader."""
         return (self.core, self.favourable, self.difficult, *self.boundaries,
-                *(text for text in self.by_axis.values() if text), self.note)
+                *(text for text in self.by_axis.values() if text),
+                *(text for pair in self.by_state.values() for text in pair),
+                self.note)
 
     @property
     def nature(self) -> str:
@@ -319,6 +345,9 @@ class AuxStar:
             "difficult": self.difficult,
             "boundaries": list(self.boundaries),
             "byAxis": {axis: text for axis, text in self.by_axis.items()},
+            "byState": {band: {"favourable": pair[0], "difficult": pair[1]}
+                        for band, pair in self.by_state.items()},
+            "positionalState": positional.state_of(self.name),
             "weight": self.weight,
             "owner": self.owner,
             "note": self.note,
@@ -363,11 +392,12 @@ _G_BS = tuvi.GROUP_VONG_BAC_SI
 
 
 def _interpretable(name, group, role, dims, core, favourable, difficult, boundaries,
-                   by_axis=None, weight=50, doctrine=DOCTRINE_COMMON, note="") -> AuxStar:
+                   by_axis=None, weight=50, doctrine=DOCTRINE_COMMON, note="",
+                   by_state=None) -> AuxStar:
     return AuxStar(name=name, group=group, role=role, status=STATUS_INTERPRETABLE,
                    dimensions=dims, core=core, favourable=favourable, difficult=difficult,
                    boundaries=boundaries, by_axis=dict(by_axis or {}), doctrine=doctrine,
-                   weight=weight, note=note)
+                   weight=weight, note=note, by_state=dict(by_state or {}))
 
 
 def _withheld(name, group, status, note, role=ROLE_CONTEXT, doctrine=DOCTRINE_NONE,
@@ -402,8 +432,8 @@ _TRO_SAT: tuple[AuxStar, ...] = (
     _interpretable(
         "Kình Dương", _G_TRO, ROLE_PRESSURE, (_FRICTION, _INITIATIVE),
         "lĩnh vực này có một cạnh sắc: xử lý thẳng và nhanh, kèm chỗ dễ va",
-        "quyết đoán, dám cắt phần thừa và dám chịu phần khó",
-        "dễ va chạm, dễ làm tổn hao vì đi quá thẳng và quá nhanh",
+        "có sức cắt: dám bỏ phần thừa và dám nhận phần khó, mức dùng được tới đâu thì tùy vị trí",
+        "dễ va chạm và dễ hao vì đi quá thẳng, mức phải bù tới đâu thì tùy vị trí",
         ("Kình Dương là điều kiện va chạm của cách biểu hiện, không suy ra thương tích hay tranh "
          "chấp đã định trước.",),
         {_HEALTH: "Nền sức khỏe có nhịp gắt: dùng sức theo lối dứt điểm, nên chỗ hao thường tới "
@@ -412,15 +442,31 @@ _TRO_SAT: tuple[AuxStar, ...] = (
                   "sớm hơn là cân nhắc lâu.",
          _FAMILY: "Quan hệ gần có chỗ dễ va: nói thẳng nên rõ, nhưng chỗ đau thường nằm ngay ở "
                   "chỗ đã nói thẳng."},
-        weight=100),
+        weight=100,
+        # Miếu ở tứ mộ, hãm ở tứ chính — hai mức, và tám ô của sao này chia trọn vào đó.
+        by_state={
+            "STRONG": ("quyết đoán, dám cắt phần thừa và dám chịu phần khó; cạnh sắc ấy nhắm được "
+                       "vào đúng chỗ cần cắt",
+                       "vì nhắm được nên cũng dễ dùng quá tay, và chỗ va thường nằm ngay chỗ đã cố "
+                       "ý đi thẳng"),
+            "WEAK": ("chỗ vướng chỉ đúng phần cần rèn, và cách xử lý học được ở đây thường bền hơn",
+                     "cạnh sắc khó nhắm nên hay va vào chỗ không định va, và tốn thêm một lượt để "
+                     "gỡ"),
+        }),
     _interpretable(
         "Đà La", _G_TRO, ROLE_PRESSURE, (_FRICTION, _EFFORT),
         "lĩnh vực này hay bị kéo dài: việc vướng lại ở khúc giữa và tốn thêm một lượt mới xong",
-        "chịu được việc dai, ít bỏ dở giữa chừng",
-        "dễ chậm, dễ dây dưa và tốn sức cho phần lẽ ra đã xong",
+        "chịu được phần dai, ít bỏ dở giữa chừng, mức dùng được tới đâu thì tùy vị trí",
+        "dễ chậm và dây dưa, tốn sức cho phần lẽ ra đã xong, mức phải bù tới đâu thì tùy vị trí",
         ("Đà La nói về độ ì và độ vướng, không suy ra một trở ngại cụ thể đã định trước.",),
         {_HEALTH: "Nền sức khỏe có phần trì: cái khó ít khi cấp, nhưng lâu tan và hay quay lại."},
-        weight=100),
+        weight=100,
+        by_state={
+            "STRONG": ("độ ì thành sức bền: phần dai thì giữ được tới cùng và ít bị lung lay",
+                       "vì giữ được nên cũng dễ giữ cả phần đáng bỏ, và chỗ chậm dần thành nếp"),
+            "WEAK": ("phần vướng chỉ ra đúng chỗ cần dọn, và cách gỡ đã học thì dùng lại được",
+                     "dễ dây dưa ở khúc giữa, nên cùng một phần đó tốn thêm một lượt mới xong"),
+        }),
     _interpretable(
         "Văn Xương", _G_TRO, ROLE_SUPPORT, (_KNOW, _EXPRESS),
         "lĩnh vực này đi bằng chữ nghĩa và quy củ: có ghi chép, có thứ tự, có cách trình bày rõ",
@@ -499,26 +545,43 @@ _TRO_SAT: tuple[AuxStar, ...] = (
     _interpretable(
         "Hỏa Tinh", _G_TRO, ROLE_PRESSURE, (_INITIATIVE, _ENERGY),
         "lĩnh vực này bốc theo đợt: khởi rất mạnh rồi hạ nhanh, ít khi giữ đều",
-        "dám xông, dứt điểm nhanh và mở được thế bí bằng một nhịp mạnh",
-        "dễ nóng, dễ đứt đoạn và dễ đốt hết sức ở đoạn đầu",
+        "dám xông và dứt điểm nhanh, mức dùng được tới đâu thì tùy vị trí",
+        "dễ nóng và dễ đứt đoạn, mức phải bù tới đâu thì tùy vị trí",
         ("Hỏa Tinh nói về nhịp bốc và hạ, không suy ra tai nạn hay biến cố cụ thể.",),
         {_HEALTH: "Nền sức khỏe chạy theo đợt: bùng lên rồi hạ, nên phần hồi lại là chỗ cần giữ.",
          _WEALTH: "Tài chính đi theo đợt: được thì được nhanh, và cũng vơi nhanh nếu không có "
                   "nhịp giữ.",
          _FAMILY: "Quan hệ gần dễ nóng: chuyện bùng lên nhanh, và cũng nguội nhanh nếu không ai "
                   "quay lại nói tiếp."},
-        weight=100),
+        weight=100,
+        # Ba mức, vì bảng chấm hỏa/linh theo tam hợp cục nên có cả ô bình hòa.
+        by_state={
+            "STRONG": ("nhịp mạnh ấy mở được thế bí, và cái đà tạo ra thường đủ để đi tiếp",
+                       "vì bốc mạnh nên đoạn hạ cũng rõ, và phần chưa kịp nguội dễ va vào lượt kế"),
+            "NEUTRAL": ("nhịp bốc vừa phải nên còn chỗ chủ động chọn lúc dùng",
+                        "vì không nổi bật nên phải cố ý mới thành đà; để tự nhiên thì tắt sớm"),
+            "WEAK": ("vì phải xoay xở nên cách giữ nhịp học được ở đây thường kỹ hơn",
+                     "đà lên khó thành, dễ đốt sức ở đoạn đầu rồi hụt đúng đoạn cần"),
+        }),
     _interpretable(
         "Linh Tinh", _G_TRO, ROLE_PRESSURE, (_INNER, _FRICTION),
         "lĩnh vực này có chỗ âm ỉ: phần khó ít khi nổ ra mà đọng lại bên trong",
-        "chịu được lâu, và giữ được bề ngoài yên khi bên trong đang căng",
-        "dễ tích lại phần chưa nói ra, nên cái khó lâu tan và hay trở lại",
+        "chịu được lâu và giữ được bề ngoài yên, mức dùng được tới đâu thì tùy vị trí",
+        "dễ tích lại phần chưa nói ra, mức phải bù tới đâu thì tùy vị trí",
         ("Linh Tinh nói về mức đọng lại bên trong, không suy ra một sự việc đã định trước.",),
         {_HEALTH: "Nền sức khỏe giữ phần căng lại bên trong, nên nó hiện ra muộn hơn lúc nó bắt "
                   "đầu.",
          _FAMILY: "Quan hệ gần có phần không nói ra: điều khó đọng lại bên trong nên người kia "
                   "thường biết muộn."},
-        weight=100),
+        weight=100,
+        by_state={
+            "STRONG": ("phần đọng lại thành sức ngầm: giữ được lâu mà không cần phô ra",
+                       "vì giữ được nên cái căng cũng lâu tan, và người ngoài biết muộn hơn"),
+            "NEUTRAL": ("mức đọng vừa phải nên còn kịp nói ra trước khi nó thành nếp",
+                        "vì không rõ nên dễ bị bỏ qua; phải chủ ý mới thấy phần đang tích"),
+            "WEAK": ("chỗ âm ỉ chỉ đúng phần cần nói ra, và một khi đã nói thì gỡ được nhanh",
+                     "phần chưa nói ra tích dày hơn, nên cái khó lâu tan và hay trở lại"),
+        }),
     _interpretable(
         "Thiên Mã", _G_TRO, ROLE_MODIFIER, (_CHANGE, _ADAPT),
         "lĩnh vực này ưa động: đổi chỗ, đổi việc hoặc đổi nhịp thì thông hơn là ngồi yên",
@@ -1059,6 +1122,13 @@ class AuxStarReading:
     #: ``semantic`` when an axis override answered, ``noun`` when the placeholder was substituted.
     projection_kind: str = dp.KIND_NOUN
     weight: int = 50
+    #: The độ sáng word this reading was conditioned on (``Miếu`` … ``Hãm``), or ``""``.
+    grade: str = ""
+    #: The band that word falls in (``STRONG`` / ``NEUTRAL`` / ``WEAK``), or ``""``.
+    band: str = ""
+    #: True when the two expression halves came from :attr:`AuxStar.by_state` rather than the base
+    #: pair. Reported so a reader — and a reviewer — can tell a conditioned line from a global one.
+    conditioned: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -1067,6 +1137,7 @@ class AuxStarReading:
             "core": self.core, "favourable": self.favourable, "difficult": self.difficult,
             "boundaries": list(self.boundaries), "dimensions": list(self.dimensions),
             "projectionKind": self.projection_kind, "weight": self.weight,
+            "grade": self.grade, "band": self.band, "conditioned": self.conditioned,
         }
 
 
@@ -1078,7 +1149,7 @@ def _project(text: str, axis_id: str) -> str:
     return "" if dp.leaks(moved, axis_id) else moved
 
 
-def for_palace(name: str, palace: str) -> AuxStarReading | None:
+def for_palace(name: str, palace: str, grade: str = "") -> AuxStarReading | None:
     """The star's reading at one palace, or ``None`` when nothing is licensed there.
 
     ``None`` is returned for four separate reasons and all four are correct: the star is not in the
@@ -1086,6 +1157,13 @@ def for_palace(name: str, palace: str) -> AuxStarReading | None:
     — either by an explicit ``None`` override or because every dimension it speaks in is one the
     axis contract excludes. Withholding by axis is the mechanism that keeps Đào Hoa out of a health
     reading without keeping it out of the registry.
+
+    ``grade`` is the star's độ sáng word at the branch it sits on, as
+    :func:`fate_reader.tuvi.aux_brightness` gives it. It reaches only the two **expression** halves:
+    passing it changes *how* the star's tendency is said to come out, never *what* the star means.
+    For the four stars :mod:`fate_reader.aux_star_positional` adopts, omitting it falls back to a
+    base pair written in explicitly conditional voice — which is the honest reading when the caller
+    does not know the position, and is deliberately weaker than what the conditioned pair says.
     """
     star = get(name)
     if star is None or star.owner or star.status not in SPEAKING_STATUSES:
@@ -1109,6 +1187,10 @@ def for_palace(name: str, palace: str) -> AuxStarReading | None:
     if not core:
         return None
 
+    band = pi.brightness_band(grade) if grade else ""
+    pair = star.by_state.get(band) if band else None
+    favourable, difficult = pair if pair else (star.favourable, star.difficult)
+
     from . import product_synthesis as ps  # noqa: PLC0415 — lazy: product_synthesis is heavy.
 
     return AuxStarReading(
@@ -1119,12 +1201,15 @@ def for_palace(name: str, palace: str) -> AuxStarReading | None:
         role=star.role,
         status=star.status,
         core=core,
-        favourable=_project(star.favourable, axis_id),
-        difficult=_project(star.difficult, axis_id),
+        favourable=_project(favourable, axis_id),
+        difficult=_project(difficult, axis_id),
         boundaries=star.boundaries,
         dimensions=star.dimensions,
         projection_kind=kind,
         weight=star.weight,
+        grade=grade,
+        band=band,
+        conditioned=pair is not None,
     )
 
 
@@ -1265,6 +1350,25 @@ def selftest() -> list[str]:
             for axis_id in dp.AXIS_IDS:
                 if text and dp.leaks(text, axis_id):
                     problems.append(f"{name}: mặt biểu hiện rò từ vựng {axis_id}: {text[:48]}")
+        # A conditioned pair is rendered exactly where the base pair is, so it obeys exactly the
+        # same rules — and one more: the bands it declares must be the bands the adopted table can
+        # actually produce for this star. A band that can never fire is an unreachable sentence
+        # nobody will ever find wrong, and a band that fires with nothing written falls silently
+        # back to the unconditional text this whole change exists to stop printing.
+        for band, pair in star.by_state.items():
+            for text in pair:
+                for axis_id in dp.AXIS_IDS:
+                    if dp.leaks(text, axis_id):
+                        problems.append(
+                            f"{name} [{band}]: mặt biểu hiện rò từ vựng {axis_id}: {text[:48]}")
+        if star.by_state and not positional.is_adopted(name):
+            problems.append(f"{name}: điều kiện theo vị trí nhưng audit chưa nhận sao này")
+        want_bands = {pi.brightness_band(word)
+                      for word in tuvi.aux_brightness_table().get(name, {}).values()}
+        want_bands.discard("")
+        if want_bands != set(star.by_state):
+            problems.append(
+                f"{name}: mức sáng khai {sorted(star.by_state)} lệch bảng {sorted(want_bands)}")
         # A boundary is rendered verbatim in every axis, so it may not carry any domain's vocabulary.
         for boundary in star.boundaries:
             if dp.is_placeholder(boundary):
