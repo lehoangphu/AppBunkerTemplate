@@ -120,6 +120,11 @@
           data-i18n-aria="speed.faster" aria-label="Đọc nhanh hơn">+</button>
       </div>
     </div>
+    <div class="tm-voice" id="tm-voice-setup" hidden>
+      <label class="tm-voice-label" for="tm-voice-select" data-i18n="voice.label">Giọng đọc</label>
+      <select class="tm-voice-select" id="tm-voice-select"
+        data-i18n-aria="voice.label" aria-label="Giọng đọc"></select>
+    </div>
 
     <!-- The chain itself. This list, its empty state and its total belong to the "Chuỗi hẹn giờ"
          tab and to no other, so they live *inside* this panel: a stray `</section>` here used to

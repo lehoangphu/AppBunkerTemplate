@@ -602,9 +602,10 @@ assumed:
   BookReader measured the multilingual voices at 94% intelligibility on Vietnamese against 93.5% for
   the native ones, so they are the same tier of model; Vietnamese takes the native voice because
   accent is the point of a native voice, not intelligibility.
-* Both are overridable by `TIMER_VOICE_VI` / `TIMER_VOICE_EN` **for exactly that reason**: the day a
-  pooled resource serves HD, adopting it is a setting rather than a deploy. They are not a per-user
-  preference and there is no UI for them.
+* Both defaults are overridable by `TIMER_VOICE_VI` / `TIMER_VOICE_EN` **for exactly that reason**:
+  the day a pooled resource serves HD, adopting it is a setting rather than a deploy. The page also
+  offers a fixed allowlist of standard neural voices per language, including the deep Vietnamese male
+  `vi-VN-NamMinhNeural`; a selection is kept in `localStorage["timer-voice-<lang>"]`.
 
 Five details are load-bearing:
 
@@ -1079,6 +1080,14 @@ All under `/timer`. Everything returns JSON except the page itself.
   "maxClosingText": 500,      // …and how long the closing words box may be
   "voice": true,              // a Speech resource is configured — the page uses the Azure voice
   "voiceMaxChars": 600,       // the ceiling /timer/api/tts enforces
+  "voiceOptions": {           // fixed choices for the language selector
+    "vi": [{"id": "vi-VN-HoaiMyNeural", "label": {"vi": "Hoài My (nữ)", "en": "Hoài My (female)"}},
+           {"id": "vi-VN-NamMinhNeural", "label": {"vi": "Nam Minh (nam trầm)", "en": "Nam Minh (deep male)"}}],
+    "en": [{"id": "en-US-AvaMultilingualNeural", "label": {"vi": "Ava (nữ)", "en": "Ava (female)"}},
+           {"id": "en-US-GuyNeural", "label": {"vi": "Guy (nam trầm)", "en": "Guy (deep male)"}},
+           {"id": "en-US-DavisNeural", "label": {"vi": "Davis (nam)", "en": "Davis (male)"}}]
+  },
+  "voiceDefaults": {"vi": "vi-VN-HoaiMyNeural", "en": "en-US-AvaMultilingualNeural"},
   "readingSpeeds": [          // the +/- control's steps, and what each is shown as
     {"step": -2, "factor": 0.8}, {"step": -1, "factor": 0.9}, {"step": 0, "factor": 1.0},
     {"step": 1, "factor": 1.15}, {"step": 2, "factor": 1.3}
@@ -1098,6 +1107,9 @@ separately so a database that is slow or down cannot delay the editor appearing.
 capability that hid itself the moment its primary went unhealthy would take the better voice away
 from users the backup serves perfectly well. `voiceResources` is what makes an unhealthy resource
 visible, because a silent fallback is how a primary that died weeks ago goes unnoticed.
+`voiceOptions` and `voiceDefaults` drive the selector; they contain only voice names and bilingual
+labels. The selector is hidden when Azure Speech is unavailable, and the device voice fallback remains
+unchanged.
 
 `closingPhrases` carries **ids and no wording**, because the wording is the page's and follows the
 interface language. The editor is one text box now and never sends them, but the server still accepts
@@ -1106,14 +1118,15 @@ client needs to word an old ending. See [The closing words](#the-closing-words).
 
 ### `GET /timer/api/tts`
 
-`?text=<line>&lang=vi|en&style=announce|intro&speed=-2..2` → `200` with `audio/mpeg` and
+`?text=<line>&lang=vi|en&style=announce|intro&speed=-2..2&voice=<allowlisted voice id>` → `200` with `audio/mpeg` and
 `Cache-Control: private, max-age=604800`.
 
 A `GET` with the text in the query on purpose: the browser's own HTTP cache then replays a repeated
 announcement with no request at all. `lang`, `style` and `speed` are validated against fixed sets and
 fall back rather than erroring — an unknown one is not worth a 400 to a page that is mid-chain.
-`speed` is part of the cache key on both sides, because the same sentence at two paces is two
-different pieces of audio.
+`speed` and `voice` are part of the cache key on both sides, because the same sentence at two paces
+or in two voices is different audio. An unknown voice id falls back to the configured default rather
+than reaching Azure unchecked.
 
 | Status | When |
 | ------ | ---- |
@@ -1455,8 +1468,8 @@ unknown phrase id and an empty custom line for the same reason.
 
 | Variable | Required | Meaning |
 | -------- | -------- | ------- |
-| `TIMER_VOICE_VI` | no | The Azure voice Vietnamese is spoken with. Unset → `vi-VN-HoaiMyNeural`. |
-| `TIMER_VOICE_EN` | no | The Azure voice English is spoken with. Unset → `en-US-AvaMultilingualNeural`. |
+| `TIMER_VOICE_VI` | no | The server-configured default Vietnamese Azure voice. Unset → `vi-VN-HoaiMyNeural`; visitors may choose from the page allowlist. |
+| `TIMER_VOICE_EN` | no | The server-configured default English Azure voice. Unset → `en-US-AvaMultilingualNeural`; visitors may choose from the page allowlist. |
 
 **Neither is a key and neither is required.** Synthesis rides on the platform's Speech pool
 (`AZURE_SPEECH_KEY` / `AZURE_SPEECH_BACKUP_KEY` via `webapp/speech_pool.py`), so this app adds no
@@ -2007,10 +2020,9 @@ read.
 * **The very first announcement of a process is about a second late**, because nothing is cached
   yet and the primary Speech resource may have to be failed over first. Cached and repeated lines
   are instant; the cost is paid once and is not recovered.
-* **No voice choice, and no HD.** The voices are per language and set by environment variable, with
-  no UI. HD (`…:DragonHDLatestNeural`) is refused in `centralus`, where both pooled Speech resources
-  live, so adopting it means a Speech resource in another region — a platform change, not a Timer
-  one.
+* **No HD voices.** HD (`…:DragonHDLatestNeural`) is refused in `centralus`, where both pooled Speech
+  resources live, so adopting it means a Speech resource in another region — a platform change, not a
+  Timer one. The page's choices are the fixed standard-neural allowlist published by `/timer/config`.
 * **The introduction is not read again on Resume**, and there is no way to replay it without
   resetting the run — same rule as the step announcements: only a start is spoken.
 * **A watchdog can cut a very slow voice short.** The per-chunk ceiling is 2.5× an estimate based on

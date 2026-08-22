@@ -33,8 +33,8 @@ Measured against the pool on 2026-08-20, not assumed:
   voice is chosen for Vietnamese because accent is the point of a native voice, not intelligibility.
 
 Both are overridable by environment variable for exactly that reason: the day a pooled resource
-serves HD, adopting it is a setting rather than a deploy. That is the whole of what ``TIMER_VOICE_VI``
-and ``TIMER_VOICE_EN`` are for — do not read them as a per-user preference.
+serves HD, adopting it is a setting rather than a deploy. The page also offers a fixed allowlist of
+standard neural voices, including the deep Vietnamese male ``vi-VN-NamMinhNeural``.
 """
 
 from __future__ import annotations
@@ -59,6 +59,20 @@ DEFAULT_LANG = "vi"
 DEFAULT_VOICES = {
     "vi": "vi-VN-HoaiMyNeural",
     "en": "en-US-AvaMultilingualNeural",
+}
+
+# These are the voices the page offers. They are all standard neural voices available on the pooled
+# centralus resources; the Vietnamese male voice is deliberately first-class rather than only a retry.
+VOICE_OPTIONS = {
+    "vi": (
+        {"id": "vi-VN-HoaiMyNeural", "label": {"vi": "Hoài My (nữ)", "en": "Hoài My (female)"}},
+        {"id": "vi-VN-NamMinhNeural", "label": {"vi": "Nam Minh (nam trầm)", "en": "Nam Minh (deep male)"}},
+    ),
+    "en": (
+        {"id": "en-US-AvaMultilingualNeural", "label": {"vi": "Ava (nữ)", "en": "Ava (female)"}},
+        {"id": "en-US-GuyNeural", "label": {"vi": "Guy (nam trầm)", "en": "Guy (deep male)"}},
+        {"id": "en-US-DavisNeural", "label": {"vi": "Davis (nam)", "en": "Davis (male)"}},
+    ),
 }
 
 # Tried once, and only when Speech actively refused the configured voice *name* with a 400. It is
@@ -170,10 +184,24 @@ def prosody_rate(style: str, speed: int) -> str:
     return f"{percent:+d}%"
 
 
-def voice_for(lang: str) -> str:
-    """The voice a language is spoken with, environment first."""
+def voice_for(lang: str, requested: str | None = None) -> str:
+    """The selected voice, with a server-configured default and a fixed allowlist."""
+    options = {item["id"] for item in VOICE_OPTIONS.get(lang, ())}
+    if requested in options:
+        return requested
     override = os.environ.get(f"TIMER_VOICE_{lang.upper()}", "").strip()
     return override or DEFAULT_VOICES.get(lang, DEFAULT_VOICES[DEFAULT_LANG])
+
+
+def voice_options() -> dict[str, list[dict]]:
+    """The non-secret voice choices shown by ``/timer/config``."""
+    return {
+        lang: [
+            {"id": item["id"], "label": dict(item["label"])}
+            for item in options
+        ]
+        for lang, options in VOICE_OPTIONS.items()
+    }
 
 
 def is_enabled() -> bool:
@@ -222,7 +250,13 @@ def _synthesise(text: str, name: str, lang: str, style: str, speed: int) -> byte
     return audio
 
 
-def say(text: str, lang: str | None = None, style: str | None = None, speed=None) -> bytes:
+def say(
+    text: str,
+    lang: str | None = None,
+    style: str | None = None,
+    speed=None,
+    requested_voice: str | None = None,
+) -> bytes:
     """MP3 for one spoken line. Cached, because a chain says the same things every time."""
     text = (text or "").strip()
     if not text:
@@ -235,7 +269,7 @@ def say(text: str, lang: str | None = None, style: str | None = None, speed=None
     lang = clean_lang(lang)
     style = clean_style(style)
     speed = clean_speed(speed)
-    name = voice_for(lang)
+    name = voice_for(lang, requested_voice)
 
     # Speed is part of the key, not a variation of one entry: the same sentence at two paces is two
     # different pieces of audio. Leaving it out would serve whichever pace was asked for first and
