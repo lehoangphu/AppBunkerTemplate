@@ -20,6 +20,9 @@ import base64
 import json
 import os
 import struct
+import threading
+
+import realtime_pool
 
 SAMPLE_RATE = 24000
 SAMPLE_WIDTH = 2
@@ -53,6 +56,16 @@ _DEPLOYMENT_VARS = (
     "AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT",
 )
 
+# The backup resource, tried when the primary stops answering. A separate Azure OpenAI resource in
+# a separate subscription, so a key rotation or a disabled subscription on the primary does not
+# take it with it.
+_BACKUP_ENDPOINT_VARS = ("AZURE_OPENAI_BACKUP_ENDPOINT",)
+_BACKUP_KEY_VARS = ("AZURE_OPENAI_BACKUP_KEY",)
+_BACKUP_DEPLOYMENT_VARS = (
+    "AZURE_OPENAI_BACKUP_REALTIME_DEPLOYMENT",
+    "AZURE_OPENAI_BACKUP_REALTIME_TRANSLATE_DEPLOYMENT",
+)
+
 INSTRUCTIONS = (
     "You are a warm, helpful voice assistant having a spoken conversation. "
     "Because your replies are read aloud, keep them short and natural — a sentence or two, no "
@@ -61,8 +74,29 @@ INSTRUCTIONS = (
     "If you do not know something, say so briefly rather than guessing."
 )
 
-# Which deployment actually answered, cached so we stop paying for the failed attempt.
-_chosen: str | None = None
+_pool_lock = threading.Lock()
+_pool: realtime_pool.Pool | None = None
+
+
+def pool() -> realtime_pool.Pool:
+    """The process-wide realtime pool, built once so failure memory survives between requests."""
+    global _pool
+    if _pool is not None:
+        return _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = realtime_pool.Pool(
+                "voiceassistant",
+                realtime_pool.from_env(
+                    endpoint_vars=_ENDPOINT_VARS,
+                    key_vars=_KEY_VARS,
+                    deployment_vars=_DEPLOYMENT_VARS,
+                    backup_endpoint_vars=_BACKUP_ENDPOINT_VARS,
+                    backup_key_vars=_BACKUP_KEY_VARS,
+                    backup_deployment_vars=_BACKUP_DEPLOYMENT_VARS,
+                ),
+            )
+        return _pool
 
 
 class RealtimeError(RuntimeError):
@@ -82,25 +116,29 @@ def _first(names: tuple[str, ...]) -> str:
 
 
 def endpoint() -> str:
-    return _first(_ENDPOINT_VARS).rstrip("/")
+    """The endpoint of the resource tried first. Prefer :func:`pool` when opening a socket."""
+    resource = pool().preferred_resource()
+    return resource.endpoint if resource else ""
 
 
 def api_key() -> str:
-    return _first(_KEY_VARS)
+    """The key of the resource tried first. A key belongs to one resource — see :func:`pool`."""
+    resource = pool().preferred_resource()
+    return resource.key if resource else ""
 
 
 def deployments() -> list[str]:
-    """Preferred first. Duplicates collapse so a shared value is not tried twice."""
-    out: list[str] = []
-    for name in _DEPLOYMENT_VARS:
-        value = _env(name)
-        if value and value not in out:
-            out.append(value)
-    return out
+    """Every deployment that could serve a request, across every configured resource."""
+    return pool().deployment_names()
+
+
+def resource_status() -> list[dict]:
+    """Per-resource health and capability, for the app's config endpoint."""
+    return realtime_pool.status(pool())
 
 
 def is_enabled() -> bool:
-    return bool(endpoint() and api_key() and deployments())
+    return pool().available()
 
 
 def clean_voice(value) -> str:
@@ -179,23 +217,16 @@ async def _run(pcm: bytes, history: list[tuple[str, str]], voice: str) -> dict:
     """One utterance in, one spoken reply out. Returns heard/reply/audio."""
     import websockets  # imported lazily so the app still starts without the dependency
 
-    host = endpoint().split("://", 1)[-1]
-    key = api_key()
     session = _session(voice)
     seed = [_history_item(role, text) for role, text in history[-HISTORY_TURNS:] if text]
     last_error: Exception | None = None
 
-    global _chosen
-    order = deployments()
-    if _chosen in order:
-        order = [_chosen] + [d for d in order if d != _chosen]
-
-    for deployment in order:
-        url = f"wss://{host}/openai/v1/realtime?model={deployment}"
+    for attempt in pool().attempts():
+        url = attempt.url
         try:
             async with websockets.connect(
                 url,
-                additional_headers={"api-key": key},
+                additional_headers=attempt.headers,
                 open_timeout=CONNECT_TIMEOUT,
                 max_size=None,
             ) as ws:
@@ -247,19 +278,24 @@ async def _run(pcm: bytes, history: list[tuple[str, str]], voice: str) -> dict:
                 if not heard:
                     heard = await _await_transcript(ws)
 
-                _chosen = deployment
+                pool().note_ok(attempt)
                 return {
                     "heard": heard.strip(),
                     "reply": (done_text or "".join(reply_parts)).strip(),
                     "audio": b"".join(audio_chunks),
-                    "deployment": deployment,
+                    "deployment": attempt.deployment,
+                    "resource": attempt.resource.name,
                 }
         except RealtimeError:
+            # The service answered and refused the request itself — another resource would refuse
+            # it the same way, so this is reported rather than retried.
             raise
         except (asyncio.TimeoutError, TimeoutError) as exc:
+            pool().note_failed(attempt, exc)
             last_error = exc
             break
-        except Exception as exc:  # noqa: BLE001 — try the next deployment, then report
+        except Exception as exc:  # noqa: BLE001 — try the next pairing, then report
+            pool().note_failed(attempt, exc)
             last_error = exc
             continue
 
@@ -292,4 +328,5 @@ def converse(
         "reply": result["reply"],
         "audio": wav_bytes(result["audio"]) if result["audio"] else b"",
         "deployment": result["deployment"],
+        "resource": result.get("resource", ""),
     }

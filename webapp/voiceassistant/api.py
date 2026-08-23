@@ -60,6 +60,9 @@ def register_api(bp) -> None:
             enabled=realtime.is_enabled(),
             persists=db.is_configured(),
             defaultVoice=realtime.DEFAULT_VOICE,
+            # Which realtime resources exist and whether each is answering. A failover is
+            # otherwise invisible, which is how a dead primary goes unnoticed for weeks.
+            realtimeResources=realtime.resource_status(),
         )
 
     @bp.route("/history")

@@ -157,43 +157,66 @@ def _bound_sends(sock) -> None:
 
 
 def _open_translation(target_code: str):
-    """One keyed socket to the translation model, already told which language to speak."""
+    """One keyed socket to the translation model, already told which language to speak.
+
+    The pool only ever offers resources that actually carry the translation deployment, so a
+    backup without it is absent here rather than tried and refused — which matters far more on
+    this path than on the one-utterance one, because a live room opens a session per speaker per
+    language and would otherwise pay a full connect timeout for each of them, repeatedly, for the
+    length of the meeting.
+    """
     import websockets.sync.client as wsc  # lazy: the app still starts without the dependency
 
-    host = realtime.endpoint().split("://", 1)[-1]
-    url = f"wss://{host}{realtime.TRANSLATE_PATH}?model={realtime.translate_deployment()}"
-    conn = wsc.connect(
-        url,
-        additional_headers={"api-key": realtime.api_key()},
-        open_timeout=realtime.CONNECT_TIMEOUT,
-        close_timeout=SESSION_CLOSE_TIMEOUT,
-        max_size=None,
-    )
-    _bound_sends(conn.socket)
-    try:
-        conn.send(
-            json.dumps(
-                {
-                    "type": "session.update",
-                    "session": {
-                        "audio": {
-                            "input": {"transcription": {"model": realtime.TRANSCRIBE_MODEL}},
-                            "output": {"language": target_code},
-                        }
-                    },
-                }
-            )
-        )
-    except Exception:
-        # The handshake succeeded, so there is a live socket and a reader thread behind this
-        # connection. Letting the exception out without closing leaks both — nobody upstream has
-        # a reference to hand back.
+    last_error: Exception | None = None
+    for attempt in realtime.pool().attempts(translate=True):
         try:
-            conn.close()
-        except Exception:  # noqa: BLE001
-            pass
-        raise
-    return conn
+            conn = wsc.connect(
+                attempt.url,
+                additional_headers=attempt.headers,
+                open_timeout=realtime.CONNECT_TIMEOUT,
+                close_timeout=SESSION_CLOSE_TIMEOUT,
+                max_size=None,
+            )
+        except Exception as exc:  # noqa: BLE001 — try the next resource, then report
+            realtime.pool().note_failed(attempt, exc)
+            last_error = exc
+            continue
+
+        _bound_sends(conn.socket)
+        try:
+            conn.send(
+                json.dumps(
+                    {
+                        "type": "session.update",
+                        "session": {
+                            "audio": {
+                                "input": {"transcription": {"model": realtime.TRANSCRIBE_MODEL}},
+                                "output": {"language": target_code},
+                            }
+                        },
+                    }
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            # The handshake succeeded, so there is a live socket and a reader thread behind this
+            # connection. Letting the exception out without closing leaks both — nobody upstream has
+            # a reference to hand back.
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+            realtime.pool().note_failed(attempt, exc)
+            last_error = exc
+            continue
+
+        realtime.pool().note_ok(attempt)
+        return conn
+
+    raise realtime.RealtimeError(
+        f"Could not reach the translation model: {last_error}"
+        if last_error
+        else "No translation deployment is configured."
+    )
 
 
 class _Timeline:

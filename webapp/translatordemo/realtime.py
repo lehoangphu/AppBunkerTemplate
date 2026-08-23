@@ -14,6 +14,14 @@ Both prefer the purpose-built **``gpt-realtime-translate``** model, which is rea
 WebSocket path and speaks a protocol of its own (see ``_translate_once``). The general
 conversational realtime model remains as a fallback, so the app keeps working unchanged if the
 translation deployment goes away.
+
+**Every call runs against a pool of resources, not one endpoint.** :mod:`realtime_pool` holds a
+primary and a backup Azure OpenAI resource and remembers which have recently failed, so a dead
+primary costs one request its connect time rather than every request. The unit it hands out is a
+*(resource, deployment)* pair, because a backup resource is not obliged to carry both realtime
+models — today's carries only the conversational one. The translation path therefore asks the pool
+for translation-capable pairings and gets a shorter list, rather than trying a resource that would
+refuse it.
 """
 
 from __future__ import annotations
@@ -25,6 +33,9 @@ import logging
 import os
 import re
 import struct
+import threading
+
+import realtime_pool
 
 logger = logging.getLogger(__name__)
 
@@ -75,8 +86,46 @@ _KEY_VARS = ("AZURE_OPENAI_API_KEY",)
 _DEPLOYMENT_VARS = ("AZURE_OPENAI_REALTIME_DEPLOYMENT",)
 _TRANSLATE_DEPLOYMENT_VARS = ("AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT",)
 
-# Which deployment actually answered, cached so we stop paying for the failed attempt.
-_chosen: str | None = None
+# The backup resource, tried when the primary stops answering. It is a *separate* Azure OpenAI
+# resource in a separate subscription, so a key rotation, a quota exhaustion or a disabled
+# subscription on the primary does not take it with it.
+_BACKUP_ENDPOINT_VARS = ("AZURE_OPENAI_BACKUP_ENDPOINT",)
+_BACKUP_KEY_VARS = ("AZURE_OPENAI_BACKUP_KEY",)
+_BACKUP_DEPLOYMENT_VARS = ("AZURE_OPENAI_BACKUP_REALTIME_DEPLOYMENT",)
+# Deliberately its own variable rather than a reuse of the primary's: a backup resource need not
+# carry the translation model, and today's does not. Left unset, the translation path simply is not
+# offered there — see realtime_pool for why that is better than trying and being refused.
+_BACKUP_TRANSLATE_DEPLOYMENT_VARS = ("AZURE_OPENAI_BACKUP_REALTIME_TRANSLATE_DEPLOYMENT",)
+
+_pool_lock = threading.Lock()
+_pool: realtime_pool.Pool | None = None
+
+
+def pool() -> realtime_pool.Pool:
+    """The process-wide realtime pool, built once.
+
+    Cached deliberately: the pool remembers which resources have recently failed, and one rebuilt
+    per request would forget that and re-probe a dead resource on every call.
+    """
+    global _pool
+    if _pool is not None:
+        return _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = realtime_pool.Pool(
+                __name__.split(".")[0],
+                realtime_pool.from_env(
+                    endpoint_vars=_ENDPOINT_VARS,
+                    key_vars=_KEY_VARS,
+                    deployment_vars=_DEPLOYMENT_VARS,
+                    translate_vars=_TRANSLATE_DEPLOYMENT_VARS,
+                    backup_endpoint_vars=_BACKUP_ENDPOINT_VARS,
+                    backup_key_vars=_BACKUP_KEY_VARS,
+                    backup_deployment_vars=_BACKUP_DEPLOYMENT_VARS,
+                    backup_translate_vars=_BACKUP_TRANSLATE_DEPLOYMENT_VARS,
+                ),
+            )
+        return _pool
 
 
 class RealtimeError(RuntimeError):
@@ -96,40 +145,49 @@ def _first(names: tuple[str, ...]) -> str:
 
 
 def endpoint() -> str:
-    return _first(_ENDPOINT_VARS).rstrip("/")
+    """The primary endpoint. Kept for display and for callers that only want a name.
+
+    Prefer :func:`pool` for anything that actually opens a socket — the endpoint a request lands on
+    depends on which resource is answering, and is carried by the attempt.
+    """
+    resource = pool().preferred_resource()
+    return resource.endpoint if resource else ""
 
 
 def api_key() -> str:
-    return _first(_KEY_VARS)
+    """The primary key. Same caveat as :func:`endpoint` — a key belongs to one resource."""
+    resource = pool().preferred_resource()
+    return resource.key if resource else ""
 
 
 def deployments() -> list[str]:
-    """Preferred first. Duplicates collapse so a shared value is not tried twice."""
-    out: list[str] = []
-    for name in _DEPLOYMENT_VARS:
-        value = _env(name)
-        if value and value not in out:
-            out.append(value)
-    return out
+    """Every conversational deployment that could serve a request, preferred first."""
+    return pool().deployment_names()
 
 
 def translate_deployment() -> str:
-    """The purpose-built translation deployment, if one is configured."""
-    return _first(_TRANSLATE_DEPLOYMENT_VARS)
+    """The translation deployment on whichever resource can currently serve that path."""
+    names = pool().deployment_names(translate=True)
+    return names[0] if names else ""
 
 
 def translates() -> bool:
     """Whether the dedicated translation model can be used for this request."""
-    return bool(endpoint() and api_key() and translate_deployment())
+    return pool().available(translate=True)
 
 
 def is_enabled() -> bool:
-    return bool(endpoint() and api_key() and (deployments() or translate_deployment()))
+    return pool().enabled()
+
+
+def resource_status() -> list[dict]:
+    """Per-resource health and capability, for the app's config endpoint."""
+    return realtime_pool.status(pool())
 
 
 def active_deployment() -> str | None:
     """The deployment last known to work, if any call has succeeded yet."""
-    return _chosen
+    return pool().active(translate=True) or pool().active() or None
 
 
 def wav_bytes(pcm: bytes, rate: int = SAMPLE_RATE) -> bytes:
@@ -280,24 +338,21 @@ async def _await_transcript(ws) -> str:
 
 
 async def _converse(pcm: bytes, session: dict) -> dict:
-    """One utterance in, one response out. Returns heard/text/audio."""
+    """One utterance in, one response out. Returns heard/text/audio.
+
+    Walks every (resource, deployment) pairing the pool offers, so a dead primary resource falls
+    through to the backup exactly as a dead deployment falls through to the next one — the two
+    failure modes are indistinguishable from here and deserve the same treatment.
+    """
     import websockets  # imported lazily so the app still starts without the dependency
 
-    host = endpoint().split("://", 1)[-1]
-    key = api_key()
     last_error: Exception | None = None
 
-    global _chosen
-    order = deployments()
-    if _chosen in order:
-        order = [_chosen] + [d for d in order if d != _chosen]
-
-    for deployment in order:
-        url = f"wss://{host}/openai/v1/realtime?model={deployment}"
+    for attempt in pool().attempts():
         try:
             async with websockets.connect(
-                url,
-                additional_headers={"api-key": key},
+                attempt.url,
+                additional_headers=attempt.headers,
                 open_timeout=CONNECT_TIMEOUT,
                 max_size=None,
             ) as ws:
@@ -346,19 +401,26 @@ async def _converse(pcm: bytes, session: dict) -> dict:
                 if not heard and _wants_transcript(session):
                     heard = await _await_transcript(ws)
 
-                _chosen = deployment
+                pool().note_ok(attempt)
                 return {
                     "heard": heard.strip(),
                     "text": (done_text or "".join(text_parts)).strip(),
                     "audio": b"".join(audio_chunks),
-                    "deployment": deployment,
+                    "deployment": attempt.deployment,
+                    "resource": attempt.resource.name,
                 }
         except RealtimeError:
+            # The service answered and refused the request itself — a different resource would
+            # refuse it the same way, so this is reported rather than retried.
             raise
         except (asyncio.TimeoutError, TimeoutError) as exc:
+            # A timeout mid-response is not evidence the resource is down, but it is evidence this
+            # request is not going to finish. Give up rather than replay the audio elsewhere.
+            pool().note_failed(attempt, exc)
             last_error = exc
             break
-        except Exception as exc:  # noqa: BLE001 — try the next deployment, then report
+        except Exception as exc:  # noqa: BLE001 — try the next pairing, then report
+            pool().note_failed(attempt, exc)
             last_error = exc
             continue
 
@@ -410,8 +472,13 @@ async def _translate_once(pcm: bytes, target_code: str) -> dict:
     """
     import websockets  # imported lazily so the app still starts without the dependency
 
-    host = endpoint().split("://", 1)[-1]
-    url = f"wss://{host}{TRANSLATE_PATH}?model={translate_deployment()}"
+    # Only resources that actually carry the translation deployment appear here, so this never
+    # spends a connect timeout discovering that a backup does not have the model.
+    attempts = pool().attempts(translate=True)
+    if not attempts:
+        raise RealtimeError("No translation deployment is configured.")
+    attempt = attempts[0]
+    url = attempt.url
 
     heard: list[str] = []
     text: list[str] = []
@@ -428,10 +495,12 @@ async def _translate_once(pcm: bytes, target_code: str) -> dict:
 
     async with websockets.connect(
         url,
-        additional_headers={"api-key": api_key()},
+        additional_headers=attempt.headers,
         open_timeout=CONNECT_TIMEOUT,
         max_size=None,
     ) as ws:
+        # A connect failure is recorded by the caller (_translate_all), which is the only place
+        # that knows the whole fan-out failed rather than one language of it.
         await ws.send(
             json.dumps(
                 {
@@ -504,10 +573,13 @@ async def _translate_once(pcm: bytes, target_code: str) -> dict:
     if refusal and not text:
         raise RealtimeError(refusal[0] or "The translation service refused that request.")
 
+    pool().note_ok(attempt)
     return {
         "heard": "".join(heard).strip(),
         "text": "".join(text).strip(),
         "audio": b"".join(audio),
+        "deployment": attempt.deployment,
+        "resource": attempt.resource.name,
     }
 
 
@@ -526,6 +598,11 @@ async def _translate_all(pcm: bytes, codes: list[str]) -> dict[str, dict]:
             out[code] = result
     if not out:
         first = next((r for r in settled if isinstance(r, BaseException)), None)
+        # Every language failed, so this is the resource and not the request. Record it, or the
+        # translation path would re-probe a dead resource on every utterance.
+        attempts = pool().attempts(translate=True)
+        if attempts and first is not None:
+            pool().note_failed(attempts[0], first)
         raise RealtimeError(f"Could not reach the translation model: {first}")
     return out
 
@@ -575,6 +652,7 @@ def translate_to_speech(
         "text": result["text"],
         "audio": wav_bytes(result["audio"]) if result["audio"] else b"",
         "deployment": result["deployment"],
+        "resource": result.get("resource", ""),
     }
 
 
@@ -595,14 +673,11 @@ def _speech_by_translation(
     results = asyncio.run(_translate_all(pcm, codes))
     winner = next((results[c] for c in codes if results.get(c, {}).get("text")), None)
 
-    global _chosen
-    _chosen = translate_deployment()
-
     return {
         "heard": _best_heard(results),
         "text": winner["text"] if winner else "",
         "audio": wav_bytes(winner["audio"]) if winner and winner["audio"] else b"",
-        "deployment": _chosen,
+        "deployment": pool().active(translate=True) or translate_deployment(),
     }
 
 
@@ -642,6 +717,7 @@ def translate_to_texts(
         "heard": result["heard"],
         "translations": translations,
         "deployment": result["deployment"],
+        "resource": result.get("resource", ""),
     }
 
 
@@ -660,9 +736,6 @@ def _texts_by_translation(
     codes = [code for code, _ in targets] or [source_code or "en"]
     results = asyncio.run(_translate_all(pcm, codes))
 
-    global _chosen
-    _chosen = translate_deployment()
-
     wanted = {code for code, _ in targets}
     return {
         "heard": _best_heard(results),
@@ -671,7 +744,7 @@ def _texts_by_translation(
             for code, result in results.items()
             if code in wanted and result["text"]
         },
-        "deployment": _chosen,
+        "deployment": pool().active(translate=True) or translate_deployment(),
     }
 
 

@@ -1206,10 +1206,13 @@ back out of its text; only `blocks.outline()`'s evenly spaced marks are `generat
 | `AZURE_SPEECH_REGION` | narration | the TTS host is derived from it |
 | `AZURE_SPEECH_BACKUP_KEY` | the same, on the backup resource | server-side only. Unset ⇒ no backup, behaviour exactly as before |
 | `AZURE_SPEECH_BACKUP_REGION` | the same | travels with the key — a half-configured resource is dropped |
-| `AZURE_SPEECH_NAME` / `AZURE_SPEECH_BACKUP_NAME` | labelling only | optional; both resources are in `centralus`, so without these the health list cannot tell them apart || `AZURE_OPENAI_ENDPOINT` | discussion | shared with the other realtime apps |
+| `AZURE_SPEECH_NAME` / `AZURE_SPEECH_BACKUP_NAME` | labelling only | optional; both resources are in `centralus`, so without these the health list cannot tell them apart |
+| `AZURE_OPENAI_ENDPOINT` | discussion | shared with the other realtime apps |
 | `AZURE_OPENAI_API_KEY` | discussion | server-side only |
 | `AZURE_OPENAI_REALTIME_DEPLOYMENT` | discussion | tried first — the conversational model |
 | `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` | discussion | fallback only |
+| `AZURE_OPENAI_BACKUP_ENDPOINT` / `AZURE_OPENAI_BACKUP_KEY` | discussion failover | a **different** Azure OpenAI resource in a different subscription; unset ⇒ no failover, behaviour exactly as before |
+| `AZURE_OPENAI_BACKUP_REALTIME_DEPLOYMENT` | discussion failover | conversational deployment on the backup resource |
 | `DATABASE_URL` | persistence | shared engine, via `db.get_engine()` |
 | `BOOKREADER_AUDIO_CACHE_MB` | — | audio cache cap, default `512`; `0` disables caching |
 | `BOOKREADER_LEGACY_OWNER` | — | who inherits pre-ownership books, default `lehoangphu@gmail.com`; blank disables adoption |
@@ -1841,9 +1844,15 @@ These were established elsewhere in the repo and are not worth re-probing:
   `_await_transcript` keeps reading briefly — bounded, because a silent clip never produces the
   event at all.
 - `AZURE_OPENAI_REALTIME_DEPLOYMENT` (the general conversational model) is tried **first**, falling
-  back to `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` and caching whichever wins. Discussion wants a
-  conversational model, not a translation-specialised one — this is the opposite priority to the
+  back to `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` and preferring whichever wins. Discussion wants
+  a conversational model, not a translation-specialised one — this is the opposite priority to the
   Translator apps, deliberately. Do not remove the fallback.
+- **Both paths run on `realtime_pool`**, so that ordering is walked across a *primary and a backup
+  resource* rather than one endpoint: `realtime.pool().attempts()` yields (resource, deployment)
+  pairs, a failure is skipped for 60 s, and the cooldown expiring is the fail-back. `discuss()`
+  returns the answering `resource` and `/config` reports `discussionResources`, because a silent
+  fallback is how a dead primary goes unnoticed. This matters here and now: the primary resource's
+  subscription is disabled, so discussion is served entirely by the backup.
 - A session needs `turn_detection: null` when turns are committed manually, PCM at 24 kHz mono, and
   `output_modalities` of `["audio"]` or `["text"]`.
 - For streaming, `turn_detection` is `server_vad` with `interrupt_response: true` and

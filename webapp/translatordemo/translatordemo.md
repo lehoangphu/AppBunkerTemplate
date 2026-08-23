@@ -1241,10 +1241,14 @@ Every variable is read **server-side only**. Nothing here is ever sent to a brow
 | `AZURE_SPEECH_REGION` | same | `SPEECH_REGION` also accepted; currently `centralus` |
 | `AZURE_SPEECH_BACKUP_KEY` | the same, on the backup resource | server-side only. Unset ⇒ no backup, behaviour exactly as before |
 | `AZURE_SPEECH_BACKUP_REGION` | the same | travels with the key — a half-configured resource is dropped |
-| `AZURE_SPEECH_NAME` / `AZURE_SPEECH_BACKUP_NAME` | labelling only | optional; both resources are in `centralus`, so without these the health list cannot tell them apart || `AZURE_OPENAI_ENDPOINT` | GPT engine | Host of the realtime resource |
+| `AZURE_SPEECH_NAME` / `AZURE_SPEECH_BACKUP_NAME` | labelling only | optional; both resources are in `centralus`, so without these the health list cannot tell them apart |
+| `AZURE_OPENAI_ENDPOINT` | GPT engine | Host of the realtime resource |
 | `AZURE_OPENAI_API_KEY` | GPT engine | The real key — server-side only, always |
 | `AZURE_OPENAI_REALTIME_DEPLOYMENT` | GPT engine | Fallback deployment (`gpt-realtime-2.1`), conversational path |
 | `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` | GPT engine | Preferred deployment (`gpt-realtime-translate`), translations path |
+| `AZURE_OPENAI_BACKUP_ENDPOINT` / `AZURE_OPENAI_BACKUP_KEY` | GPT engine failover | A **different** Azure OpenAI resource in a different subscription. Unset ⇒ no failover |
+| `AZURE_OPENAI_BACKUP_REALTIME_DEPLOYMENT` | GPT engine failover | Conversational deployment on the backup resource |
+| `AZURE_OPENAI_BACKUP_REALTIME_TRANSLATE_DEPLOYMENT` | GPT engine failover | **Deliberately blank today** — the backup resource does not carry `gpt-realtime-translate`. Setting it when the model is not deployed there costs every live session a 15 s connect timeout |
 | `DATABASE_URL` | Meetings (both engines) | Or the Azure connection-string variants |
 
 Locally these live in the **repo-root `.env`** (git-ignored, never inside `webapp/`). In
@@ -1254,7 +1258,37 @@ Either deployment variable alone is enough to enable the GPT engine. With only t
 deployment there is no fallback, so a failure surfaces as `502` instead of being retried; with
 only the conversational deployment the app behaves exactly as it did before the translation model
 existed. **Both are set in every environment** — they name deployments on the same Azure OpenAI
-resource, so there is no second endpoint or key.
+resource, so there is no second endpoint or key for *those two*.
+
+#### Resource failover, and the one thing it does not cover
+
+`realtime.py` and `stream.py` do not hold an endpoint or a key any more: both ask
+`realtime.pool()` — a `realtime_pool.Pool` over a **primary and a backup resource** — for
+(resource, deployment) pairings and walk them, marking each outcome. A failure is skipped for 60 s
+and the cooldown expiring is the fail-back, so recovery needs no deploy.
+
+**The backup carries `gpt-realtime-2.1` but not `gpt-realtime-translate`, and the pool is honest
+about it.** `attempts(translate=True)` therefore returns primary-only pairings, and the backup is
+*absent* from that list rather than tried and refused. That is deliberate: a live room opens a
+session per speaker per language and reopens them as people join, mute and leave, so a resource
+that cannot serve the request would burn `CONNECT_TIMEOUT` (15 s) rediscovering a permanent fact,
+per session, for the whole meeting.
+
+So what actually happens when the primary is down — which it is today, its subscription being
+disabled:
+
+| Path | Behaviour |
+|---|---|
+| One-utterance conversational (`_converse`) | Fails over to the backup and answers |
+| Face-to-face / meeting translation (`_translate_*`) | No translation-capable backup, so it falls through to `gpt-realtime-2.1` — the existing deployment fallback — which *is* on the backup |
+| Live simultaneous interpretation (`stream.py`, `room.py`) | Translate-only by design, so it reports `502`; the browser drops to the one-utterance path, which works |
+
+Deploying `gpt-realtime-translate` to the backup and setting
+`AZURE_OPENAI_BACKUP_REALTIME_TRANSLATE_DEPLOYMENT` closes that last gap with no code change.
+
+`/speech/config` reports `realtimeResources` — each resource's health *and what it carries* — so
+"the backup cannot translate" is visible rather than inferred from a meeting that quietly runs on
+the fallback model.
 
 `AZURE_OPENAI_API_VERSION` is not read by `realtime.py` — the `/openai/v1/...` paths carry the
 version. It remains in `.env` for other consumers.

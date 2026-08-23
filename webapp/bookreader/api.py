@@ -212,6 +212,9 @@ def register_api(bp) -> None:
             narration=tts.is_enabled(),
             narrationResources=tts.resources_status(),
             discussion=realtime.is_enabled(),
+            # Which realtime resources back discussion and whether each is answering — the same
+            # reasoning as narrationResources above: a silent fallback hides a dead primary.
+            discussionResources=realtime.resource_status(),
             # Full-duplex needs the same credentials as discussion *plus* a WebSocket that survives
             # the proxy. The flag is reported separately so the page can fall back to the one-shot
             # path rather than presenting a dead microphone button.

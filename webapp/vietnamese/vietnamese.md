@@ -261,11 +261,17 @@ escaping it would skip the whole cycle — no sessions for anyone, silently. See
   splits across processes and neither half hears the other, with no error anywhere. The startup
   command therefore runs `--workers 1 --threads 32`. See TranslatorDemo §9.
 
-No new environment variables. The app reuses the shared `AZURE_OPENAI_*` (realtime),
-`AZURE_SPEECH_*` and `DATABASE_URL` already set for TranslatorDemo, so `.env.example` is unchanged.
+No new environment variables of its own. The app reuses the shared `AZURE_OPENAI_*` (realtime),
+`AZURE_SPEECH_*` and `DATABASE_URL` already set for TranslatorDemo.
 Both `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` and `AZURE_OPENAI_REALTIME_DEPLOYMENT` name
 deployments on the same resource; either alone enables the app, but with only the translate
 deployment set there is no fallback, so a model failure surfaces as `502`.
+
+**Realtime runs on a primary/backup pool** (`AZURE_OPENAI_BACKUP_*`), shared verbatim with
+TranslatorDemo — `realtime.py`, `stream.py` and `api.py` are byte-identical between the two apps
+and must stay that way. The backup carries only the conversational deployment, so the live
+translate path does not fail over to it; see TranslatorDemo §*Resource failover, and the one thing
+it does not cover* for the full behaviour table.
 
 ---
 

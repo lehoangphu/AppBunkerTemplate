@@ -16,6 +16,10 @@ Two things make this different from the plain voice assistant in ``webapp/voicea
 
 The browser cannot call realtime directly — the socket only accepts the real subscription key — so
 the browser posts one PCM utterance here and gets audio back.
+
+**Calls run against a pool of resources, not one endpoint.** :mod:`realtime_pool` holds a primary
+and a backup Azure OpenAI resource and remembers which have recently failed, so a dead primary
+costs one request its connect time rather than every request, and recovery needs no deploy.
 """
 
 from __future__ import annotations
@@ -26,6 +30,9 @@ import importlib.util
 import json
 import os
 import struct
+import threading
+
+import realtime_pool
 
 SAMPLE_RATE = 24000
 SAMPLE_WIDTH = 2
@@ -58,6 +65,17 @@ _DEPLOYMENT_VARS = (
     "AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT",
 )
 
+# The backup resource, tried when the primary stops answering. A separate Azure OpenAI resource in
+# a separate subscription, so a key rotation or a disabled subscription on the primary does not
+# take it with it. Only the conversational deployment is listed: discussion never uses the
+# translation path, and a backup need not carry that model at all.
+_BACKUP_ENDPOINT_VARS = ("AZURE_OPENAI_BACKUP_ENDPOINT",)
+_BACKUP_KEY_VARS = ("AZURE_OPENAI_BACKUP_KEY",)
+_BACKUP_DEPLOYMENT_VARS = (
+    "AZURE_OPENAI_BACKUP_REALTIME_DEPLOYMENT",
+    "AZURE_OPENAI_BACKUP_REALTIME_TRANSLATE_DEPLOYMENT",
+)
+
 BASE_INSTRUCTIONS = (
     "You are a thoughtful book companion, discussing a book aloud with someone who is listening to "
     "it as an audiobook. They have paused the narration to talk to you.\n"
@@ -70,11 +88,32 @@ BASE_INSTRUCTIONS = (
     "happens next, say warmly that you will not spoil it and invite them to keep listening."
 )
 
-# Which deployment actually answered, cached so we stop paying for the failed attempt.
-_chosen: str | None = None
-
 # Whether the websockets library is importable, resolved once.
 _websockets_ok: bool | None = None
+
+_pool_lock = threading.Lock()
+_pool: realtime_pool.Pool | None = None
+
+
+def pool() -> realtime_pool.Pool:
+    """The process-wide realtime pool, built once so failure memory survives between requests."""
+    global _pool
+    if _pool is not None:
+        return _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = realtime_pool.Pool(
+                "bookreader",
+                realtime_pool.from_env(
+                    endpoint_vars=_ENDPOINT_VARS,
+                    key_vars=_KEY_VARS,
+                    deployment_vars=_DEPLOYMENT_VARS,
+                    backup_endpoint_vars=_BACKUP_ENDPOINT_VARS,
+                    backup_key_vars=_BACKUP_KEY_VARS,
+                    backup_deployment_vars=_BACKUP_DEPLOYMENT_VARS,
+                ),
+            )
+        return _pool
 
 
 class DiscussError(RuntimeError):
@@ -94,21 +133,25 @@ def _first(names: tuple[str, ...]) -> str:
 
 
 def endpoint() -> str:
-    return _first(_ENDPOINT_VARS).rstrip("/")
+    """The endpoint of the resource tried first. Prefer :func:`pool` when opening a socket."""
+    resource = pool().preferred_resource()
+    return resource.endpoint if resource else ""
 
 
 def api_key() -> str:
-    return _first(_KEY_VARS)
+    """The key of the resource tried first. A key belongs to one resource — see :func:`pool`."""
+    resource = pool().preferred_resource()
+    return resource.key if resource else ""
 
 
 def deployments() -> list[str]:
-    """Preferred first. Duplicates collapse so a shared value is not tried twice."""
-    out: list[str] = []
-    for name in _DEPLOYMENT_VARS:
-        value = _env(name)
-        if value and value not in out:
-            out.append(value)
-    return out
+    """Every deployment that could serve a request, across every configured resource."""
+    return pool().deployment_names()
+
+
+def resource_status() -> list[dict]:
+    """Per-resource health and capability, for the app's config endpoint."""
+    return realtime_pool.status(pool())
 
 
 def is_enabled() -> bool:
@@ -118,7 +161,7 @@ def is_enabled() -> bool:
     "not installed" into an honest ``discussion: false`` on the page instead of a 500 the moment
     someone speaks.
     """
-    return bool(endpoint() and api_key() and deployments() and _has_websockets())
+    return bool(pool().available() and _has_websockets())
 
 
 def _has_websockets() -> bool:
@@ -226,23 +269,16 @@ async def _run(
         # handled error rather than an unhandled 500.
         raise DiscussError("The realtime client library is not installed on the server.") from exc
 
-    host = endpoint().split("://", 1)[-1]
-    key = api_key()
     session = _session(voice, instructions)
     seed = [_history_item(role, text) for role, text in history[-HISTORY_TURNS:] if text]
     last_error: Exception | None = None
 
-    global _chosen
-    order = deployments()
-    if _chosen in order:
-        order = [_chosen] + [d for d in order if d != _chosen]
-
-    for deployment in order:
-        url = f"wss://{host}/openai/v1/realtime?model={deployment}"
+    for attempt in pool().attempts():
+        url = attempt.url
         try:
             async with websockets.connect(
                 url,
-                additional_headers={"api-key": key},
+                additional_headers=attempt.headers,
                 open_timeout=CONNECT_TIMEOUT,
                 max_size=None,
             ) as ws:
@@ -296,19 +332,24 @@ async def _run(
                 if not heard:
                     heard = await _await_transcript(ws)
 
-                _chosen = deployment
+                pool().note_ok(attempt)
                 return {
                     "heard": heard.strip(),
                     "reply": (done_text or "".join(reply_parts)).strip(),
                     "audio": b"".join(audio_chunks),
-                    "deployment": deployment,
+                    "deployment": attempt.deployment,
+                    "resource": attempt.resource.name,
                 }
         except DiscussError:
+            # The service answered and refused the request itself — another resource would refuse
+            # it the same way, so this is reported rather than retried.
             raise
         except (asyncio.TimeoutError, TimeoutError) as exc:
+            pool().note_failed(attempt, exc)
             last_error = exc
             break
-        except Exception as exc:  # noqa: BLE001 — try the next deployment, then report
+        except Exception as exc:  # noqa: BLE001 — try the next pairing, then report
+            pool().note_failed(attempt, exc)
             last_error = exc
             continue
 
@@ -348,4 +389,5 @@ def discuss(
         "reply": result["reply"],
         "audio": wav_bytes(result["audio"]) if result["audio"] else b"",
         "deployment": result["deployment"],
+        "resource": result.get("resource", ""),
     }

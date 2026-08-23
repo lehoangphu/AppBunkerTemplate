@@ -306,9 +306,13 @@ but drives the socket itself.
 | `DEFAULT_VOICE` | `"alloy"` | Output voice; `clean_voice` rejects anything not in `_VOICES`. |
 | `MIN_AUDIO_BYTES` / `MAX_AUDIO_BYTES` | 9600 / 1 440 000 | Bounds for the one-shot `/reply` only. |
 
-**Deployment fallback.** `_DEPLOYMENT_VARS` is tried in order — `AZURE_OPENAI_REALTIME_DEPLOYMENT`
-first (conversational), then `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT`. The one that answers is
-cached in `_chosen` and tried first next time, by both paths.
+**Resource and deployment fallback.** `realtime.pool()` is a `realtime_pool.Pool` over a **primary
+and a backup Azure OpenAI resource**, and each resource contributes its own deployments in order —
+`AZURE_OPENAI_REALTIME_DEPLOYMENT` first (conversational), then
+`AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT`. Both paths (`/reply` and the stream) walk
+`pool().attempts()` and report the outcome, so a resource that fails is skipped for 60 s and the one
+that answers is preferred next time. The reply carries `resource` alongside `deployment`, and
+`/config` exposes `realtimeResources`, so a failover is visible rather than silent.
 
 ### `store.py` — conversation persistence
 
@@ -374,6 +378,8 @@ engine. No Azure Speech is used at runtime; the model speaks directly.
 | `AZURE_OPENAI_API_KEY` | the assistant | Server-side only; never sent to the browser. |
 | `AZURE_OPENAI_REALTIME_DEPLOYMENT` | the assistant | Primary (conversational) deployment. |
 | `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` | fallback only | Tried if the primary is absent/fails. |
+| `AZURE_OPENAI_BACKUP_ENDPOINT` / `AZURE_OPENAI_BACKUP_KEY` | failover | A **different** Azure OpenAI resource, in a different subscription. Unset → no failover. |
+| `AZURE_OPENAI_BACKUP_REALTIME_DEPLOYMENT` | failover | Conversational deployment on that backup resource. |
 | `DATABASE_URL` (or the Azure connection string) | persistence | Without it the chat still works, just without memory. |
 
 `AZURE_OPENAI_API_VERSION` is **not** read — the `/openai/v1/realtime` path is version-pinned by the

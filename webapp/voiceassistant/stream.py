@@ -101,26 +101,19 @@ def _open_azure():
     """Connect the keyed realtime socket, preferring the deployment that last answered."""
     import websockets.sync.client as wsc  # lazy: the app still starts without the dependency
 
-    host = realtime.endpoint().split("://", 1)[-1]
-    key = realtime.api_key()
-
-    order = realtime.deployments()
-    if realtime._chosen in order:
-        order = [realtime._chosen] + [d for d in order if d != realtime._chosen]
-
     last_error: Exception | None = None
-    for deployment in order:
-        url = f"wss://{host}/openai/v1/realtime?model={deployment}"
+    for attempt in realtime.pool().attempts():
         try:
             conn = wsc.connect(
-                url,
-                additional_headers={"api-key": key},
+                attempt.url,
+                additional_headers=attempt.headers,
                 open_timeout=realtime.CONNECT_TIMEOUT,
                 max_size=None,
             )
-            realtime._chosen = deployment
+            realtime.pool().note_ok(attempt)
             return conn
-        except Exception as exc:  # noqa: BLE001 — try the next deployment, then report
+        except Exception as exc:  # noqa: BLE001 — try the next pairing, then report
+            realtime.pool().note_failed(attempt, exc)
             last_error = exc
     raise realtime.RealtimeError(
         f"Could not reach the realtime service: {last_error}"

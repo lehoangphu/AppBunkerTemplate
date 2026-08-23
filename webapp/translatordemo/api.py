@@ -78,6 +78,11 @@ def register_api(bp) -> None:
             languages=languages.as_client_payload(),
             realtime=realtime.is_enabled(),
             simultaneous=realtime.translates(),
+            # Which realtime resources exist, whether each is answering, and what each one
+            # carries. The last part matters: the backup has no translation deployment, so
+            # `simultaneous` can be true while only one resource can actually serve it — which
+            # this makes visible instead of leaving it to be inferred from a quiet fallback.
+            realtimeResources=realtime.resource_status(),
             relay=db.is_configured(),
             defaultRoom=store.DEFAULT_ROOM,
         )

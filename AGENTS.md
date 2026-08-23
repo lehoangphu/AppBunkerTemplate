@@ -21,6 +21,7 @@ webapp/                   # the main web app — this folder IS the deployment p
   registry.py             # canonical code list of apps (a SubApp per app)
   catalog.py              # DB-backed home catalog: first-seen dates + open counts
   acs_pool.py             # ACS primary/backup failover shared by every app that uses ACS
+  realtime_pool.py        # Azure OpenAI realtime primary/backup failover, shared by the voice apps
   requirements.txt        # Python dependencies for the whole web app
   templates/              # shared Jinja templates
     base.html             # the bare standalone shell every app extends (no masthead)
@@ -858,6 +859,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 | **Phi-4-reasoning** | Foundry — text, reasoning (chat completions) | `Phi-4-reasoning` | `AZURE_PHI4_ENDPOINT`, `AZURE_PHI4_API_KEY`, `AZURE_PHI4_API_VERSION`, `AZURE_PHI4_DEPLOYMENT` |
 | **DeepSeek-V4-Flash** | Foundry — text (chat completions), **billed pay-as-you-go, not credits** | `DeepSeek-V4-Flash` | `AZURE_DEEPSEEK_ENDPOINT`, `AZURE_DEEPSEEK_KEY`, `AZURE_DEEPSEEK_DEPLOYMENT` |
 | **GPT realtime** | Azure OpenAI — realtime speech-to-speech (voice) | `gpt-realtime-2.1` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` (`2025-04-01-preview`), `AZURE_OPENAI_REALTIME_DEPLOYMENT` |
+| **GPT realtime (backup)** | Azure OpenAI — realtime speech-to-speech, failover for the above on an independent resource **and subscription** | `gpt-realtime-2.1` | `AZURE_OPENAI_BACKUP_ENDPOINT`, `AZURE_OPENAI_BACKUP_KEY`, `AZURE_OPENAI_BACKUP_REALTIME_DEPLOYMENT` |
 | **GPT realtime translate** | Azure OpenAI — realtime speech translation (voice), on its own `/openai/v1/realtime/translations` path | `gpt-realtime-translate` | shares `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` (takes **no** api-version); deployment name in `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` |
 | **FLUX.2-pro** | Foundry — text-to-image generation (Black Forest Labs) | `FLUX.2-pro` | `AZURE_FLUX_ENDPOINT`, `AZURE_FLUX_KEY`, `AZURE_FLUX_DEPLOYMENT` |
 | **MAI-Image-2.5-Flash** | Foundry — text-to-image generation (Microsoft), on its own `/mai/v1/images/generations` path | `MAI-Image-2.5-Flash` | `AZURE_MAI_IMAGE_ENDPOINT`, `AZURE_MAI_IMAGE_KEY`, `AZURE_MAI_IMAGE_DEPLOYMENT` |
@@ -865,6 +867,13 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 - The two realtime deployments **share one Azure OpenAI resource**, so they reuse the same
   `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_VERSION` and differ only by
   deployment name.
+- **Realtime has a backup on an independent resource and subscription**, `AZURE_OPENAI_BACKUP_*`
+  → `phu150uscentral-resource` (`AI_150NoLimit`) — the same resource as the Luna backup, so
+  `AZURE_OPENAI_BACKUP_KEY` and `AZURE_OPENAI_LUNA_BACKUP_KEY` hold the identical value. It carries
+  **only `gpt-realtime-2.1`, not `gpt-realtime-translate`**, which is why
+  `AZURE_OPENAI_BACKUP_REALTIME_TRANSLATE_DEPLOYMENT` is deliberately blank; see
+  [Realtime runs on a pool](#realtime-runs-on-a-pool-not-an-endpoint--webapprealtime_poolpy) for what
+  that does and does not buy.
 - **`gpt-5.6-luna` is on that same resource**, not a separate one: `AZURE_OPENAI_LUNA_KEY` holds
   the identical value to `AZURE_OPENAI_API_KEY`, and `AZURE_OPENAI_LUNA_ENDPOINT` is just
   `AZURE_OPENAI_ENDPOINT` plus the `/openai/v1/responses` path. They are kept as separate variables
@@ -911,7 +920,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   | `AZURE_SPEECH_BACKUP_KEY` | `SpeechCentralUS` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_LUNA_KEY`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_FLUX_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
   | `AZURE_MAI_IMAGE_KEY` | `phucredituswest-resource` | `AI-Hub` | MSFT Employee 150 with limit |
-  | `AZURE_OPENAI_LUNA_BACKUP_KEY` | `phu150uscentral-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
+  | `AZURE_OPENAI_LUNA_BACKUP_KEY`, `AZURE_OPENAI_BACKUP_KEY` | `phu150uscentral-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_OPENAI_GPT5_KEY` | `phuopenai-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_PHI4_API_KEY` | `FoundryNoLimit` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_DEEPSEEK_KEY` | `phupaygo-centralus` | `AI-PayGo` | **Phu Pay As You Go** |
@@ -923,9 +932,10 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   and the DNS zone are all in `150 credit with pay, no limit` / resource group `prototype` — see
   [CI/CD and Azure](#cicd-and-azure). So reading a key and setting it on the App Service are two
   commands in two different subscriptions, which is exactly the step that silently half-works.
-- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_OPENAI_LUNA_*` (main and
-  backup), `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`, `AZURE_DEEPSEEK_*`,
-  `AZURE_SPEECH_*`, `COMMUNICATION_SERVICES_*` (primary and backup) and
+- **Only `AZURE_OPENAI_*` (realtime, main and backup), `AZURE_OPENAI_TERRA_*`,
+  `AZURE_OPENAI_LUNA_*` (main and backup), `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`,
+  `AZURE_DEEPSEEK_*`, `AZURE_SPEECH_*` (primary and backup),
+  `COMMUNICATION_SERVICES_*` (primary and backup) and
   `ACS_EMAIL_*` (primary and backup) are set on the App Service.** gpt-5-mini and Phi-4 are
   configured for local development only, so an app that ships using them must have its variables
   added to the web app first or it will work locally and fail in production:
@@ -942,6 +952,60 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 
 These were established empirically and cost a lot of time; `webapp/vietnamese/realtime.py` is the
 working reference implementation.
+
+##### Realtime runs on a pool, not an endpoint — `webapp/realtime_pool.py`
+
+Four apps speak to a realtime model — `vietnamese`, `translatordemo`, `bookreader` and
+`voiceassistant` — and none of them holds an endpoint and a key any more. Each builds a
+`realtime_pool.Pool` of a **primary and a backup resource** and asks it what to try. Same cooldown
+mechanics as `acs_pool` (60 s, and the cooldown expiring *is* the fail-back), for the same reason:
+one worker, 32 threads, whole site.
+
+**The unit is an (resource, deployment) pair, not a resource — that is the whole design.** The two
+realtime models are separate deployments, and a backup resource is not obliged to carry both. The
+one in use today (`phu150uscentral-resource`, the same resource as the Luna backup) carries
+`gpt-realtime-2.1` and **not** `gpt-realtime-translate`. So:
+
+- `Pool.attempts(translate=False)` yields pairings on **both** resources;
+- `Pool.attempts(translate=True)` yields pairings on the **primary only**, because only it carries
+  that model.
+
+A resource that cannot serve a request is *absent from the list*, never tried and refused. That is
+not tidiness — the live simultaneous-interpretation path opens a session **per speaker per
+language** and reopens them as people join, mute and leave, so trying a resource that cannot serve
+it would spend `CONNECT_TIMEOUT` (15 s) rediscovering a permanent fact, over and over, for the
+length of the meeting.
+
+Consequences worth knowing before changing any of it:
+
+- **Face-to-face and meeting translation do not fail over today**, because the backup has no
+  translation deployment. They already degrade the right way — `realtime.py` falls back to
+  `gpt-realtime-2.1`, which *is* on the backup — so the failover shows up there instead, one rung
+  down. Deploying `gpt-realtime-translate` to the backup is the whole fix; set
+  `AZURE_OPENAI_BACKUP_REALTIME_TRANSLATE_DEPLOYMENT` and nothing else changes.
+- **Leave that variable unset unless the model is genuinely deployed there.** Setting it "for
+  completeness" is what reintroduces the per-session timeout above.
+- **A backup pointed at the primary is refused and logged.** Same host means one point of failure
+  wearing two names; `from_env` drops it rather than pretending there is redundancy.
+- **Only a connect/transport failure fails over.** A `RealtimeError` — the service answered and
+  refused the request — is raised, because another resource would refuse it identically.
+- Every app reports `realtimeResources` (BookReader: `discussionResources`) from its `…/config`,
+  listing each resource's health *and what it carries*. Without it, "the backup cannot translate"
+  is invisible.
+
+##### The primary realtime resource is currently dead
+
+`phucredituscentral-resource` returns **401 on both realtime paths**, because its subscription
+(`MSFT Employee 150 with limit`) is disabled and read-only — see the ACS section for why
+`az account list` still reports it `Enabled`. Realtime was therefore broken in production across all
+four apps, exactly as ACS was. Measured after wiring the pool: the 401 comes back in ~1.7 s, the
+backup then answers, and the next call skips the dead primary entirely (8.5 s → 4.3 s).
+
+**Both deployments are model version `2026-07-07`**, so the protocol is identical and the session
+shape the apps already send (`{"type": "realtime", …}`) is accepted unchanged. `session.type` is
+mandatory on that version — omitting it returns `Missing required parameter: 'session.type'` — which
+is worth knowing only because a hand-written probe that leaves it out will look like a broken
+backup when it is nothing of the kind.
 
 - **The browser cannot reach Azure realtime on this resource at all.** WebSocket subprotocol auth
   returns 401, and WebRTC with a freshly minted ephemeral client secret *and* a valid SDP offer
@@ -1480,7 +1544,7 @@ it is a write call (`az communication list-key` → `ReadOnlyDisabledSubscriptio
 | Down (that subscription) | Serving the platform |
 | ------------------------ | -------------------- |
 | `PhuAzureSpeech` — Speech (both translator demos, Fate Reader dictation, MasterBuilder Talk to edit, BookReader TTS, LegalRally voice) | `SpeechCentralUS` carries all six |
-| `phucredituscentral-resource` — realtime, **Luna main**, terra, FLUX.2-pro | Luna backup carries it |
+| `phucredituscentral-resource` — realtime, **Luna main**, terra, FLUX.2-pro | realtime and Luna backups carry theirs; FLUX has none |
 | `phucredituswest-resource` — MAI-Image-2.5-Flash | — no backup |
 | `phublogACS2` — ACS chat/calling **and** email | ACSPAY carries both |
 
