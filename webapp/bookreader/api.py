@@ -635,4 +635,8 @@ def register_api(bp) -> None:
             reply=result["reply"],
             audio=base64.b64encode(result["audio"]).decode() if result["audio"] else "",
             mime="audio/wav",
+            # Which resource and deployment actually answered. With a pool behind this, a
+            # reply served by the backup is otherwise indistinguishable from one that was not.
+            deployment=result.get("deployment", ""),
+            resource=result.get("resource", ""),
         )

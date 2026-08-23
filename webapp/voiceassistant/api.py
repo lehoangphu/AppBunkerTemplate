@@ -133,4 +133,9 @@ def register_api(bp) -> None:
             mime="audio/wav",
             userMessage=stored_user,
             replyMessage=stored_reply,
+            # Which resource and deployment actually answered. Not decorative: with a pool behind
+            # this, a reply that arrived from the backup is indistinguishable from one that did
+            # not unless the reply says so.
+            resource=result.get("resource", ""),
+            deployment=result.get("deployment", ""),
         )
