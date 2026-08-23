@@ -50,6 +50,7 @@ INITIALS: dict[str, str] = {
     "anle": "AN",
     "fate_reader": "FR",
     "timer": "TM",
+    "memorial": "MR",
     SITE_SLUG: "P",
 }
 

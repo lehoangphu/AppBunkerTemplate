@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+
+{% block title %}Memorial{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('memorial.static', filename='css/memorial.css') }}" />
+{% endblock %}
+
+{% block content %}
+<main class="mm" id="mm-root" data-memorial-id="{{ memorial_id }}" data-view="loading">
+  <!-- ── Directory ──────────────────────────────────────────────────────────────────────────── -->
+  <section class="mm-screen" data-screen="list">
+    <header class="hero hero-sub mm-hero">
+      <h1>In memory</h1>
+      <p class="lede">
+        A quiet place to remember someone — their photographs, their story in their family's words,
+        and room for anyone who knew them to say so.
+      </p>
+      <div class="mm-hero-actions">
+        <button type="button" class="mm-btn mm-btn-primary" id="mm-new">Create a memorial</button>
+      </div>
+      <p class="mm-note" id="mm-list-note" hidden></p>
+    </header>
+
+    <section class="mm-grid" id="mm-list" aria-live="polite"></section>
+
+    <p class="mm-empty" id="mm-list-empty" hidden>
+      No memorials yet. The first one can be created above.
+    </p>
+  </section>
+
+  <!-- ── One memorial ───────────────────────────────────────────────────────────────────────── -->
+  <section class="mm-screen" data-screen="page">
+    <a class="mm-back" href="/memorial" id="mm-back">← All memorials</a>
+
+    <article class="mm-page" id="mm-page">
+      <!-- The slideshow. Photographs cross-fade here while the audio track plays. -->
+      <div class="mm-stage" id="mm-stage" data-state="idle">
+        <div class="mm-slides" id="mm-slides"></div>
+        <div class="mm-stage-empty" id="mm-stage-empty" hidden>
+          <p>No photographs yet.</p>
+        </div>
+
+        <!-- One tap starts sound. Browsers refuse to autoplay audio without a gesture, so rather
+             than failing silently the page asks once, gently. -->
+        <button type="button" class="mm-begin" id="mm-begin" hidden>
+          <span class="mm-begin-mark" aria-hidden="true">♪</span>
+          <span class="mm-begin-text">Play with sound</span>
+        </button>
+
+        <div class="mm-stage-bar" id="mm-stage-bar">
+          <button type="button" class="mm-icon-btn" id="mm-prev" aria-label="Previous photograph">‹</button>
+          <button type="button" class="mm-icon-btn" id="mm-playpause" aria-label="Pause slideshow">❚❚</button>
+          <button type="button" class="mm-icon-btn" id="mm-next" aria-label="Next photograph">›</button>
+          <button type="button" class="mm-icon-btn" id="mm-mute" aria-label="Mute" hidden>♪</button>
+          <span class="mm-stage-count" id="mm-stage-count"></span>
+        </div>
+      </div>
+
+      <p class="mm-caption" id="mm-caption" aria-live="polite"></p>
+      <div class="mm-dots" id="mm-dots" role="tablist" aria-label="Photographs"></div>
+
+      <header class="mm-ident">
+        <h1 class="mm-name" id="mm-name"></h1>
+        <p class="mm-dates" id="mm-dates"></p>
+        <p class="mm-headline" id="mm-headline"></p>
+      </header>
+
+      <section class="mm-story" id="mm-story" aria-label="Their story"></section>
+
+      <div class="mm-owner-tools" id="mm-owner-tools" hidden>
+        <button type="button" class="mm-btn" id="mm-edit">Edit details</button>
+        <button type="button" class="mm-btn" id="mm-add-photos">Add photographs</button>
+        <button type="button" class="mm-btn" id="mm-add-audio">Add music or a recording</button>
+        <button type="button" class="mm-btn" id="mm-narrate" hidden>Read the story aloud</button>
+        <button type="button" class="mm-btn mm-btn-quiet" id="mm-share">Copy link</button>
+        <button type="button" class="mm-btn mm-btn-danger" id="mm-delete">Delete</button>
+      </div>
+      <p class="mm-note" id="mm-page-note" hidden></p>
+
+      <!-- The creator's media list: captions, order and removal. -->
+      <section class="mm-manage" id="mm-manage" hidden>
+        <h2>Photographs and sound</h2>
+        <p class="mm-manage-hint">Drag to reorder the slideshow.</p>
+        <ul class="mm-manage-list" id="mm-manage-list"></ul>
+      </section>
+
+      <!-- ── Tributes ───────────────────────────────────────────────────────────────────────── -->
+      <section class="mm-tributes">
+        <h2 id="mm-tribute-count">Tributes</h2>
+
+        <form class="mm-tribute-form" id="mm-tribute-form">
+          <div class="mm-tokens" role="group" aria-label="Leave a gesture">
+            <button type="button" class="mm-token" data-token="candle" aria-pressed="false">
+              <span aria-hidden="true">🕯️</span><span class="mm-token-label">Light a candle</span>
+            </button>
+            <button type="button" class="mm-token" data-token="flower" aria-pressed="false">
+              <span aria-hidden="true">🌷</span><span class="mm-token-label">Leave flowers</span>
+            </button>
+            <button type="button" class="mm-token" data-token="heart" aria-pressed="false">
+              <span aria-hidden="true">🤍</span><span class="mm-token-label">With love</span>
+            </button>
+            <button type="button" class="mm-token" data-token="dove" aria-pressed="false">
+              <span aria-hidden="true">🕊️</span><span class="mm-token-label">Rest well</span>
+            </button>
+            <button type="button" class="mm-token" data-token="star" aria-pressed="false">
+              <span aria-hidden="true">✨</span><span class="mm-token-label">Never forgotten</span>
+            </button>
+          </div>
+          <label class="mm-field" id="mm-author-field">
+            <span>Your name</span>
+            <input type="text" id="mm-author" maxlength="120" autocomplete="name" />
+          </label>
+          <label class="mm-field">
+            <span>A memory, or a few words</span>
+            <textarea id="mm-body" rows="3" maxlength="2000"
+              placeholder="Something you remember about them…"></textarea>
+          </label>
+          <div class="mm-tribute-actions">
+            <button type="submit" class="mm-btn mm-btn-primary" id="mm-tribute-submit">
+              Leave your tribute
+            </button>
+            <span class="mm-note" id="mm-tribute-note" hidden></span>
+          </div>
+        </form>
+
+        <ul class="mm-tribute-list" id="mm-tribute-list"></ul>
+      </section>
+    </article>
+  </section>
+
+  <!-- ── States ─────────────────────────────────────────────────────────────────────────────── -->
+  <section class="mm-screen" data-screen="loading">
+    <p class="mm-loading">Opening…</p>
+  </section>
+
+  <section class="mm-screen" data-screen="missing">
+    <div class="hero hero-sub">
+      <h1>Not found</h1>
+      <p class="lede" id="mm-missing-text">This memorial is no longer here.</p>
+      <p><a class="mm-btn" href="/memorial">All memorials</a></p>
+    </div>
+  </section>
+</main>
+
+<!-- Create / edit a memorial. A native <dialog> so focus trapping and Esc come for free. -->
+<dialog class="mm-dialog" id="mm-edit-dialog">
+  <form method="dialog" class="mm-form" id="mm-edit-form">
+    <h2 id="mm-edit-title">Create a memorial</h2>
+    <label class="mm-field">
+      <span>Their name</span>
+      <input type="text" id="mm-f-name" maxlength="200" required />
+    </label>
+    <label class="mm-field">
+      <span>A line about them <em>(optional)</em></span>
+      <input type="text" id="mm-f-headline" maxlength="200"
+        placeholder="Beloved mother, grandmother and gardener" />
+    </label>
+    <div class="mm-field-row">
+      <label class="mm-field">
+        <span>Born</span>
+        <input type="text" id="mm-f-born" maxlength="60" placeholder="12 March 1932" />
+      </label>
+      <label class="mm-field">
+        <span>Died</span>
+        <input type="text" id="mm-f-died" maxlength="60" placeholder="4 January 2026" />
+      </label>
+    </div>
+    <label class="mm-field">
+      <span>Their story</span>
+      <textarea id="mm-f-story" rows="8"
+        placeholder="Where they were born, what they loved, who they leave behind…"></textarea>
+    </label>
+    <div class="mm-field-row">
+      <label class="mm-field">
+        <span>Seconds per photograph</span>
+        <input type="number" id="mm-f-seconds" min="3" max="30" step="1" value="7" />
+      </label>
+      <label class="mm-field">
+        <span>Accent</span>
+        <input type="color" id="mm-f-accent" value="#8b6fae" />
+      </label>
+    </div>
+    <p class="mm-form-error" id="mm-edit-error" hidden></p>
+    <menu class="mm-dialog-actions">
+      <button type="button" class="mm-btn" id="mm-edit-cancel">Cancel</button>
+      <button type="submit" class="mm-btn mm-btn-primary" id="mm-edit-save">Save</button>
+    </menu>
+  </form>
+</dialog>
+
+<!-- Choosing a narration voice. -->
+<dialog class="mm-dialog" id="mm-narrate-dialog">
+  <form method="dialog" class="mm-form" id="mm-narrate-form">
+    <h2>Read the story aloud</h2>
+    <p class="mm-form-hint">
+      The story is read by a neural voice and saved as the memorial's sound, so it plays with the
+      photographs. Re-reading replaces the previous recording.
+    </p>
+    <label class="mm-field">
+      <span>Voice</span>
+      <select id="mm-f-voice"></select>
+    </label>
+    <p class="mm-form-error" id="mm-narrate-error" hidden></p>
+    <menu class="mm-dialog-actions">
+      <button type="button" class="mm-btn" id="mm-narrate-cancel">Cancel</button>
+      <button type="submit" class="mm-btn mm-btn-primary" id="mm-narrate-go">Read it</button>
+    </menu>
+  </form>
+</dialog>
+
+<input type="file" id="mm-photo-input" accept="image/*" multiple hidden />
+<input type="file" id="mm-audio-input" accept="audio/*" hidden />
+<audio id="mm-audio" preload="auto" loop></audio>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('memorial.static', filename='js/memorial.js') }}" defer></script>
+{% endblock %}

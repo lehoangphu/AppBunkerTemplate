@@ -1,0 +1,672 @@
+/* Memorial — a quiet place to remember someone.
+ *
+ * Every class is prefixed `mm-` so nothing can leak into another app, and the palette is built on
+ * the shared design tokens rather than redefining colours. The one thing this app adds of its own is
+ * `--mm-accent`: each memorial carries a colour the family chose, set inline on the root by the
+ * script, so the same stylesheet renders every page in its own register.
+ *
+ * The stage deliberately holds every photograph absolutely positioned on top of one another and
+ * cross-fades opacity, rather than moving a strip. A memorial's photographs are wildly different
+ * shapes — a phone snap next to a scanned square print — and a sliding strip makes that ragged,
+ * where a fade does not.
+ */
+
+.mm {
+  --mm-accent: #8b6fae;
+  --mm-stage: #101014;
+  width: 100%;
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: 0 1rem 4rem;
+}
+
+/* Only the active screen is in the document flow; the rest are display:none via [hidden]-like
+   attribute selectors on the root, so no state is ever half-visible during a transition. */
+.mm-screen {
+  display: none;
+}
+.mm[data-view="list"] .mm-screen[data-screen="list"],
+.mm[data-view="page"] .mm-screen[data-screen="page"],
+.mm[data-view="loading"] .mm-screen[data-screen="loading"],
+.mm[data-view="missing"] .mm-screen[data-screen="missing"] {
+  display: block;
+}
+
+.mm-hero h1 {
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+.mm-hero-actions {
+  margin-top: 1.25rem;
+}
+.mm-loading {
+  padding: 4rem 0;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* ── Buttons and fields ───────────────────────────────────────────────────────────────────────── */
+
+.mm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.95rem;
+  cursor: pointer;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.mm-btn:hover {
+  border-color: var(--mm-accent);
+}
+.mm-btn-primary {
+  background: var(--mm-accent);
+  border-color: var(--mm-accent);
+  color: #fff;
+}
+.mm-btn-primary:hover {
+  filter: brightness(1.08);
+}
+.mm-btn-quiet {
+  color: var(--muted);
+}
+.mm-btn-danger:hover {
+  border-color: #b3261e;
+  color: #b3261e;
+}
+.mm-btn[disabled] {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.mm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0 0 0.9rem;
+}
+.mm-field > span {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.mm-field em {
+  font-style: normal;
+  opacity: 0.75;
+}
+.mm-field input,
+.mm-field select,
+.mm-field textarea {
+  /* 16px minimum: anything smaller makes iOS zoom on focus regardless of the viewport lock. */
+  font: inherit;
+  font-size: 16px;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+.mm-field input[type="color"] {
+  padding: 0.2rem;
+  height: 2.6rem;
+}
+.mm-field textarea {
+  resize: vertical;
+  line-height: 1.55;
+}
+.mm-field-row {
+  display: flex;
+  gap: 0.9rem;
+}
+.mm-field-row .mm-field {
+  flex: 1;
+}
+
+.mm-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.mm-note[data-tone="error"] {
+  color: #b3261e;
+}
+.mm-empty {
+  padding: 3rem 0;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* ── Directory ────────────────────────────────────────────────────────────────────────────────── */
+
+.mm-grid {
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  margin-top: 2rem;
+}
+.mm-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+.mm-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--mm-accent);
+}
+.mm-card-cover {
+  aspect-ratio: 4 / 3;
+  background: linear-gradient(160deg, #2a2733, #16151c);
+  object-fit: cover;
+  width: 100%;
+  display: block;
+}
+.mm-card-cover-empty {
+  display: grid;
+  place-items: center;
+  color: #6f6a7d;
+  font-size: 2rem;
+}
+.mm-card-body {
+  padding: 0.9rem 1rem 1.1rem;
+}
+.mm-card-name {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 500;
+}
+.mm-card-dates {
+  margin: 0.15rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.mm-card-headline {
+  margin: 0.5rem 0 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.mm-card-meta {
+  margin: 0.7rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  display: flex;
+  gap: 0.75rem;
+}
+
+/* ── One memorial ─────────────────────────────────────────────────────────────────────────────── */
+
+.mm-back {
+  display: inline-block;
+  margin: 1rem 0 0.5rem;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.9rem;
+}
+.mm-back:hover {
+  color: var(--text);
+}
+
+.mm-stage {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--mm-stage);
+  aspect-ratio: 3 / 2;
+  max-height: 68vh;
+}
+.mm-slides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.mm-slide {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 1.1s ease, transform 9s linear;
+  transform: scale(1);
+  /* An opacity-0 element still swallows clicks. The stack of hidden photographs would otherwise sit
+     over the control bar and eat every press on it, which reads as controls that simply do nothing.
+     No slide is ever a click target, so none of them takes pointer events. */
+  pointer-events: none;
+}
+.mm-slide img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+/* A soft wash of the memorial's colour behind a photograph that does not fill the frame, so a
+   portrait print does not sit in a black void. */
+.mm-slide::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--mm-accent) 22%, transparent), transparent 70%);
+  pointer-events: none;
+}
+.mm-slide[data-active="true"] {
+  opacity: 1;
+  /* A very slow Ken Burns drift. It is the difference between a slideshow and a stack of stills. */
+  transform: scale(1.045);
+}
+.mm-stage[data-state="paused"] .mm-slide[data-active="true"] {
+  transform: scale(1.02);
+}
+
+.mm-stage-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #7a7488;
+}
+
+.mm-begin {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: rgba(12, 12, 16, 0.55);
+  backdrop-filter: blur(2px);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  z-index: 3;
+}
+.mm-begin-mark {
+  display: grid;
+  place-items: center;
+  width: 3.4rem;
+  height: 3.4rem;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  font-size: 1.4rem;
+}
+.mm-begin-text {
+  font-size: 0.95rem;
+  letter-spacing: 0.02em;
+}
+
+.mm-stage-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 0.75rem;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(12, 12, 16, 0.55);
+  backdrop-filter: blur(3px);
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.mm-stage:hover .mm-stage-bar,
+.mm-stage:focus-within .mm-stage-bar,
+.mm-stage[data-touched="true"] .mm-stage-bar {
+  opacity: 1;
+}
+.mm-icon-btn {
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0.4rem 0.55rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.mm-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.mm-icon-btn[data-off="true"] {
+  opacity: 0.45;
+}
+.mm-stage-count {
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 0.78rem;
+  padding: 0 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-caption {
+  margin: 0.6rem 0 0;
+  min-height: 1.4rem;
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.mm-dots {
+  display: flex;
+  gap: 0.35rem;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 0.4rem;
+}
+.mm-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--line);
+  cursor: pointer;
+}
+.mm-dot[aria-selected="true"] {
+  background: var(--mm-accent);
+  transform: scale(1.25);
+}
+
+.mm-ident {
+  text-align: center;
+  margin: 2.25rem 0 0;
+}
+.mm-name {
+  margin: 0;
+  font-size: clamp(1.8rem, 5vw, 2.6rem);
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+.mm-dates {
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.mm-headline {
+  margin: 0.6rem auto 0;
+  max-width: 34rem;
+  font-style: italic;
+  color: var(--text);
+  opacity: 0.85;
+}
+
+.mm-story {
+  max-width: 38rem;
+  margin: 2rem auto 0;
+  line-height: 1.75;
+}
+.mm-story p {
+  margin: 0 0 1.1rem;
+}
+.mm-story p:first-child::first-letter {
+  float: left;
+  font-size: 3.1rem;
+  line-height: 0.85;
+  padding: 0.25rem 0.5rem 0 0;
+  color: var(--mm-accent);
+}
+
+.mm-owner-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+  margin: 2rem 0 0;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.mm-manage {
+  margin: 2rem auto 0;
+  max-width: 38rem;
+}
+.mm-manage h2 {
+  font-size: 1.05rem;
+  font-weight: 500;
+}
+.mm-manage-hint {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin: 0 0 0.75rem;
+}
+.mm-manage-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.mm-manage-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.mm-manage-item[data-dragging="true"] {
+  opacity: 0.4;
+}
+.mm-manage-thumb {
+  width: 3.5rem;
+  height: 3.5rem;
+  object-fit: cover;
+  border-radius: 5px;
+  flex: 0 0 auto;
+  background: var(--line);
+}
+.mm-manage-audio {
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--mm-accent) 18%, transparent);
+  flex: 0 0 auto;
+}
+.mm-manage-body {
+  flex: 1;
+  min-width: 0;
+}
+.mm-manage-caption {
+  width: 100%;
+  font: inherit;
+  font-size: 16px;
+  border: 0;
+  border-bottom: 1px dashed var(--line);
+  background: transparent;
+  color: var(--text);
+  padding: 0.2rem 0;
+}
+.mm-manage-meta {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.mm-manage-drag {
+  cursor: grab;
+  color: var(--muted);
+  padding: 0 0.3rem;
+  background: transparent;
+  border: 0;
+  font-size: 1.1rem;
+}
+
+/* ── Tributes ─────────────────────────────────────────────────────────────────────────────────── */
+
+.mm-tributes {
+  max-width: 38rem;
+  margin: 3rem auto 0;
+  padding-top: 2rem;
+  border-top: 1px solid var(--line);
+}
+.mm-tributes h2 {
+  font-size: 1.15rem;
+  font-weight: 500;
+  margin: 0 0 1.25rem;
+}
+
+.mm-tribute-form {
+  padding: 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.mm-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+.mm-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.mm-token[aria-pressed="true"] {
+  border-color: var(--mm-accent);
+  background: color-mix(in srgb, var(--mm-accent) 12%, transparent);
+}
+.mm-tribute-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.mm-tribute-actions .mm-note {
+  margin: 0;
+}
+
+.mm-tribute-list {
+  list-style: none;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+.mm-tribute {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  border-left: 2px solid color-mix(in srgb, var(--mm-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--mm-accent) 5%, transparent);
+  border-radius: 0 8px 8px 0;
+}
+.mm-tribute-mark {
+  font-size: 1.3rem;
+  line-height: 1.4;
+}
+.mm-tribute-body {
+  flex: 1;
+  min-width: 0;
+}
+.mm-tribute-who {
+  font-weight: 500;
+  font-size: 0.95rem;
+}
+.mm-tribute-when {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-left: 0.4rem;
+}
+.mm-tribute-text {
+  margin: 0.3rem 0 0;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mm-tribute-remove {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.85rem;
+  align-self: flex-start;
+}
+.mm-tribute-remove:hover {
+  color: #b3261e;
+}
+
+/* ── Dialogs ──────────────────────────────────────────────────────────────────────────────────── */
+
+.mm-dialog {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0;
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: 88vh;
+}
+.mm-dialog::backdrop {
+  background: rgba(8, 8, 12, 0.5);
+}
+.mm-form {
+  padding: 1.25rem;
+  overflow: auto;
+  max-height: 88vh;
+}
+.mm-form h2 {
+  margin: 0 0 1rem;
+  font-size: 1.15rem;
+  font-weight: 500;
+}
+.mm-form-hint {
+  margin: -0.5rem 0 1rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.mm-form-error {
+  margin: 0 0 0.75rem;
+  color: #b3261e;
+  font-size: 0.9rem;
+}
+.mm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+
+@media (max-width: 34rem) {
+  .mm-field-row {
+    flex-direction: column;
+    gap: 0;
+  }
+  .mm-stage {
+    aspect-ratio: 4 / 3;
+    border-radius: 8px;
+  }
+  .mm-token-label {
+    display: none;
+  }
+  .mm-token {
+    font-size: 1.05rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mm-slide {
+    transition: opacity 0.2s linear;
+    transform: none !important;
+  }
+}

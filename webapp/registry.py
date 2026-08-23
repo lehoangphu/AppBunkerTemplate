@@ -147,4 +147,16 @@ SUB_APPS: list[SubApp] = [
         theme_color="#0e7490",
         owner="lequocan2001@gmail.com",
     ),
+    SubApp(
+        name="Memorial",
+        description=(
+            "Remember someone with their photographs, their story and a place for anyone who "
+            "knew them to leave a few words."
+        ),
+        url="/memorial",
+        tag="In development",
+        short_name="Memorial",
+        theme_color="#8b6fae",
+        owner="lehoangphu@gmail.com",
+    ),
 ]
