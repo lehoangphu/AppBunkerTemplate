@@ -519,6 +519,19 @@
 
 .frv2-list li { margin: 0.2rem 0; }
 
+/* The period's own argument, and the year's place inside its đại vận. Given a little weight because
+   they are the section's conclusion sitting above the evidence for it — the same relationship the
+   order already states, made visible at a glance on a phone where the two blocks would otherwise
+   look like one list of bullets. */
+.frv2-projection {
+  list-style: none;
+  padding-left: 0;
+  border-left: 2px solid var(--fr-accent, #c9a227);
+  padding-inline-start: 0.7rem;
+}
+
+.frv2-projection li { margin: 0.35rem 0; }
+
 .frv2-status {
   font-size: 0.82rem;
   opacity: 0.65;

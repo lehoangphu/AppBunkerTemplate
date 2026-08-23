@@ -36,10 +36,6 @@ Every user-facing block of the previous structure, and its **one** primary home 
 | `decade-6` | 53–62 tuổi · 2039–2048 | 3.1.6 | 3.0 |
 | `decade-7` | 63–72 tuổi · 2049–2058 | 3.1.7 | 3.0 |
 | `decade-8` | 73–82 tuổi · 2059–2068 | 3.1.8 | 3.0 |
-| `decade-9` | 83–92 tuổi · 2069–2078 | 3.1.9 | 3.0 |
-| `decade-10` | 93–102 tuổi · 2079–2088 | 3.1.10 | 3.0 |
-| `decade-11` | 103–112 tuổi · 2089–2098 | 3.1.11 | 3.0 |
-| `decade-12` | 113–122 tuổi · 2099–2108 | 3.1.12 | 3.0 |
 | `chart-info` | Thông tin lá số | 0.1 | 0.3 |
 | `bazi-overview` | Bát Tự tổng quan | Khám phá Bát Tự | — |
 | `bazi-personality` | Tính cách | 2.1 | Khám phá Bát Tự |
@@ -62,5 +58,5 @@ None. Every interpretation paragraph is rendered as primary content in exactly o
 
 ## Roll-up overlap (excluded from the count by design)
 
-2 strength/watch-out bullet(s) shared between a life axis and 1.6's cross-axis roll-up. §1 defines 1.6 as that roll-up, so this is the requested structure rather than a duplicate; the collapsed face of 1.6 renders tensions only.
+0 strength/watch-out bullet(s) shared between a life axis and 1.6's cross-axis roll-up. §1 defines 1.6 as that roll-up, so this is the requested structure rather than a duplicate; the collapsed face of 1.6 renders tensions only.
 

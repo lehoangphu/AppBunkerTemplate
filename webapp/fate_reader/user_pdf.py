@@ -676,6 +676,14 @@ def _node_rows(node: dict, open_state: _Open) -> list[str]:
         return rows
 
     # Every other node kind — an axis, an overview card's reading, a đại vận, the year.
+    # The period's own argument and the year's place inside its đại vận come **before** the body,
+    # exactly as the page renders them: the body is the natal evidence, these are what it is
+    # evidence for, and a PDF that reversed them would be a different document from the screen.
+    for title_key, body_key in (("projectionTitle", "projection"),
+                                ("yearLayerTitle", "yearLayer")):
+        if node.get(body_key):
+            rows.append(SUBHEADING + _text(node.get(title_key)))
+            rows.extend(_rows(node.get(body_key), ""))
     rows.extend(_deep_rows(node.get("body"), gioi_han=False))
     if _text(node.get("architectureContext")):
         rows.append(SUBHEADING + _text(node.get("architectureContextTitle")))
@@ -776,6 +784,12 @@ def _v2_timeline_rows(timeline: dict) -> list[str]:
     rows = [SUBHEADING + _numbered(timeline.get("number"), timeline.get("title"))]
     if _text(timeline.get("lede")):
         rows.append(PARAGRAPH + _text(timeline.get("lede")))
+    # 3.0's own reading, in the same place the page puts it — above the ticks. It is the section's
+    # only interpretation, so a file that carried the ticks and dropped it would export the
+    # navigation and leave the reading behind.
+    if timeline.get("trajectory"):
+        rows.append(SUBHEADING + _text(timeline.get("trajectoryTitle")))
+        rows.extend(_rows(timeline.get("trajectory"), ""))
     rows.append(PARAGRAPH + " — ".join(entries))
     return rows
 

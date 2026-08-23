@@ -1400,6 +1400,20 @@
     if (payload.kind === "palace") { withRefresh(renderPalaceNode(payload)); return; }
     if (payload.kind === "bazi") { withRefresh(renderBaziNode(payload)); return; }
 
+    // §19/§30 — the period's own argument goes *above* the reading, because the reading is the
+    // natal evidence it was argued from. A đại vận node opened on paragraphs about the person and
+    // left the reader to work out what the decade had to do with them; this is the sentence that
+    // answers that, so it cannot sit under three screens of support.
+    if ((payload.projection || []).length) {
+      host.appendChild(el("h4", "frv2-deep-title", payload.projectionTitle));
+      host.appendChild(list("frv2-list frv2-projection", payload.projection));
+    }
+    // The same, one layer down: where this year sits inside the đại vận it belongs to.
+    if ((payload.yearLayer || []).length) {
+      host.appendChild(el("h4", "frv2-deep-title", payload.yearLayerTitle));
+      host.appendChild(list("frv2-list frv2-projection", payload.yearLayer));
+    }
+
     host.appendChild(renderDeepBody(payload.body));
 
     // §2.x's one line of architecture context — where this axis's palaces sit in the frame 1.4
@@ -1690,6 +1704,12 @@
     const section = el("section", "frv2-timeline");
     section.appendChild(el("h3", "frv2-sub", `${timeline.number} ${timeline.title}`));
     if (timeline.lede) section.appendChild(el("p", "frv2-note", timeline.lede));
+    // §24 — 3.0's own reading, above the ticks. Without it the section was navigation with a
+    // caption: eight periods and no statement anywhere about what moves between them.
+    if ((timeline.trajectory || []).length) {
+      section.appendChild(el("h4", "frv2-deep-title", timeline.trajectoryTitle));
+      section.appendChild(list("frv2-list frv2-projection", timeline.trajectory));
+    }
 
     // The slot the selected đại vận renders into. One at a time, replacing whatever was there —
     // the point of the reset is that selecting 43–52 does not stack it under 33–42.
@@ -1710,6 +1730,10 @@
         `${entry.ageLabel} tuổi`,
         entry.yearLabel,
         entry.isCurrent ? (entry.currentMark || "Hiện tại") : "",
+        // Where this tick sits in the movement 3.0 describes. Spoken, not printed: the track is a
+        // row of ages and a sentence per tick would turn the navigation into the reading. It is
+        // printed in full at the head of the period this tick opens.
+        entry.move || "",
       ].filter(Boolean).join(" · "));
       button.appendChild(el("span", "frv2-tick-age", `${entry.ageLabel} tuổi`));
       button.appendChild(el("span", "frv2-tick-year", entry.yearLabel));

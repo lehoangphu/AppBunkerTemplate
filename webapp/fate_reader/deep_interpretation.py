@@ -286,6 +286,71 @@ TPL_RHYTHM_ARC_PHASE = "{label}, trọng tâm ở {domain}: {theme}"
 TPL_RHYTHM_ARC_STEADY = ("Ba chặng liền nhau — {labels} — giữ trọng tâm ở {domains}, nên thay đổi "
                          "nằm ở cách biểu hiện chứ không ở lĩnh vực.")
 
+#: Part 3 — what a period *does to the natal chart*, which is the one thing a period reading was
+#: never saying.
+#:
+#: A period section used to be the natal reading of the palaces it activates with its subject
+#: swapped: "Giai đoạn này nhấn vào X" followed by paragraphs about the person. Every sentence was
+#: approved and none of them was about the period, so eight decades read as eight restatements of
+#: the same chart and the reader could not tell what the decade had changed.
+#:
+#: The projection below is a *relationship between two things the chart already declared* — exactly
+#: what this module is for. ``period_dims`` are the dimensions declared by the palaces the period
+#: runs on; ``natal_dims`` are the chart's own. Their intersection is what the period brings
+#: forward, the natal remainder is what it leaves in the background, and the period's palace is the
+#: domain that intersection now expresses through. Nothing is added: a dimension the natal chart
+#: never declared cannot appear, which is the same gate :func:`for_period` applies to tensions.
+TPL_PERIOD_SURFACES = ("Việc {span} làm với nguyên cục là đưa {themes} lên trước — phần vốn đã có "
+                       "trong cấu trúc nền, không phải phần giai đoạn thêm vào.")
+TPL_PERIOD_RECEDES = ("Đổi lại, {themes} lùi xuống nền: vẫn còn nguyên trong lá số, nhưng {span} ít "
+                      "đọc qua phần đó hơn.")
+TPL_PERIOD_EXPRESSION = ("Cùng một {theme} của nguyên cục, {span} cho nó biểu hiện chủ yếu qua "
+                         "{domain} — cùng một tính chất, khác chỗ hiện ra.")
+
+#: Part 3.0 — the trajectory across the presented đại vận, which is what turns a list of periods
+#: into a life. Distinct in scope from :data:`TPL_RHYTHM_ARC`, which 1.5 owns and which reads only
+#: the three phases around now: this one reads the whole presented span and says where in it the
+#: reader is standing.
+TPL_TRAJECTORY_SPAN = ("{count} đại vận đang trình bày là một mạch nối tiếp chứ không phải {count} "
+                       "lá số rời nhau: trọng tâm dịch dần từ {first_domain} ở chặng đầu sang "
+                       "{last_domain} ở chặng cuối.")
+TPL_TRAJECTORY_STEADY = ("{count} đại vận đang trình bày giữ trọng tâm ở {first_domain} suốt cả "
+                         "mạch, nên thay đổi giữa các chặng nằm ở cách biểu hiện chứ không ở lĩnh "
+                         "vực.")
+TPL_TRAJECTORY_POSITION = ("Bạn đang ở chặng thứ {position} trong {count}: phần phía trước là nền "
+                           "đã đi qua, phần phía sau là hướng đang tới.")
+TPL_STEP_FIRST = "Chặng mở đầu, trọng tâm ở {domain}."
+TPL_STEP_SHIFT = "Trọng tâm chuyển sang {domain}."
+TPL_STEP_CARRY = "Vẫn ở {domain}, chỗ đổi nằm ở cách biểu hiện."
+
+#: Part 3.1, current period — how it differs from the one before and the one after. §19 already
+#: forbade comparing palace *names*; comparing three themes side by side was the next thing along,
+#: and it still left the reader to work out the difference themselves. These state the movement.
+TPL_STEP_FROM = ("Khác với giai đoạn trước ({from_label}, trọng tâm ở {from_domain}), giai đoạn này "
+                 "đưa trọng tâm về {domain}, nên cùng một nguyên cục được đọc qua một cửa khác.")
+TPL_STEP_FROM_SAME = ("Giai đoạn trước ({from_label}) cũng xoay quanh {domain}; chỗ khác nhau nằm ở "
+                      "cách biểu hiện chứ không ở lĩnh vực.")
+TPL_STEP_TO = ("Giai đoạn kế ({to_label}) chuyển trọng tâm sang {to_domain}, nên phần mà mười năm "
+               "này làm nổi lên là một quãng có giới hạn chứ không phải nền cố định.")
+TPL_STEP_NEW_DIMS = "So với giai đoạn trước, phần mới được đưa lên trước là {themes}."
+
+#: Part 3.2 — the year as a layer **on** the decade, not a second horoscope.
+#:
+#: The annual reading was composed exactly like a decade's, from its own palaces, with the decade
+#: appearing only as a label ("Nằm trong giai đoạn 33–42 tuổi"). Two readings of the same chart at
+#: two scales then said much the same thing, and the year's deep block came back word for word
+#: identical to the decade's, because both intersect with the same natal tensions.
+TPL_YEAR_CARRIES = "Năm {year} đi tiếp mạch của giai đoạn: nó nhấn lại {themes}."
+TPL_YEAR_ADDS = ("Ngoài mạch đó, năm {year} kéo {themes} lên trước — phần có sẵn trong nguyên cục "
+                 "nhưng không phải trọng tâm của mười năm này.")
+#: The same statement when the year carries *nothing* of the decade's own emphasis forward, which is
+#: a real and common case. Without it the sentence above opened "Ngoài mạch đó…" with no mạch named
+#: anywhere before it — a back-reference to a line that had not been printed.
+TPL_YEAR_ADDS_ONLY = ("Năm {year} không đi tiếp mạch chính của giai đoạn mà kéo {themes} lên trước "
+                      "— phần có sẵn trong nguyên cục nhưng không phải trọng tâm của mười năm này.")
+TPL_YEAR_DOMAIN = ("Trong mười năm xoay quanh {period_domain}, năm {year} dồn chú ý vào "
+                   "{year_domain}.")
+
 #: Published so :func:`fate_reader.reading_v2.structural_patterns` can compile them. Order is not
 #: significant; completeness is.
 DEEP_TEMPLATES: tuple[str, ...] = (
@@ -299,6 +364,11 @@ DEEP_TEMPLATES: tuple[str, ...] = (
     TPL_PERIOD_LOUDER, TPL_PERIOD_TASK,
     TPL_RHYTHM_CONTINUITY, TPL_RHYTHM_SHIFT,
     TPL_RHYTHM_ARC, TPL_RHYTHM_ARC_PHASE, TPL_RHYTHM_ARC_STEADY,
+    TPL_PERIOD_SURFACES, TPL_PERIOD_RECEDES, TPL_PERIOD_EXPRESSION,
+    TPL_TRAJECTORY_SPAN, TPL_TRAJECTORY_STEADY, TPL_TRAJECTORY_POSITION,
+    TPL_STEP_FIRST, TPL_STEP_SHIFT, TPL_STEP_CARRY,
+    TPL_STEP_FROM, TPL_STEP_FROM_SAME, TPL_STEP_TO, TPL_STEP_NEW_DIMS,
+    TPL_YEAR_CARRIES, TPL_YEAR_ADDS, TPL_YEAR_ADDS_ONLY, TPL_YEAR_DOMAIN,
 )
 
 
@@ -1234,6 +1304,184 @@ def for_period(chart: dict, period_dims: tuple[str, ...], natal_dims: tuple[str,
         supporting_rule_ids=rule_ids,
         supporting_claim_ids=_claim_ids(rule_ids, claim_ids_by_rule),
     )
+
+
+def _join_themes(dims, limit: int = 2) -> str:
+    """Approved dimension names, joined. Never more than ``limit`` — a list is not an argument.
+
+    Joined with a comma rather than *và* when either name already contains one, because several of
+    them do: ``KNOWLEDGE`` is "chiều tri thức và phân tích", so the natural join produced "chiều tri
+    thức và phân tích và độ ma sát" — a sentence a reader has to parse twice to find where the first
+    name ends.
+    """
+    names = list(dict.fromkeys(n for n in (_theme(d) for d in dims) if n))[:limit]
+    if len(names) > 1 and any(" và " in name for name in names):
+        return ", ".join(names)
+    return " và ".join(names)
+
+
+def period_projection(period_dims: tuple[str, ...], natal_dims: tuple[str, ...], *,
+                      scope_dims: tuple[str, ...] = (), span: str = "mười năm này",
+                      domain: str = "") -> tuple[str, ...]:
+    """What a period does to the natal chart: what it surfaces, what it leaves, where it shows.
+
+    This is the period section's **main argument**, and until it existed there was none — a period
+    reading was the natal reading of the palaces it activates, so it could only ever restate the
+    chart under a new heading. See :data:`TPL_PERIOD_SURFACES` for why that happened.
+
+    Three statements, in a fixed order, and each is a relation between two facts already on the
+    record rather than a new premise:
+
+    * ``period_dims`` — the themes the period's published reading actually led with — intersected
+      with the natal chart's own is what this period brings forward, so a period can never introduce
+      a tendency, and the projection can never name a different emphasis from the thesis above it;
+    * the natal dimensions the period does not touch **at all** are what recedes. The denominator is
+      ``scope_dims``, every dimension the period's whole activation set declares, not the two it
+      leads with: a dimension the decade reaches through its tam phương has not gone quiet merely
+      because it is not the headline, and saying it had would be false about the same chart;
+    * the period's palace is the *domain* through which the surfaced dimension now expresses, which
+      is §30's "changes expression" stated for the reader instead of only for the audit.
+
+    An unknown palace yields no dimensions and therefore no projection, which correctly gives that
+    period nothing rather than a manufactured sentence.
+    """
+    natal_set = set(natal_dims)
+    touched = set(scope_dims) | set(period_dims)
+    surfaced = [d for d in dict.fromkeys(period_dims) if d in natal_set]
+    receded = [d for d in dict.fromkeys(natal_dims) if d not in touched]
+    out: list[str] = []
+    if surfaced:
+        out.append(TPL_PERIOD_SURFACES.format(span=span, themes=_join_themes(surfaced)))
+    if surfaced and receded:
+        out.append(TPL_PERIOD_RECEDES.format(span=span, themes=_join_themes(receded)))
+    if surfaced and domain:
+        out.append(TPL_PERIOD_EXPRESSION.format(span=span, theme=_theme(surfaced[0]),
+                                                domain=domain))
+    return _dedupe(out)
+
+
+def period_step(entries: list[dict], index: int) -> tuple[str, ...]:
+    """How the period at ``index`` differs from the one before it and the one after it.
+
+    ``entries`` is the 3.0 list — each ``{label, domain, dims}`` — so the comparison is between two
+    readings, never between two palace names (§19). Where the domain moves, the movement is stated;
+    where it does not, the sentence says the change is in expression rather than in area, which is
+    the true answer and the one a reader cannot derive from two identical domain names.
+
+    ``TPL_STEP_NEW_DIMS`` is the dimension-level half: what this period puts forward that the
+    previous one did not. It is the difference of two intersections both already gated on the natal
+    chart, so it cannot name anything the chart did not declare.
+    """
+    if not (0 <= index < len(entries)):
+        return ()
+    here = entries[index]
+    domain = _clean(here.get("domain", ""))
+    out: list[str] = []
+    if index > 0:
+        before = entries[index - 1]
+        from_domain = _clean(before.get("domain", ""))
+        from_label = _clean(before.get("label", ""))
+        if from_label and domain and from_domain:
+            out.append(TPL_STEP_FROM_SAME.format(from_label=from_label, domain=domain)
+                       if from_domain == domain
+                       else TPL_STEP_FROM.format(from_label=from_label, from_domain=from_domain,
+                                                 domain=domain))
+        new_dims = [d for d in (here.get("dims") or ()) if d not in set(before.get("dims") or ())]
+        if new_dims:
+            out.append(TPL_STEP_NEW_DIMS.format(themes=_join_themes(new_dims)))
+    if index + 1 < len(entries):
+        after = entries[index + 1]
+        to_domain = _clean(after.get("domain", ""))
+        to_label = _clean(after.get("label", ""))
+        if to_label and to_domain and to_domain != domain:
+            out.append(TPL_STEP_TO.format(to_label=to_label, to_domain=to_domain))
+    return _dedupe(out)
+
+
+def period_move(entries: list[dict], index: int) -> str:
+    """One clause per tick on 3.0, so the timeline reads as a movement rather than a list.
+
+    The tick already carried its own theme, which says what a period *is*. What made 3.0 a list was
+    that nothing said how one tick follows from the one before it — so the reader met eight
+    self-contained periods and had to assemble the trajectory themselves.
+    """
+    if not (0 <= index < len(entries)):
+        return ""
+    domain = _clean(entries[index].get("domain", ""))
+    if not domain:
+        return ""
+    if index == 0:
+        return TPL_STEP_FIRST.format(domain=domain)
+    before = _clean(entries[index - 1].get("domain", ""))
+    if not before:
+        return TPL_STEP_FIRST.format(domain=domain)
+    return (TPL_STEP_CARRY.format(domain=domain) if before == domain
+            else TPL_STEP_SHIFT.format(domain=domain))
+
+
+def period_trajectory(entries: list[dict]) -> tuple[str, ...]:
+    """3.0 — the whole presented span as one movement, and where the reader stands in it.
+
+    Deliberately a different statement from :func:`rhythm_arc`, which 1.5 owns: that one reads the
+    three phases around now and quotes each phase's theme, this one reads the full presented span at
+    the level of *area of life* only. Two scopes, two homes, no repeated sentence.
+
+    It names the two ends and not every stop. An earlier version chained all eight domains with
+    arrows, which is what a trajectory looks like in a diagram and, in Vietnamese prose made of
+    eight approved multi-clause phrases, is a sentence nobody finishes — a list again, with a verb
+    in front of it. Each tick carries its own step line (:func:`period_move`), so the intermediate
+    stops are on the timeline where a reader can walk them.
+    """
+    usable = [e for e in entries if _clean(e.get("domain", ""))]
+    if len(usable) < 2:
+        return ()
+    first = _clean(usable[0].get("domain", ""))
+    last = _clean(usable[-1].get("domain", ""))
+    out = [TPL_TRAJECTORY_STEADY.format(count=len(entries), first_domain=first) if first == last
+           else TPL_TRAJECTORY_SPAN.format(count=len(entries), first_domain=first,
+                                           last_domain=last)]
+    position = next((i for i, e in enumerate(entries) if e.get("isCurrent")), -1)
+    if position >= 0 and len(entries) > 1:
+        out.append(TPL_TRAJECTORY_POSITION.format(position=position + 1, count=len(entries)))
+    return _dedupe(out)
+
+
+def year_in_period(year_dims: tuple[str, ...], period_dims: tuple[str, ...],
+                   natal_dims: tuple[str, ...], *, year: int, year_domain: str = "",
+                   period_domain: str = "") -> tuple[str, ...]:
+    """§32, completed — the year read as a layer on the đại vận rather than beside it.
+
+    The annual section had the decade only as a label. What it owes the reader is the relation:
+    which part of what the decade already reaches this year turns up again, and which part it adds
+    from the natal chart that the decade does not reach at all. Both halves are intersections with
+    ``natal_dims``, so the year cannot introduce anything either — it is the third layer of
+    *nguyên cục → đại vận → lưu niên* and never a horoscope of its own.
+
+    ``period_dims`` is the decade's **whole activation scope**, not the two dimensions it leads
+    with. Compared against the headline pair alone, four charts in five came back "the year does not
+    continue the decade's line", because two dimensions out of twenty rarely contain another two —
+    a framing that is technically true, reads as a negative verdict, and would have been the answer
+    almost every year on almost every chart. Against what the decade actually touches, the split
+    says something: inside the decade's territory, or outside it.
+
+    A year whose emphasis the chart never declared yields nothing here, which is the honest answer
+    and is why this returns a tuple rather than a paragraph with a fallback.
+    """
+    natal_set = set(natal_dims)
+    period_set = set(period_dims)
+    grounded = [d for d in dict.fromkeys(year_dims) if d in natal_set]
+    carries = [d for d in grounded if d in period_set]
+    adds = [d for d in grounded if d not in period_set]
+    out: list[str] = []
+    if carries:
+        out.append(TPL_YEAR_CARRIES.format(year=year, themes=_join_themes(carries)))
+    if adds:
+        out.append((TPL_YEAR_ADDS if carries else TPL_YEAR_ADDS_ONLY).format(
+            year=year, themes=_join_themes(adds)))
+    if out and year_domain and period_domain and year_domain != period_domain:
+        out.append(TPL_YEAR_DOMAIN.format(period_domain=period_domain, year=year,
+                                          year_domain=year_domain))
+    return _dedupe(out)
 
 
 def rhythm_lines(entries: list[dict]) -> tuple[str, ...]:

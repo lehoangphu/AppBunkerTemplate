@@ -12,12 +12,12 @@
     "technical_factors_in_primary_navigation": 0,
     "numbering_collision_count": 0,
     "numbering_collisions": [],
-    "period_count": 12,
+    "period_count": 8,
     "period_numbers_contiguous": true,
     "part3_sections_match_surfaces": true,
     "current_period_highlighted": true,
     "lazy_loading_preserved": true,
-    "initial_payload_bytes": 25322,
+    "initial_payload_bytes": 50612,
     "initial_card_count": 13,
     "deep_nodes_loaded_on_arrival": 0,
     "requests_to_open_career": 1,
@@ -27,9 +27,9 @@
     "semantic_drift": 0,
     "readingStructureV2Authoritative": false,
     "newFrameworkAuthoritative": false,
-    "rollup_overlap": 2,
+    "rollup_overlap": 0,
     "current_period_index": 4,
-    "node_count": 53,
+    "node_count": 45,
     "structure_version": "FR_READING_STRUCTURE_V2_v2.1"
   },
   "ownership": [
@@ -244,34 +244,6 @@
       "orphan": false
     },
     {
-      "old": "decade-9",
-      "title": "83–92 tuổi · 2069–2078",
-      "home": "3.1.9",
-      "secondary": "3.0",
-      "orphan": false
-    },
-    {
-      "old": "decade-10",
-      "title": "93–102 tuổi · 2079–2088",
-      "home": "3.1.10",
-      "secondary": "3.0",
-      "orphan": false
-    },
-    {
-      "old": "decade-11",
-      "title": "103–112 tuổi · 2089–2098",
-      "home": "3.1.11",
-      "secondary": "3.0",
-      "orphan": false
-    },
-    {
-      "old": "decade-12",
-      "title": "113–122 tuổi · 2099–2108",
-      "home": "3.1.12",
-      "secondary": "3.0",
-      "orphan": false
-    },
-    {
       "old": "chart-info",
       "title": "Thông tin lá số",
       "home": "0.1",
@@ -359,26 +331,5 @@
   "orphans": [],
   "unpublished_homes": [],
   "duplicates": [],
-  "rollup_overlap": [
-    {
-      "kind": "exact",
-      "ratio": 1.0,
-      "sections": [
-        "2.4.1",
-        "3.2"
-      ],
-      "text": "Coi trọng quan hệ gần, đầu tư thật cho đời sống chung.",
-      "against": "Coi trọng quan hệ gần, đầu tư thật cho đời sống chung."
-    },
-    {
-      "kind": "exact",
-      "ratio": 1.0,
-      "sections": [
-        "2.4.1",
-        "3.2"
-      ],
-      "text": "Dễ đặt nhiều kỳ vọng vào một người, nên biến động trong quan hệ tác động mạnh.",
-      "against": "Dễ đặt nhiều kỳ vọng vào một người, nên biến động trong quan hệ tác động mạnh."
-    }
-  ]
+  "rollup_overlap": []
 }

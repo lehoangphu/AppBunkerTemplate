@@ -75,7 +75,7 @@ webapp/fate_reader/
   vocabulary.py                     # the presentation vocabulary, one table read in both directions: humanise() rewrites an engine token for a reader, scan() reports any token still present. Tables are taken from the engine's own canonical maps (synthesis, relevance, period_context, ten_gods), never a UI-local copy. Owns PRESENTATION_VERSION, which is presentation identity and deliberately NOT folded into semantic_snapshot_id
   structure_gloss.py                # one explanatory sentence per notable structure in 1.4 — what "tạo thế giáp tại cung Thiên Di", "đồng cung" or "vô chính diệu" DESCRIBES, plus what that palace is about (borrowed verbatim from product_synthesis.PALACE_FRAME). Keyed on the claim's KIND and its humanised text, never on the chart, so the same geometry always gets the same sentence. Says nothing about good/bad/strong/weak and attaches no meaning to a star — those need a named rule and a source, and this ruleset has neither. GLOSS_TEMPLATES declares every sentence it can produce. palace_flank_index()/restates_palace_flank() also identify §23's duplicate: the SAME flank approved twice, once by palace and once by the branch under it — keyed on the star pair as well as the branch, so two different pairs flanking one branch are never collapsed — and level 2 renders it once while the claim trace keeps both spellings
   reading_v2.py                     # READING_STRUCTURE_V2 — the life-axis reading composed on the server and loaded lazily: Khối 0, six overview cards, five axis cards, the timeline, and every deeper unit (axis, palace, Bát Tự dive, decade, year) as a NODE fetched on demand and bound to this reading's semanticSnapshotId. STRUCTURAL_SENTENCES declares every sentence it composes itself, so checks 48/59 can assert the complement — everything else is approved text
-  deep_interpretation.py            # the DEEP INTERPRETATION layer over reading_v2: mechanism (why a tendency arises), the closed six-member interaction vocabulary (REINFORCES / LIMITS / CHANGES_EXPRESSION / CONDITIONS / TENSION / REDIRECTS), InterpretationTension (both sides, how it shows, when each side dominates, how they work together), expression conditions, the two sides of ONE structure, the development path and short technical anchors. Introduces no meaning — only a RELATIONSHIP between two meanings the chart already declared, and only when the chart declared both sides, so a frame rule can never hold up a tension and a firing missing its risk half yields no development. Every record carries supporting_rule_ids / supporting_claim_ids / affected_dimension / scope. DEEP_TEMPLATES is published through reading_v2.structural_patterns() so the no-invented-prose guard covers it unchanged; the narrative ships as body.chieuSau, a separate block, so the two-paragraph cap on a thesis stays exactly where it was. Also owns rhythm_arc() — §24's longitudinal synthesis for 1.5, comparing the current phase and the one either side by DOMAIN and theme — and maturation_licensed()/MATURATION_LICENSED_RULE_IDS, the §31 gate that stops a structure's two approved halves being relabelled "early" and "mature" when no rule and no temporal layer says they are
+  deep_interpretation.py            # the DEEP INTERPRETATION layer over reading_v2: mechanism (why a tendency arises), the closed six-member interaction vocabulary (REINFORCES / LIMITS / CHANGES_EXPRESSION / CONDITIONS / TENSION / REDIRECTS), InterpretationTension (both sides, how it shows, when each side dominates, how they work together), expression conditions, the two sides of ONE structure, the development path and short technical anchors. Introduces no meaning — only a RELATIONSHIP between two meanings the chart already declared, and only when the chart declared both sides, so a frame rule can never hold up a tension and a firing missing its risk half yields no development. Every record carries supporting_rule_ids / supporting_claim_ids / affected_dimension / scope. DEEP_TEMPLATES is published through reading_v2.structural_patterns() so the no-invented-prose guard covers it unchanged; the narrative ships as body.chieuSau, a separate block, so the two-paragraph cap on a thesis stays exactly where it was. Also owns rhythm_arc() — §24's longitudinal synthesis for 1.5, comparing the current phase and the one either side by DOMAIN and theme — and maturation_licensed()/MATURATION_LICENSED_RULE_IDS, the §31 gate that stops a structure's two approved halves being relabelled "early" and "mature" when no rule and no temporal layer says they are. Part 3's period projection lives here for the same reason: period_projection() (what a đại vận brings forward out of the natal chart, what recedes, and the domain it now expresses through), period_move()/period_trajectory() (3.0's own reading — the presented span as one movement and where the reader stands in it), period_step() (how the current period differs from the one before and the one after) and year_in_period() (which part of the đại vận's emphasis the lưu niên continues, and what it adds). All five intersect with the chart's own dimensions, so a period can name only what the natal chart already declared
   fate_reader.md                    # this file
   causal_guard.py                   # the line between COMPOSING two meanings and claiming one ACTS ON the other. Two factors on one domain may be described as coexisting, reinforcing, parallel, in tension or conditioning each other's expression with NO per-pair rule; but "A giải / cứu / chế / phá / làm mạnh / làm yếu / triệt tiêu / thay đổi bản chất của B" is a third proposition neither approved meaning entails, and needs a named interaction rule. The idea was already in synthesis._SYNTHESIS_VERB_RE — what was missing is SUBJECTS: that guard's mention pattern is the four Tứ Hóa, so "Triệt giải Hóa Kỵ" and "Dưỡng kìm Địa Không" were both allowed. Takes its 110 subjects from star_traits.CATALOG (lục sát, Tuần/Triệt, Lộc Tồn, all twelve vòng Trường Sinh stages) plus the four hóa. Keeps diacritics rather than folding them, because giải folds onto giai and "giai đoạn" means phase — the folded matcher reported 62 causal claims on 32,433 correct strings and every one was a false positive. Masks factor names before the negation test, because "Địa Không" contains "không". Runs in product_safety and in synthesis's own §3 checks; licensed_pairs() reads the licence from fired named rules, so no chart means nothing is licensed
   templates/fate_reader/index.html  # the single-page UI (three steps)
@@ -12889,3 +12889,132 @@ charts: **0 firings removed**, 52 added, and every one of the 52 an off-Mệnh b
   The threshold stays at one line per chart. It was not lowered to zero: a chart may still
   legitimately produce a structural line, and pinning a measurement to today's corpus turns a
   property test into a snapshot.
+
+## Part 3 content acceptance — a period that says what it does to the chart
+
+Part 3 was structurally complete and semantically empty. Every đại vận had a reading, every reading
+traced to an approved claim, all 87 `check_fate_reader_reading_v2.py` checks were green — and eight
+decades read as eight restatements of the same natal chart. The root cause is one line of
+composition, and it is worth naming precisely because nothing in the check suite could see it.
+
+### The root cause: a period reading was the natal reading with its subject swapped
+
+`topic_narrative._compose` builds a topic and a period through the *same* path. With `period=True`
+exactly two things change:
+
+1. the subject becomes *"Giai đoạn này"* / *"Năm nay"*;
+2. the thesis becomes *"{subject} nhấn vào {theme names}."* instead of the natal `DIMENSION_THESIS`.
+
+Everything else — `explanation`, `strengths`, `challenges`, `practical_expression`,
+`summary_bullets` — is `rule.luan_giai_vi`, `positive_expression_vi`, `risk_expression_vi`,
+`DIMENSION_DEPTH` and `DIMENSION_MANIFESTATION` **verbatim**. Those are statements about the
+*person*. So a decade's body was the natal reading of the palaces it activates, and there was no
+sentence anywhere in Part 3 saying what the decade *did* to the chart. That is not a Knowledge gap:
+the facts were all on the record, and nothing consulted them.
+
+Three consequences followed from the same shape, and a fourth was a plain bug:
+
+| | Before |
+| - | ------ |
+| **3.0 was a list, not a trajectory** | Eight ticks, each with a theme synthesised from its own palace, and no statement relating any period to the one before it. `deep_interpretation.rhythm_arc` existed and was wired to **1.5** only. |
+| **The current đại vận was not the deepest** | `is_current` added `chieuSau` and a transition block; `luanGiai`, `matThuan`, `diemCanLuuY` were produced identically for all eight. |
+| **Lưu niên was a second horoscope** | `_current_year` calls the same `_period_blocks` on the year's palaces. The decade appeared only as the label *"Nằm trong giai đoạn 33–42 tuổi"*. |
+| **The year's chiều sâu was the decade's, word for word** | `for_period(year_dims)` and `for_period(period_dims)` both intersect the *same* natal tensions and take the top two, so on the fixture the year's two `chieuSau` lines were byte-identical to the decade's. Two blocks, one sentence, and no check compares two different nodes. |
+
+### The repair is a projection, and it introduces no doctrine
+
+`deep_interpretation` is the layer whose contract is *"introduces no meaning — only a RELATIONSHIP
+between two meanings the chart already declared"*, which is exactly the missing statement. Five
+functions, all synthesis over facts already on the record:
+
+| Function | Says |
+| -------- | ---- |
+| `period_projection` | what the period **brings forward** out of the natal chart, what **recedes**, and the domain that now carries it |
+| `period_move` | one clause per tick — where this period stands in the sequence |
+| `period_trajectory` | 3.0's own reading: the presented span as one movement, and where the reader is in it |
+| `period_step` | how the current period differs from the one before and the one after |
+| `year_in_period` | which part of the decade's emphasis the year continues, and what it adds |
+
+Every one is an **intersection with `natal_dims`**, so a period can name only what the chart already
+declared — the same gate `for_period` already applied to tensions. Nothing computes a boundary, an
+age or a date; no named rule is required for the conclusion sentence, because the premises are FACT
+plus approved Knowledge (`DIMENSION_THEME`, `PALACE_FRAME`) and the relation is stated, not asserted.
+
+Four decisions inside it are load-bearing:
+
+- **The projection reads the period's *published* themes, not its palace's dimensions.** Those are
+  different sets — `plan_period` ranks over the whole activation triad — so a decade on Điền Trạch
+  published *"nhấn vào chiều tri thức và phân tích và độ ma sát"* while its palace declared *quan hệ
+  với môi trường*. Sourcing them separately put two statements about the same decade's emphasis side
+  by side naming different things. Only the projection existing made that visible.
+- **"What recedes" is measured against the period's whole activation scope**, not the two dimensions
+  it leads with. A dimension the decade reaches through its tam phương has not gone quiet because it
+  is not the headline, and saying it had would be false about the same chart.
+- **The year is compared against the decade's scope too.** Against the headline pair alone, four
+  charts in five came back *"the year does not continue the decade's line"* — true, negative, and
+  the answer almost every year on almost every chart.
+- **The projection is a node field, not two more `luanGiai` lines.** The reader meets the period's
+  point above the natal evidence for it, and `luanGiai` stays approved rule prose, so check 77 ("no
+  two đại vận are given the same reading") keeps comparing what it was written to compare.
+
+`luanGiai` is now trimmed to **2 paragraphs for a period nobody is in and 3 for the current one** —
+the only place depth is allowed to differ between periods, and the reason the current đại vận is
+now genuinely the deepest rather than the same reading with a flag on it.
+
+### BEFORE / AFTER, measured by `fate_reader_part3_acceptance.py`
+
+Same tool, same charts, working tree versus `git stash`. Columns are per chart: trajectory lines in
+3.0, ticks carrying a step line, periods carrying a projection, depth of the current period vs the
+deepest other, comparison lines, year-layer lines, and whether the year's chiều sâu is the decade's.
+
+| | 3.0 | move | proj | sâu(now) | sâu(khác) | so sánh | lớp năm | năm ≡ vận |
+| - | - | - | - | - | - | - | - | - |
+| **BEFORE** (5 charts) | 0 | 0 | 0 | 6–9 | 4 | 3 | 0 | 1 chart **YES** |
+| **AFTER** (12 charts) | 2 | 8 | 8 | 15–17 | 6 | 6 | 1–3 | none |
+
+21 faults over 5 charts before; **0 faults over 12 charts** after. The tool is a regression guard,
+not just a report: `--strict` exits non-zero.
+
+The fixture's current đại vận (33–42, Điền Trạch) now opens:
+
+> Trọng tâm chuyển sang nhà cửa, chỗ ở và tài sản giữ lâu.
+> Việc mười năm này làm với nguyên cục là đưa chiều tri thức và phân tích, độ ma sát lên trước —
+> phần vốn đã có trong cấu trúc nền, không phải phần giai đoạn thêm vào.
+> Đổi lại, cách ra quyết định và phong cách làm việc lùi xuống nền: vẫn còn nguyên trong lá số,
+> nhưng mười năm này ít đọc qua phần đó hơn.
+> Cùng một chiều tri thức và phân tích của nguyên cục, mười năm này cho nó biểu hiện chủ yếu qua
+> nhà cửa, chỗ ở và tài sản giữ lâu — cùng một tính chất, khác chỗ hiện ra.
+
+and its comparison block leads with the movement rather than three themes side by side:
+
+> Khác với giai đoạn trước (23–32 tuổi, trọng tâm ở nền phúc đức…), giai đoạn này đưa trọng tâm về
+> nhà cửa, chỗ ở và tài sản giữ lâu, nên cùng một nguyên cục được đọc qua một cửa khác.
+> So với giai đoạn trước, phần mới được đưa lên trước là quan hệ với môi trường và độ ổn định.
+> Giai đoạn kế (43–52 tuổi) chuyển trọng tâm sang công việc, sự nghiệp và vai trò xã hội, nên phần
+> mà mười năm này làm nổi lên là một quãng có giới hạn chứ không phải nền cố định.
+
+### What did not change, deliberately
+
+- **Lưu nguyệt is still `LUU_NGUYET_NOT_READY`.** There is no deterministic monthly calculation, and
+  filling the heading would be the one failure this section exists to prevent.
+- **The UI and its lazy loading.** Three node fields (`projection`, `yearLayer`, `trajectory`) render
+  through the blocks `layers` and `transition` already used; the arrival payload still ships one
+  đại vận card, selecting another still costs one request, and the PDF exports the new blocks in the
+  page's own order, so `check_fate_reader_pdf_v2_matches_page.py` stays exact.
+- **No new architecture.** No period engine, no named configuration, no qualification table, no
+  interaction matrix. Every sentence is a declared template in `DEEP_TEMPLATES`, so checks 48 and 59
+  ("semantic drift = 0") cover them unchanged.
+- **Part 2 was not touched.**
+
+### Knowledge gaps this round did *not* close
+
+- **`TENSION_DETAIL` does not cover every dimension pair**, so a period whose two loudest natal
+  dimensions have no entry gets no `chiều sâu` at all. That is the honest behaviour and it is why
+  the year's block is now frequently empty — the year genuinely adds nothing the decade is not
+  already reaching. Closing it needs doctrine for the missing pairs, not code.
+- **`PERIOD_PATTERN_RULES` is still empty** (§11), so no cách cục is completed across layers and a
+  period still publishes structure rather than a verdict. Unchanged and deliberate.
+- **A đại vận's own tứ hóa is carried as an activation record, never as a resident** (§10). The
+  projection reads dimensions, so a decade whose only distinguishing factor is its transformation is
+  read through the palace that transformation lands on rather than through the transformation
+  itself. Naming it directly would need a period interpretation rule that does not exist.

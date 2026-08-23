@@ -1297,6 +1297,15 @@ def _readable_blocks(blocks) -> list[str]:
 
 TRANSITION_TITLE = "Chuyển giữa các giai đoạn"
 LAYERS_TITLE = "Nền · giai đoạn · năm"
+#: The period's own argument, given its own block above the supporting evidence.
+#:
+#: It is a *block*, not two more lines of ``luanGiai``, for two reasons that point the same way. A
+#: reader meets the period's main point before the natal evidence for it, which is the order §19
+#: asks for; and ``luanGiai`` stays a set of lines each of which is approved rule prose, so the
+#: "no two đại vận are given the same reading" check keeps comparing what it was written to compare.
+PROJECTION_TITLE = "Giai đoạn này làm gì với nguyên cục"
+TRAJECTORY_TITLE = "Mạch đi giữa các đại vận"
+YEAR_LAYER_TITLE = "Năm nay nằm ở đâu trong giai đoạn"
 
 
 def _axis_owning(palace: str) -> tuple[str, str] | None:
@@ -1315,7 +1324,7 @@ def _axis_owning(palace: str) -> tuple[str, str] | None:
     return None
 
 
-def _transition(chart: dict, entries: list[dict], index: int) -> list[str]:
+def _transition(chart: dict, entries: list[dict], index: int, steps=()) -> list[str]:
     """§19 — the current decade beside the one before and the one after, as themes.
 
     The theme is **synthesised per decade**, not read off the timeline. The timeline's own
@@ -1328,9 +1337,15 @@ def _transition(chart: dict, entries: list[dict], index: int) -> list[str]:
     nothing after, and inventing either would be inventing astrology to fill a heading — the same
     failure :data:`LUU_NGUYET` exists to avoid. Three syntheses, not twelve: this block is only
     built for the decade the reader is in.
+
+    ``steps`` leads, and is the part that was missing. Three themes side by side is an improvement
+    on three palace names and is still not an answer to *how* this period differs from its
+    neighbours — the reader was left to diff two paragraphs of approved prose. The step lines state
+    the movement outright (:func:`fate_reader.deep_interpretation.period_step`); the three themes
+    stay underneath as the evidence for it.
     """
     by_index = {int(e.get("index") or 0): e for e in entries}
-    out: list[str] = []
+    out: list[str] = list(steps)
     for offset, template in ((-1, TPL_PERIOD_PREV), (0, TPL_PERIOD_NOW), (1, TPL_PERIOD_NEXT)):
         entry = by_index.get(index + offset)
         if not entry:
@@ -1340,7 +1355,7 @@ def _transition(chart: dict, entries: list[dict], index: int) -> list[str]:
         if not theme:
             continue
         out.append(template.format(label=label, theme=theme))
-    return out
+    return _dedupe(out)
 
 
 def _period_theme(chart: dict, entry: dict) -> str:
@@ -1515,6 +1530,51 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
     # then the honest frame below for a decade the engine could not read at all.
     details = reading.decade_details or {}
     current_index = int(timeline_src.get("currentIndex") or 0)
+
+    # §24 applied to 3.0 — the presented đại vận as one movement rather than eight self-contained
+    # periods. Dimensions stay server-side: they are engine vocabulary, and the sentences composed
+    # from them are the only form of it a reader ever meets.
+    #
+    # ``read`` is **the period's own ranked themes**, taken from the trace of the reading it actually
+    # published, and not the dimension list of the palace it runs on. Those are two different sets:
+    # ``plan_period`` ranks over the whole activation triad, so a decade on Điền Trạch published
+    # "nhấn vào chiều tri thức và phân tích và độ ma sát" while its palace declared quan hệ với môi
+    # trường and độ ổn định. Reading them from different places put two statements about the same
+    # decade's emphasis side by side, naming different things — a contradiction on the page, and one
+    # only visible once the projection existed to disagree with the thesis.
+    #
+    # ``scope`` is the union over every palace the period activates, which is the honest denominator
+    # for "what recedes": a natal dimension the decade touches through its tam phương has not gone
+    # quiet just because it is not the headline.
+    step_entries = []
+    for item in timeline_entries:
+        detail = details.get(item["index"]) or (current if item["isCurrent"] else {})
+        trace = (detail or {}).get("trace") or {}
+        read = tuple(d for d in (trace.get("primaryTheme"), trace.get("secondaryTheme")) if d)
+        palaces = [p for p in (trace.get("productPalaces") or []) if p] or [item["palace"]]
+        scope: list[str] = []
+        for palace in palaces:
+            for dim in _period_dimensions(chart, palace):
+                if dim not in scope:
+                    scope.append(dim)
+        own = _period_dimensions(chart, item["palace"])
+        step_entries.append({
+            "label": f"{item['ageLabel']} tuổi".strip(),
+            "domain": ps.PALACE_FRAME.get(item["palace"], ""),
+            "dims": read or own,
+            "scope": tuple(scope) or own,
+            # What :func:`deep_interpretation.for_period` is given. The period's **whole** activation
+            # scope, not the two dimensions it leads with: a tension needs two sides and the pair has
+            # to be one the tension vocabulary knows, so a two-dimension input finds one only by
+            # luck. It is the same denominator the projection's "what recedes" uses, which is what
+            # keeps the two blocks talking about one period rather than about two different ones.
+            "deepDims": tuple(scope) or own,
+            "isCurrent": item["isCurrent"],
+        })
+    for position, item in enumerate(timeline_entries):
+        item["move"] = di.period_move(step_entries, position)
+    trajectory = list(di.period_trajectory(step_entries))
+
     # The current đại vận claims its reading before any other period is composed. Periods are
     # composed in timeline order, so without this Đ1 would take a shared sentence off 3.1.4 — the one
     # decade the reader actually arrived on, and the only one whose card is on the overview. Claiming
@@ -1523,11 +1583,27 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
     if current_number:
         _claim(_readable_blocks([current.get("takeaway", "")]
                                 + list(current.get("luanGiai") or [])), said, current_number)
-    for entry in timeline_entries:
+    current_step: dict = {}
+    for position, entry in enumerate(timeline_entries):
         is_current = entry["isCurrent"]
+        step = step_entries[position]
+        if is_current:
+            current_step = step
+        # The period's own argument (§30, extended): what it brings forward out of the natal chart,
+        # what it leaves in the background, and the domain that now carries it. Computed for every
+        # period, because "what does this decade do to my chart" is the question a reader taps a
+        # tick to ask, and until this existed no decade answered it.
+        projection_core = list(di.period_projection(
+            step["dims"], natal_dims, scope_dims=step["scope"],
+            span="mười năm này", domain=step["domain"]))
+        # The tick's own step line leads the block, so a period opened from the timeline says where
+        # it sits in the sequence before it says what it does. 3.0 states the movement across the
+        # whole span; this is the same movement at one stop, and it is the only place the reader
+        # meets it when they arrive by tapping a tick rather than by reading 3.0.
+        projection = ([entry["move"]] if entry.get("move") else []) + projection_core
         source = details.get(entry["index"]) or (current if is_current else {})
+        owner_key = entry["number"]
         if source:
-            owner_key = entry["number"]
             # The collapsed reading comes from ``luanGiai``, not ``overview``. For a topic card V1's
             # ``overview`` *is* the reading; for a period it is the section's own purpose line plus a
             # pointer at the evidence — "Mười năm bạn đang ở trong, và những cung mà cấu trúc giai
@@ -1553,7 +1629,13 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
             f"period-{entry['index']}", entry["number"],
             f"{entry['ageLabel']} tuổi · {entry['yearLabel']}", "Đại vận",
             headline_sources=headline,
-            reading_sources=reading_lines,
+            # The arrival card is the only Part 3 surface a reader sees without tapping, and the
+            # period's own argument belongs on it rather than one tap behind the natal evidence for
+            # it. Only the current period's card is on the arrival payload, so only that one leads
+            # with the projection; every other card is already a tap from its tick and keeps the
+            # ordering it had.
+            reading_sources=(projection_core[:1] + reading_lines)
+            if (is_current and projection_core) else reading_lines,
             strengths=(source.get("matThuan") or []) if source else [],
             watchouts=(source.get("diemCanLuuY") or []) if source else [],
             detail_node=entry["nodeId"],
@@ -1600,13 +1682,20 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
             # alternative is printing the owning axis's conclusion a second time under a decade
             # heading, which is exactly the duplication this reset removes.
             deep_lines = list(_dedupe(reading_lines))
+        else:
+            # §19's "1–2 main arguments, the rest as supporting evidence", enforced where the
+            # selection happens. The projection above is the argument; ``luanGiai`` is the natal
+            # material it was argued from, so it is kept and trimmed rather than dropped — a period
+            # nobody is in gets two paragraphs of evidence and the one the reader is living in gets
+            # three, which is the *only* place depth is allowed to differ between periods.
+            deep_lines = deep_lines[:3 if is_current else 2]
         # §30 — the current decade is read as natal baseline → what it activates → what tension
         # becomes louder → what developmental task follows. The first two were already here as the
         # transition block; the last two are the deep record, and only the *current* decade gets
         # them: a period nobody is in has no task to emerge, and saying so twelve times would make
         # the one that matters unfindable.
         period_deep = di.for_period(
-            chart, _period_dimensions(chart, entry["palace"]), natal_dims,
+            chart, step["deepDims"], natal_dims,
             f"{entry['ageLabel']} tuổi") if is_current else None
         nodes[entry["nodeId"]] = {
             "nodeId": entry["nodeId"],
@@ -1615,6 +1704,12 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
             "title": f"Đại vận {entry['ageLabel']} tuổi ({entry['yearLabel']})",
             "focus": entry["focus"],
             "isCurrent": is_current,
+            # Above ``body``, and outside it, because it is this period's conclusion and ``body`` is
+            # the evidence. Outside also keeps it out of the "no two đại vận read alike" comparison,
+            # which is written about ``luanGiai`` and would otherwise be measuring two sentences
+            # built from the same closed vocabulary against each other.
+            "projectionTitle": PROJECTION_TITLE if projection else "",
+            "projection": projection,
             "body": cards_mod.deep(
                 luan_giai=deep_lines,
                 chieu_sau=(period_deep.narrative if period_deep is not None else ()),
@@ -1626,7 +1721,8 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
                 status_note=body_source.get("statusNote", ""),
             ),
             "transitionTitle": TRANSITION_TITLE if is_current else "",
-            "transition": _transition(chart, timeline_entries, entry["index"]) if is_current
+            "transition": _transition(chart, timeline_entries, entry["index"],
+                                      di.period_step(step_entries, position)) if is_current
             else [],
             "activatedTitle": "Các lĩnh vực được kích hoạt",
             "activated": list(body_source.get("activated") or []),
@@ -1654,13 +1750,29 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
     # deep block rather than a manufactured one.
     year_palaces = [_clean(str(a)) for a in (year_source.get("activated")
                                              or ur._annual_palaces(chart))]
-    year_dims: list[str] = []
+    year_scope: list[str] = []
     for palace in year_palaces:
         for dim in _period_dimensions(chart, palace):
-            if dim not in year_dims:
-                year_dims.append(dim)
-    year_record = di.for_period(chart, tuple(year_dims), natal_dims, str(view_year),
+            if dim not in year_scope:
+                year_scope.append(dim)
+    year_trace = (year_source.get("trace") or {})
+    year_read = tuple(d for d in (year_trace.get("primaryTheme"), year_trace.get("secondaryTheme"))
+                      if d) or tuple(year_scope)
+    # §32 — the year is the third layer of *nguyên cục → đại vận → lưu niên*, so its own reading is
+    # what it adds **on top of** the decade. Read from the full year dimension set it was not: the
+    # decade and the year both intersect the same natal tensions, so ``for_period`` returned the same
+    # top-two tension for both and the year's chiều sâu came back word for word identical to the
+    # decade's. A year that adds nothing the decade is not already reaching now says nothing here
+    # rather than saying the decade's sentence a second time — the year's relation to the decade is
+    # stated in ``yearLayer`` below, which is the statement that was actually missing.
+    period_scope = tuple(current_step.get("scope") or ())
+    year_own_dims = tuple(d for d in year_scope if d not in set(period_scope))
+    year_record = di.for_period(chart, year_own_dims, natal_dims, str(view_year),
                                 domain=f"năm {view_year}")
+    year_layer = list(di.year_in_period(
+        year_read, tuple(current_step.get("scope") or ()), natal_dims, year=view_year,
+        year_domain=ps.PALACE_FRAME.get(year_palaces[0], "") if year_palaces else "",
+        period_domain=current_step.get("domain", "")))
     year_card = _card(
         "current-year", PART_3_YEAR_NUMBER, year_source.get("title", f"Năm {view_year}"), "Lưu niên",
         headline_sources=(_unsaid([year_source.get("takeaway", "")], said, PART_3_YEAR_NUMBER)
@@ -1669,8 +1781,13 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         # than printed under a second heading. Sourced from the reading rather than from
         # ``overview``, whose first line is the section's purpose ("Thời điểm đang xem trên lá số.")
         # and not a statement about the year. The fallback keeps the card from going blank.
-        reading_sources=(_unsaid(year_deep[:2], said, PART_3_YEAR_NUMBER) or year_deep[:1]
-                         or (year_source.get("overview") or [])[:1]),
+        #
+        # The layer line leads for the same reason the current period's projection leads its card:
+        # the year card is on the arrival payload, and "what this year is inside this decade" is the
+        # thing the card exists to answer.
+        reading_sources=(year_layer[:1]
+                         + (_unsaid(year_deep[:2], said, PART_3_YEAR_NUMBER) or year_deep[:1]
+                            or (year_source.get("overview") or [])[:1])),
         strengths=year_source.get("matThuan") or [],
         watchouts=year_source.get("diemCanLuuY") or [],
         detail_node=year_node,
@@ -1683,8 +1800,10 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         "kind": NODE_YEAR,
         "title": year_source.get("title", f"Năm {view_year}"),
         "decadeContext": year_source.get("decadeContext", ""),
+        "yearLayerTitle": YEAR_LAYER_TITLE if year_layer else "",
+        "yearLayer": year_layer,
         "body": cards_mod.deep(
-            luan_giai=year_deep,
+            luan_giai=year_deep[:3],
             chieu_sau=year_record.narrative,
             mat_thuan=year_source.get("matThuan") or [],
             diem_can_luu_y=year_source.get("diemCanLuuY") or [],
@@ -1722,6 +1841,12 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         "number": PART_3_TIMELINE_NUMBER,
         "title": "Dòng thời gian tổng quan",
         "lede": timeline_src.get("lede", ""),
+        # §24 — 3.0's own reading. Without it the section was a control: a lede, eight ticks and no
+        # statement anywhere about what moves between them, which is the "danh sách các vận độc lập"
+        # the review named. Its scope is the whole presented span, so it does not repeat 1.5, whose
+        # arc reads only the three phases around now.
+        "trajectoryTitle": TRAJECTORY_TITLE if trajectory else "",
+        "trajectory": trajectory,
         "currentIndex": current_index,
         "entries": timeline_entries,
         # §11 — the timeline *is* the navigation for Part 3, so it has to say so to the client.
