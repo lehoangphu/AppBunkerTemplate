@@ -893,6 +893,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 | **gpt-5-mini** | Azure OpenAI — text, reasoning (v1 Responses API) | `gpt-5-mini` | `AZURE_OPENAI_GPT5_MINI_ENDPOINT`, `AZURE_OPENAI_GPT5_KEY`, `AZURE_OPENAI_GPT5_API_VERSION`, `AZURE_OPENAI_GPT5_MINI_DEPLOYMENT` |
 | **Phi-4-reasoning** | Foundry — text, reasoning (chat completions) | `Phi-4-reasoning` | `AZURE_PHI4_ENDPOINT`, `AZURE_PHI4_API_KEY`, `AZURE_PHI4_API_VERSION`, `AZURE_PHI4_DEPLOYMENT` |
 | **DeepSeek-V4-Flash** | Foundry — text (chat completions), **billed pay-as-you-go, not credits** | `DeepSeek-V4-Flash` | `AZURE_DEEPSEEK_ENDPOINT`, `AZURE_DEEPSEEK_KEY`, `AZURE_DEEPSEEK_DEPLOYMENT` |
+| **grok-4.3** | Foundry — text, reasoning (chat completions), **billed pay-as-you-go, not credits** | `grok-4.3` | `AZURE_GROK_ENDPOINT`, `AZURE_GROK_KEY`, `AZURE_GROK_DEPLOYMENT` |
 | **GPT realtime** | Azure OpenAI — realtime speech-to-speech (voice) | `gpt-realtime-2.1` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` (`2025-04-01-preview`), `AZURE_OPENAI_REALTIME_DEPLOYMENT` |
 | **GPT realtime (backup)** | Azure OpenAI — realtime speech-to-speech, failover for the above on an independent resource **and subscription** | `gpt-realtime-2.1` | `AZURE_OPENAI_BACKUP_ENDPOINT`, `AZURE_OPENAI_BACKUP_KEY`, `AZURE_OPENAI_BACKUP_REALTIME_DEPLOYMENT` |
 | **GPT realtime translate** | Azure OpenAI — realtime speech translation (voice), on its own `/openai/v1/realtime/translations` path | `gpt-realtime-translate` | shares `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` (takes **no** api-version); deployment name in `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` |
@@ -942,12 +943,19 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   neither `/openai/…` nor the Black Forest Labs one. **Two image models now exist**: reach for
   FLUX.2-pro when you want its look or a JPEG, and MAI-Image-2.5-Flash when you want PNG or a
   non-square aspect ratio (FLUX ignores size; this one honours `width`/`height`).
-- **`DeepSeek-V4-Flash` is the one model that costs real money.** It sits on
+- **`DeepSeek-V4-Flash` and `grok-4.3` are the two models that cost real money.** Both sit on
   `phupaygo-centralus` (`AI-PayGo`, `centralus`) in the **`Phu Pay As You Go`** subscription — a
   third subscription, billed per token rather than drawn from a credit grant. Everything else here
-  spends credits, so the usual "just try it" instinct is wrong for this one: prefer `gpt-5.6-luna`
-  unless DeepSeek is specifically wanted, never point a poll loop or a retry storm at it, and keep
-  `max_tokens` tight. Its key is its own value, so rotating it affects nothing else.
+  spends credits, so the usual "just try it" instinct is wrong for these two: prefer `gpt-5.6-luna`
+  unless one of them is specifically wanted, never point a poll loop or a retry storm at them, and
+  keep `max_tokens` tight. **They are one deployment apart on one resource, so
+  `AZURE_DEEPSEEK_KEY` and `AZURE_GROK_KEY` hold the identical value** — rotating that key takes
+  both out at once, and it takes out nothing else.
+- **`grok-4.3` is a reasoning model, and `max_tokens` does not cap the reasoning — that is the
+  cost trap.** Measured: `"Say OK"` with `max_tokens: 16` returned one token of content and billed
+  **255 reasoning tokens**; a one-line bat-and-ball question billed **716**. So `max_tokens` bounds
+  what you *read*, not what you *pay for*, which is exactly backwards from the intuition on the one
+  model where that matters. See [Calling grok-4.3](#calling-grok-43--reasoning-text-findings-do-not-re-probe).
 
   | Variable | Resource | Resource group | Subscription |
   | -------- | -------- | -------------- | ------------ |
@@ -958,7 +966,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   | `AZURE_OPENAI_LUNA_BACKUP_KEY`, `AZURE_OPENAI_BACKUP_KEY` | `phu150uscentral-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_OPENAI_GPT5_KEY` | `phuopenai-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_PHI4_API_KEY` | `FoundryNoLimit` | `AI_150NoLimit` | 150 credit with pay, no limit |
-  | `AZURE_DEEPSEEK_KEY` | `phupaygo-centralus` | `AI-PayGo` | **Phu Pay As You Go** |
+  | `AZURE_DEEPSEEK_KEY`, `AZURE_GROK_KEY` | `phupaygo-centralus` | `AI-PayGo` | **Phu Pay As You Go** |
 
   They are spread across three subscriptions, so `az cognitiveservices account keys list` finds only
   some of them until you `az account set --subscription` to the right one.
@@ -969,7 +977,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   commands in two different subscriptions, which is exactly the step that silently half-works.
 - **Only `AZURE_OPENAI_*` (realtime, main and backup), `AZURE_OPENAI_TERRA_*`,
   `AZURE_OPENAI_LUNA_*` (main and backup), `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`,
-  `AZURE_DEEPSEEK_*`, `AZURE_SPEECH_*` (primary and backup),
+  `AZURE_DEEPSEEK_*`, `AZURE_GROK_*`, `AZURE_SPEECH_*` (primary and backup),
   `COMMUNICATION_SERVICES_*` (primary and backup) and
   `ACS_EMAIL_*` (primary and backup) are set on the App Service.** gpt-5-mini and Phi-4 are
   configured for local development only, so an app that ships using them must have its variables
@@ -1324,6 +1332,51 @@ failing. Measured over ~70 calls:
   never retry the 401.
 - Cold start is real and separate from all of the above: the **first** call after a long idle took
   **25–42 s**. Warm it, or don't put it on a page's critical path.
+
+#### Calling grok-4.3 — reasoning text, findings, do not re-probe
+
+Verified end to end against the live deployment. A **chat-completions** model sharing the endpoint,
+the key and the pay-as-you-go subscription with DeepSeek-V4-Flash, so everything in the section
+above about *where* it lives applies unchanged — but it behaves differently in the ways that cost
+money, and those differences are the point of this section.
+
+- **URL:** `AZURE_GROK_ENDPOINT` exactly as configured —
+  `https://phupaygo-centralus.services.ai.azure.com/openai/v1/chat/completions`, the **same URL as
+  DeepSeek**; only `model` selects between them. Auth is an **`api-key` header**. **No
+  `api-version`**, and do not append `/openai/deployments/<name>/…`.
+- **`model` is mandatory and case-insensitive** — `grok-4.3` and `Grok-4.3` both work, while
+  `grok-4-3` returns `404 DeploymentNotFound`. The dot is load-bearing; the case is not.
+- Minimal working body: `{"model": "grok-4.3", "messages": [...], "max_tokens": N}`.
+
+##### It always reasons, and `max_tokens` does not bound what you pay for
+
+This is the one finding worth the section. Reasoning is not optional and not requested — it happens
+on every call, and it is billed:
+
+| Prompt | `max_tokens` | `completion_tokens` | `reasoning_tokens` | `total_tokens` |
+| ------ | ------------ | ------------------- | ------------------ | -------------- |
+| "Say OK" | 16 | 1 | **255** | 262 |
+| bat-and-ball, "answer with just the number" | 2048 | 3 | **716** | 757 |
+
+- **`max_tokens: 16` did not stop it spending 255 tokens thinking.** `max_tokens` caps the visible
+  answer, so on this model the usual "keep `max_tokens` tight to control cost" reflex controls
+  almost nothing. The only real levers are prompting for less deliberation and not calling it.
+- **`completion_tokens` excludes the reasoning; `total_tokens` includes it.** A cost estimate built
+  on `completion_tokens` — the obvious field — is wrong by two orders of magnitude here. Read
+  `usage.completion_tokens_details.reasoning_tokens`, and log it, or the expensive part of the bill
+  is invisible in your own telemetry. (Contrast DeepSeek, where that same field measured `0`.)
+- **You pay for the thinking and never see it.** There is no `reasoning_content` on the message —
+  the reply carries only `role` and `content` — so the tokens cannot be inspected, cached or reused.
+- **Budget on wall clock too:** ~3–4 s for a trivial answer, **8.6 s** for the one-line reasoning
+  question, because the latency tracks the hidden reasoning rather than the visible answer. A short
+  reply is not a fast one, so keep it off a request's critical path or stream it.
+- **Deployed capacity is 50**, against DeepSeek's 20 on the same resource — so it tolerates
+  concurrency better, but it shares that resource, and the DeepSeek section's **silent stall with no
+  `429`** is a property worth assuming here too until measured otherwise. Set an explicit client
+  timeout regardless: an un-timed-out call parks one of the App Service's 32 shared threads.
+- The reply's `usage` also carries `audio_prompt_tokens`, `prompt_tokens_details.image_tokens` and
+  `num_sources_used`, implying image input and some retrieval capability. All **untested** — don't
+  build on them without checking.
 
 #### Calling FLUX.2-pro — image generation, findings, do not re-probe
 
