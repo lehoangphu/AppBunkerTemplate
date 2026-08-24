@@ -1,12 +1,17 @@
 """The add-task confirmation overlay must let you change the model, and that choice must be filed.
 
-**Dev-only.** It drives a real Chromium through Playwright, which is deliberately *not* in
-``webapp/requirements.txt`` — same rule as ``tools/generate_pwa_icons.py`` and Pillow. Install it
-only when you want to run the check::
+**Dev-only, and local-only.** It drives a real Chromium through Playwright, which is deliberately
+*not* in ``webapp/requirements.txt`` — same rule as ``tools/generate_pwa_icons.py`` and Pillow.
+Install it only when you want to run the check::
 
     pip install playwright && playwright install chromium
-    python app.py                                   # in another shell, e.g. PORT=9014
+    # in another shell, with Google auth off so the builder form is not disabled:
+    $env:PORT=9014; $env:GOOGLE_CLIENT_ID=""; $env:GOOGLE_CLIENT_SECRET=""; python app.py
     python tools/check_masterbuilder_confirm_model.py http://127.0.0.1:9014
+
+Point it at production and it times out on ``#mb-app`` rather than failing an assertion: signed out,
+``masterbuilder/__init__.py`` renders an empty app list and disables the form, so there is no task to
+build. That is the page working as intended, not a regression — run it against a local server.
 
 What this pins, and why each part is here:
 
