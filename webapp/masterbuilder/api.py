@@ -188,6 +188,18 @@ def register_api(bp) -> None:
                 "unservedModels": [],
                 "stalled": False,
             }
+        # Which models are still being served, and which have stopped. Every alarm in `queue` above
+        # is conditioned on ready work existing, so with an empty queue they are quiet by
+        # construction and a dead worker is invisible — which is exactly how two of five scheduled
+        # workers stayed dead for days behind a "Queue healthy" watchdog. This is the fleet's own
+        # liveness, independent of whether there is anything to do. Tokenless for the same reason as
+        # `queue`: the failure it reports is one where nobody is left holding a token.
+        try:
+            fleet = store.fleet_snapshot()
+        except RUNTIME_ERRORS:
+            # Degrade to "nothing known" rather than "nothing dormant" — a database outage must not
+            # be able to read as a healthy fleet.
+            fleet = {"live": [], "dormant": [], "dormantAfterSeconds": None}
         identity = _current_identity()
         account = None
         if identity and identity.get("email"):
@@ -239,6 +251,7 @@ def register_api(bp) -> None:
             maxFileBytes=store.MAX_FILE_BYTES,
             maxTotalFileBytes=store.MAX_TOTAL_FILE_BYTES,
             queue=queue,
+            fleet=fleet,
             account=account,
             admin=bool(_admin_session()),
         )

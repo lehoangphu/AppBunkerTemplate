@@ -69,6 +69,35 @@ HEARTBEAT_TIMEOUT_SECONDS = 120
 # accumulating every worker that ever registered.
 AGENT_DISPLAY_WINDOW_SECONDS = 30 * 60  # 30 minutes
 
+# --- Fleet liveness ------------------------------------------------------------------------------
+#
+# The directory above answers "who is here now". It cannot answer the question that actually goes
+# wrong: **who used to be here and has stopped coming back.** Those are different failures and only
+# the second one is silent.
+#
+# The queue's own alarms (`stalled`, `unservedModels`) are all conditioned on there being *ready
+# work*. With an empty queue they are quiet by construction, so a worker can die and nothing
+# anywhere says so — measured, not hypothesised: two of five scheduled workers were dead for 63 and
+# 37 hours behind a queue reading `ready=0, stalled=false`, and the watchdog printed "Queue
+# healthy" every 15 minutes throughout.
+#
+# What makes a dead worker detectable without knowing the intended fleet size is that the `agents`
+# table remembers every registration. A model that was being served and has now been silent for far
+# longer than any restart interval is a worker whose schedule has stopped — which is the shape of
+# the failure, because a scheduled run that never terminates permanently disables its own trigger
+# (see docs/agent.md §0.2).
+#
+# Grouped by **model**, never by `agent_id`: every run registers a fresh id, so per-id tracking would
+# report every past run as a corpse. The model is the thing that is supposed to stay served.
+#
+# The threshold has to clear a *healthy* gap. A scheduled worker exits at a ~50-minute park budget
+# and the scheduler restarts it within the hour, so a legitimate silence is ~10 minutes. Three hours
+# is far outside that and still catches a stopped schedule on its third missed tick.
+FLEET_DORMANT_AFTER_SECONDS = 3 * 60 * 60  # 3 hours
+# Past this, treat the model as retired rather than broken. Without an upper bound every model ever
+# trialled would be reported dead forever, and an alarm that lists permanent history gets muted.
+FLEET_RETENTION_SECONDS = 7 * 24 * 60 * 60  # 7 days
+
 # --- Task liveness -------------------------------------------------------------------------------
 #
 # A claimed task is only genuinely being worked while the agent holding it keeps saying so. The
@@ -547,6 +576,77 @@ def list_agents() -> dict:
     items = [_agent_dict(row, now) for row in rows if _agent_recent(row, now)]
     models = sorted({item["model"] for item in items if item["model"]})
     return {"agents": items, "models": models, "heartbeatTimeoutSeconds": HEARTBEAT_TIMEOUT_SECONDS}
+
+
+def _fleet_label(value: str) -> str:
+    """A model name safe to put in a log line, a shell variable and a CI step output.
+
+    The string is whatever an agent typed at registration, and it ends up on a tokenless endpoint
+    that a CI job parses into ``key=value`` step outputs and then echoes. A newline there would
+    forge an extra output; a quote or ``$(...)`` reaching a shell would be worse. Neither is a
+    plausible accident, but the sanitising belongs at the source rather than in every consumer —
+    the workflow also passes these through the environment rather than interpolating them, so the
+    two defences are independent.
+    """
+    collapsed = re.sub(r"[\s\x00-\x1f]+", " ", value or "").strip()
+    return collapsed[:80]
+
+
+def fleet_snapshot() -> dict:
+    """Which models are being served right now, and which have stopped being served.
+
+    Answers the question the queue's own alarms structurally cannot: with ``ready=0`` every
+    stall signal is quiet, so a dead worker leaves no trace anywhere. This reads the one durable
+    record of intent the system keeps — that a model *was* being served — and reports the models
+    that have since gone quiet.
+
+    Grouped by folded model rather than ``agent_id`` because a fresh id is minted per run; see the
+    note beside :data:`FLEET_DORMANT_AFTER_SECONDS`. Returns::
+
+        {"live": ["claude-sonnet-5", ...],
+         "dormant": [{"model": "claude-haiku-4.5", "silentSeconds": 227400}, ...],
+         "dormantAfterSeconds": 10800}
+
+    ``dormant`` is sorted longest-silent first, so the worst offender leads the alert. No
+    ``agent_id`` is exposed: ids embed the worker's machine name and this feeds a tokenless
+    endpoint.
+    """
+    schema.ensure_schema()
+    now = _now()
+    with db.get_engine().connect() as conn:
+        rows = conn.execute(
+            select(agents.c.model, agents.c.last_seen_at).where(agents.c.last_seen_at.isnot(None))
+        ).all()
+
+    # Most recent heartbeat per folded model, keeping the label the agent actually reported so the
+    # alert names the model the way its workflow does.
+    latest: dict[str, tuple[datetime, str]] = {}
+    for row in rows:
+        key = _normalise_model(row.model)
+        if not key:
+            continue
+        seen = _as_utc(row.last_seen_at)
+        current = latest.get(key)
+        if current is None or seen > current[0]:
+            latest[key] = (seen, row.model)
+
+    live: list[str] = []
+    dormant: list[dict] = []
+    for key, (seen, label) in latest.items():
+        silent = (now - seen).total_seconds()
+        if silent <= HEARTBEAT_TIMEOUT_SECONDS:
+            live.append(_fleet_label(label))
+        elif FLEET_DORMANT_AFTER_SECONDS < silent <= FLEET_RETENTION_SECONDS:
+            dormant.append({"model": _fleet_label(label), "silentSeconds": int(silent)})
+        # Between the two windows is an ordinary restart gap, and past retention is a retired
+        # model. Neither is a fault, so neither is reported.
+
+    dormant.sort(key=lambda item: item["silentSeconds"], reverse=True)
+    return {
+        "live": sorted(set(live)),
+        "dormant": dormant,
+        "dormantAfterSeconds": FLEET_DORMANT_AFTER_SECONDS,
+    }
 
 
 def register_agent(agent_id: str, name: str, model: str, available: bool = True) -> dict:

@@ -15,6 +15,15 @@ name: MasterBuilder queue watchdog
 #
 # `masterbuilder.md` nominated this step in as many words: "stalled is reported, not acted on ... If
 # every worker dies at 3 a.m. the queue still waits for a human to look."
+#
+# One assumption above turned out to be false, and the fleet check exists because of it. "A crashed
+# agent is replaced by the next scheduled one" is only true if the crashed run *ends*. A scheduled
+# run that never terminates keeps its workflow shut, because the scheduler skips a workflow whose
+# previous run is still active — so that worker is gone until a human intervenes. Worse, every alarm
+# below is conditioned on ready work existing, so with an empty queue the whole check was silent:
+# measured, two of five workers were dead for 63 and 37 hours while this job printed "Queue healthy"
+# every 15 minutes. `fleet.dormant` reports the models that have stopped being served, and needs no
+# ready work to notice.
 
 on:
   schedule:
@@ -72,44 +81,96 @@ jobs:
           stalled = bool(queue.get("stalled"))
           unserved = queue.get("unservedModels") or []
 
+          # Fleet liveness is independent of the queue: every check above needs ready work to exist
+          # before it can fire, so an empty queue silences all of them while workers die.
+          fleet = cfg.get("fleet") or {}
+          dormant = fleet.get("dormant") or []
+          # "model (Nh)" per stopped worker, longest-silent first — the server already sorted them.
+          summary = ", ".join(
+              f"{d.get('model')} ({round((d.get('silentSeconds') or 0) / 3600)}h)" for d in dormant
+          )
+
           print(f"ready={ready}")
           print(f"age={int(age)}")
           print(f"stalled={str(stalled).lower()}")
           print(f"unserved={','.join(unserved)}")
           print(f"waiting={cfg.get('waiting') or 0}")
           print(f"doc_version={cfg.get('agentDocVersion') or 0}")
+          print(f"live={','.join(fleet.get('live') or [])}")
+          print(f"dormant_count={len(dormant)}")
+          print(f"dormant={summary}")
           PY
 
       - name: Report
+        # Values are passed through the environment, never interpolated into the script body.
+        # `unserved` and `dormant` carry model names an agent chose at registration, and a
+        # `${{ }}` substitution would splice those straight into the shell source — the classic
+        # workflow script-injection shape. The server also sanitises the labels; these are two
+        # independent defences because either one alone is a single point of failure.
+        env:
+          UNREACHABLE: ${{ steps.probe.outputs.unreachable }}
+          READY: ${{ steps.probe.outputs.ready }}
+          AGE: ${{ steps.probe.outputs.age }}
+          STALLED: ${{ steps.probe.outputs.stalled }}
+          UNSERVED: ${{ steps.probe.outputs.unserved }}
+          WAITING: ${{ steps.probe.outputs.waiting }}
+          DORMANT_COUNT: ${{ steps.probe.outputs.dormant_count }}
+          DORMANT: ${{ steps.probe.outputs.dormant }}
+          LIVE: ${{ steps.probe.outputs.live }}
         run: |
           set -uo pipefail
 
-          if [ "${{ steps.probe.outputs.unreachable }}" = "true" ]; then
+          if [ "${UNREACHABLE:-}" = "true" ]; then
             echo "::error title=MasterBuilder unreachable::/masterbuilder/config did not answer after 3 attempts."
             echo "The site may be down, or DNS/TLS may have broken. Check /health first."
             exit 1
           fi
 
-          READY="${{ steps.probe.outputs.ready }}"
-          AGE="${{ steps.probe.outputs.age }}"
-          STALLED="${{ steps.probe.outputs.stalled }}"
-          UNSERVED="${{ steps.probe.outputs.unserved }}"
-          WAITING="${{ steps.probe.outputs.waiting }}"
+          # Defaults, so `set -u` cannot abort the job when an older deploy omits a field.
+          READY="${READY:-0}"
+          AGE="${AGE:-0}"
+          STALLED="${STALLED:-false}"
+          WAITING="${WAITING:-0}"
+          DORMANT_COUNT="${DORMANT_COUNT:-0}"
 
-          echo "ready=$READY  oldest=${AGE}s  stalled=$STALLED  waiting=$WAITING  unserved=[$UNSERVED]"
+          echo "ready=$READY  oldest=${AGE}s  stalled=$STALLED  waiting=$WAITING  unserved=[${UNSERVED:-}]"
+          echo "fleet live=[${LIVE:-}]  dormant=[${DORMANT:-}]"
+
+          # Fleet check first, because it is the one that fires when the others *cannot*. Both
+          # alarms below need ready work to exist; this one does not, and the failure it catches is
+          # therefore the only one that is completely silent. A worker whose scheduled run never
+          # terminates permanently disables its own trigger (docs/agent.md §0.2), so it does not
+          # come back on its own and no amount of waiting will fix it.
+          #
+          # Reported but not fatal: the queue may be perfectly well served by the workers that
+          # remain, and failing the job would then be crying wolf about capacity rather than
+          # correctness. It becomes an error only when the shortfall is also costing throughput,
+          # which the two checks below already detect.
+          if [ "${DORMANT_COUNT:-0}" -gt 0 ]; then
+            echo "::warning title=MasterBuilder worker stopped::$DORMANT_COUNT model(s) were being served and have gone quiet: $DORMANT. Live: [${LIVE:-none}]. Almost always a scheduled run that never exited — the app's Automations tab will still show it 'running', which is what keeps its schedule from firing again. Stop that run, then let the schedule restart it."
+          fi
 
           # Two independent alarms, because they mean different things and want different fixes.
           #
           # `stalled` is the server's own verdict: ready work exists that nothing alive can claim.
-          # It is the precise signal, and it fires even when the age is still small. But it has two
-          # very different causes, and telling someone to check the wrong one wastes the alert:
+          # It is the precise signal, and it fires even when the age is still small. But it has
+          # three very different causes, and telling someone to check the wrong one wastes the
+          # alert:
           #
           #   - nothing is parked at all  -> the dispatcher really is down;
+          #   - the model went dormant    -> a workflow for it exists and has stopped, so the fix
+          #                                  is to restart that worker, NOT to re-file the task;
           #   - agents ARE parked         -> they just do not serve that model, so the task was
           #                                  filed against a model name no workflow runs (a retired
           #                                  model, or a typo). Restarting the app fixes nothing.
+          #
+          # The middle case used to be reported as the last one, which sent people to re-file a
+          # perfectly good task against a different model instead of reviving the worker that was
+          # always meant to run it.
           if [ "$STALLED" = "true" ]; then
-            if [ "$WAITING" -gt 0 ]; then
+            if [ "${DORMANT_COUNT:-0}" -gt 0 ]; then
+              echo "::error title=MasterBuilder worker stopped::Ready work is unserved (${UNSERVED:-none}) and $DORMANT_COUNT model(s) that used to be served have gone quiet: $DORMANT. Do NOT re-file the task — a workflow for it exists and has stopped. Its run is probably still shown 'running' in Automations, which is what stops the schedule restarting it."
+            elif [ "$WAITING" -gt 0 ]; then
               echo "::error title=MasterBuilder model unserved::$WAITING agent(s) are parked, but none can claim the ready work — its model is unserved (${UNSERVED:-none}). The dispatcher is healthy; the task is aimed at a model no workflow runs. Re-file it against a live model, or add a workflow for that one."
             else
               echo "::error title=MasterBuilder dispatcher down::Ready work (unserved models: ${UNSERVED:-none}) and NO agent is parked at all. Check that the Copilot app is open and its agent workflows are enabled and scheduled."

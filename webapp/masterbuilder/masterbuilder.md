@@ -752,7 +752,7 @@ webapp/masterbuilder/
 ../tools/check_masterbuilder_files.py  # dev-only: a task carries files of any type; `pictures` stays images-only for old clients; unknown types are named from the extension; the limits fit inside the 32 MB request cap
 ../tools/check_masterbuilder_confirm_model.py  # dev-only Playwright check: the confirmation overlay's model dropdown offers what Advanced offers, opens on it, mirrors back, files what it shows, and keeps a chosen model whose agent went offline
 ../static/sw.js                         # platform service worker — carries the opt-in `cache-boot-assets` message this app uses
-../../.github/workflows/masterbuilder-watchdog.yml  # off-machine: fails every 15 min when the queue is stalled or backing up
+../../.github/workflows/masterbuilder-watchdog.yml  # off-machine: fails every 15 min when the queue is stalled or backing up, and warns when a worker has stopped (fleet.dormant)
 ```
 
 ## Public API documentation
@@ -994,7 +994,7 @@ Dashboard (human):
 | Method & path | Purpose | Success |
 | --- | --- | --- |
 | `GET /masterbuilder/` | The dashboard page | `200` HTML |
-| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, aiBackup, email, emailBackup, emailResources:[{name,role,endpoint,healthy,cooldownSeconds}], agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting, maxFiles, maxFileBytes, maxTotalFileBytes, queue:{ready, readyModels, readyOldestAgeSeconds, unservedModels, stalled}, account:null|ACCOUNT, admin}` — `queue` degrades to nulls (never raises) so the tokenless stall signal survives a database outage; `account` is the signed-in user's role/quota snapshot and `admin` controls the user tab; `emailResources` is what the pool learned from real sends, not a probe; the three `maxFile*` numbers are the attachment limits the Task builder enforces client-side so it refuses exactly what the server would |
+| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, aiBackup, email, emailBackup, emailResources:[{name,role,endpoint,healthy,cooldownSeconds}], agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting, maxFiles, maxFileBytes, maxTotalFileBytes, queue:{ready, readyModels, readyOldestAgeSeconds, unservedModels, stalled}, fleet:{live:[model], dormant:[{model,silentSeconds}], dormantAfterSeconds}, account:null\|ACCOUNT, admin}` — `queue` degrades to nulls (never raises) so the tokenless stall signal survives a database outage; **`fleet` is the only signal here that does not require ready work to exist**, which is what makes a dead worker visible on an idle queue; `account` is the signed-in user's role/quota snapshot and `admin` controls the user tab; `emailResources` is what the pool learned from real sends, not a probe; the three `maxFile*` numbers are the attachment limits the Task builder enforces client-side so it refuses exactly what the server would |
 | `GET /masterbuilder/api/account` | Signed-in account role, lifetime task usage and pending request | `200 {authenticated, account:{email,name,role,tasksUsed,taskLimit,upgradeRequested,…}}`; anonymous/unconfigured returns `account:null` |
 | `POST /masterbuilder/api/upgrade-requests` | Demo user requests promotion. Body `{message?}` (max 2000 chars); duplicate pending requests are idempotent | `201 {requestId,status,account}` (or `200` for an existing/already-upgraded account) | `400`, `403`, `503` |
 | `GET /masterbuilder/api/admin/users` | Admin-only users and upgrade-request audit list | `200 {users:[…], requests:[…]}` | `403`, `503` |
@@ -1493,6 +1493,50 @@ every surface we had.
 `_model_key()` is the third member of the `_normalise_model` / `_MODEL_KEY_SQL` family and must fold
 identically to both — a stall computed on a different folding would be a false alarm, and a false
 alarm on this banner is worse than none.
+
+### Every signal above needs ready work to exist, so an idle queue hid a dead fleet
+
+The table's blind spot is structural rather than a bug: `stalled`, `unservedModels` and
+`readyOldestAgeSeconds` are all conditioned on there *being* ready rows. With `ready = 0` they are
+quiet by construction, and the watchdog that reads them prints "Queue healthy". A worker can
+therefore die and nothing anywhere says so.
+
+That is measured, not hypothesised. **Two of five scheduled workers were dead for 63 and 37 hours**
+— `claude-haiku-4.5` and `gpt-5.6-luna` — behind a queue reading `ready=0, stalled=false,
+waiting=3`, while the watchdog reported healthy every 15 minutes throughout. The symptom that
+surfaced it was a human noticing the Task builder no longer offered Haiku as a model.
+
+`store.fleet_snapshot()` answers fleet liveness *independently of whether there is work*:
+
+| Field | Meaning |
+| ----- | ------- |
+| `live` | Models whose newest heartbeat is within `HEARTBEAT_TIMEOUT_SECONDS`. |
+| `dormant` | `[{model, silentSeconds}]` — models last served between `FLEET_DORMANT_AFTER_SECONDS` (3 h) and `FLEET_RETENTION_SECONDS` (7 d) ago, worst first. |
+| `dormantAfterSeconds` | The threshold, published so the reader need not hardcode it. |
+
+Four decisions make it usable rather than noisy:
+
+- **Grouped by model, never by `agent_id`.** Every run registers a fresh id, so per-id tracking
+  would report every past run as a corpse. The model is the thing that is supposed to stay served.
+- **Three hours, because a healthy gap is about ten minutes.** A scheduled worker exits at its
+  ~50-minute park budget and the scheduler restarts it within the hour. The threshold has to clear
+  that comfortably or the alarm is worthless; it still catches a stopped schedule on its third
+  missed tick.
+- **Seven-day retention.** Without an upper bound every model ever trialled is reported dead
+  forever, and an alarm that lists permanent history gets muted.
+- **No `agent_id` in the payload.** Ids embed the worker's machine name and this rides the
+  tokenless endpoint. Labels are also whitespace-collapsed and length-capped by `_fleet_label()`,
+  because the value is agent-supplied and ends up in CI step outputs and shell variables.
+
+It rides `GET /masterbuilder/config` for exactly the reason `queue` does: the failure it reports is
+one where no worker is left holding a token. A database outage degrades it to *nothing known*
+(`live: []`, `dormant: []`) rather than to *nothing dormant* — an outage must not be able to read
+as a healthy fleet.
+
+**This also fixed a wrong diagnosis.** `stalled` with agents parked used to be reported as "the task
+names a model no workflow runs — re-file it". When the real cause was a stopped worker that advice
+sent people to re-file a perfectly good task instead of reviving the worker meant to run it. The
+watchdog now checks `dormant` first and says *do not re-file* in that case.
 
 It is surfaced in four places, deliberately:
 
