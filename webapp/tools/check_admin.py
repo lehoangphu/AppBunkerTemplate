@@ -156,6 +156,46 @@ def main() -> int:
     check("an unknown period falls back to the default", usage.normalise_period("fortnight") == usage.DEFAULT_PERIOD)
     check("a missing period falls back to the default", usage.normalise_period(None) == usage.DEFAULT_PERIOD)
 
+    # --- The two telemetry columns must agree ---------------------------------------------
+    print("\n== instrumented vs unknown ==")
+    watched = usage.AppUsage(slug="x", name="X", url="/x", events=0, users=0)
+    unwatched = usage.AppUsage(slug="y", name="Y", url="/y", events=0, users=None)
+    check(
+        "an instrumented app with no traffic is instrumented",
+        watched.instrumented,
+        "0 events is a measurement, not an absence",
+    )
+    check("an app nothing watches is not", not unwatched.instrumented)
+    check(
+        "the flag is serialised for the client",
+        watched.as_dict()["instrumented"] is True and unwatched.as_dict()["instrumented"] is False,
+    )
+    admins.admin_emails = lambda refresh=False: frozenset({ADMIN})
+    real_overview = usage.overview
+    usage.overview = lambda *args, **kwargs: [
+        usage.AppUsage(slug="watched", name="Watched", url="/watched", opens=5, events=0, users=0),
+        usage.AppUsage(slug="unwatched", name="Unwatched", url="/unwatched", opens=5, events=0, users=None),
+    ]
+    try:
+        signed_in_as(client, ADMIN)
+        html = client.get("/admin/").get_data(as_text=True)
+        watched_row = html.split('data-slug="watched"')[1].split("</tr>")[0]
+        unwatched_row = html.split('data-slug="unwatched"')[1].split("</tr>")[0]
+        # The template used to decide per column, and Jinja truthiness made a real 0 render as an em
+        # dash while the neighbouring cell printed 0 — contradicting itself in one row.
+        check(
+            "a watched app with no traffic shows 0 in BOTH telemetry columns",
+            watched_row.count(">0<") >= 2 and "&mdash;" not in watched_row,
+            "0 events and 0 users, never an em dash",
+        )
+        check(
+            "an unwatched app shows an em dash in both",
+            unwatched_row.count("ad-nil") >= 2,
+        )
+    finally:
+        usage.overview = real_overview
+        admins.admin_emails = real_emails
+
     # --- Trend arithmetic -----------------------------------------------------------------
     print("\n== trend ==")
     row = usage.AppUsage(slug="x", name="X", url="/x", opens=10, previous_opens=5)
@@ -164,9 +204,9 @@ def main() -> int:
     check("a halving reads as -50%", abs(row.trend + 0.5) < 1e-9, f"trend={row.trend}")
     row = usage.AppUsage(slug="x", name="X", url="/x", opens=5, previous_opens=0)
     check(
-        "no baseline is None, not a fabricated percentage",
-        row.trend is None,
-        "0 -> 5 is 'new', not '+500%'",
+    "no baseline is None, not a fabricated percentage",
+    row.trend is None,
+    "0 -> 5 is 'new', not '+500%'",
     )
 
     # --- Not an app -----------------------------------------------------------------------

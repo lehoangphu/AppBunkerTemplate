@@ -98,10 +98,11 @@
                 </span>
               {% endif %}
             </td>
-            {# Events and unique users arrive with phase-2 telemetry. Shown as an em dash, never as
-               0: "no data yet" and "measured zero" are different claims and must not look alike. #}
-            <td class="ad-num">{% if row.events %}{{ row.events }}{% else %}<span class="ad-nil" title="Telemetry not yet instrumented for this app">&mdash;</span>{% endif %}</td>
-            <td class="ad-num">{% if row.users is not none %}{{ row.users }}{% else %}<span class="ad-nil" title="Opens are not attributed to a user; unique users start with per-app telemetry">&mdash;</span>{% endif %}</td>
+            {# Both telemetry columns key off one flag, so they can never disagree in the same row.
+               An instrumented app with no traffic shows a real 0 — we are watching, and nothing
+               happened. Only an app nothing instruments shows an em dash. #}
+            <td class="ad-num">{% if row.instrumented %}{{ row.events }}{% else %}<span class="ad-nil" title="Nothing instruments this app">&mdash;</span>{% endif %}</td>
+            <td class="ad-num">{% if row.instrumented %}{{ row.users }}{% else %}<span class="ad-nil" title="Nothing instruments this app">&mdash;</span>{% endif %}</td>
             <td class="ad-num ad-dim">{{ row.total_opens }}</td>
             <td class="ad-num ad-dim" data-rel="{{ row.last_open_at.isoformat() if row.last_open_at else '' }}">
               {{ row.last_open_at.strftime('%d %b') if row.last_open_at else '—' }}
@@ -114,8 +115,9 @@
 
     <p class="ad-note">
       <strong>Opens</strong> counts a load of an app's own page, including when the launcher frames
-      it. <strong>Users</strong> and <strong>Events</strong> need per-app telemetry, which is being
-      rolled out app by app — an em dash means not yet instrumented, not zero usage.
+      it. <strong>Events</strong> and <strong>Users</strong> come from per-app scenario telemetry:
+      a <strong>0</strong> means it is instrumented and nothing happened in this period, while an
+      em dash means nothing instruments that app at all.
     </p>
   </section>
 

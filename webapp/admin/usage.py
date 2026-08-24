@@ -88,6 +88,17 @@ class AppUsage:
     event_names: list[str] = field(default_factory=list)
 
     @property
+    def instrumented(self) -> bool:
+        """Whether anything watches this app's scenarios.
+
+        The single signal both telemetry columns must use. They previously each decided for
+        themselves and disagreed in the same row — Users printed ``0`` while Events printed an em
+        dash — because a Jinja ``{% if row.events %}`` treats a real, measured zero as absent. One
+        property, one answer.
+        """
+        return self.users is not None
+
+    @property
     def trend(self) -> float | None:
         """Change against the previous window, as a fraction. ``None`` when there is no baseline.
 
@@ -114,6 +125,7 @@ class AppUsage:
             "firstSeenAt": self.first_seen_at.isoformat() if self.first_seen_at else None,
             "lastOpenAt": self.last_open_at.isoformat() if self.last_open_at else None,
             "retired": self.retired,
+            "instrumented": self.instrumented,
             "eventNames": self.event_names,
         }
 
