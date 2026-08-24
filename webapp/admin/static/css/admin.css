@@ -222,6 +222,18 @@
   color: var(--muted);
 }
 
+/* A declared scenario that has never fired. Dimmed, but present: a feature nobody has used is a
+   finding, and hiding the row would hide it. */
+.ad-quiet .ad-app-name {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.ad-detail-body h3 {
+  margin: 1.75rem 0 0.75rem;
+  font-size: 0.95rem;
+}
+
 .ad-trend.is-up {
   color: #1a7f4b;
 }

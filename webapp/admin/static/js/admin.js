@@ -122,29 +122,72 @@
     );
   }
 
-  function events(list) {
+  function events(list, declared) {
     if (!list || !list.length) {
+      if (declared && declared.length) {
+        // Instrumented but nothing recorded yet in this window. Say which scenarios are being
+        // watched — "no data" and "no such feature" are different findings.
+        return (
+          '<p class="ad-empty">No scenarios recorded in this period. Watching: ' +
+          declared.map(esc).join(", ") +
+          ".</p>"
+        );
+      }
       return (
-        '<p class="ad-empty">No scenario telemetry for this app yet. Opens are counted for every ' +
-        "app; per-feature events are being added app by app.</p>"
+        '<p class="ad-empty">This app is not instrumented yet. Opens are counted for every app; ' +
+        "per-feature scenarios are being added app by app.</p>"
       );
     }
+    var seen = {};
+    list.forEach(function (row) {
+      seen[row.event] = true;
+    });
+    var rows = list
+      .map(function (row) {
+        var avg =
+          row.avgValue === null || row.avgValue === undefined
+            ? "&mdash;"
+            : esc(row.avgValue) + (row.unit ? " " + esc(row.unit) : "");
+        return (
+          '<tr><td class="ad-app"><span class="ad-app-name">' +
+          esc(row.label || row.event) +
+          '</span><span class="ad-app-slug">' +
+          esc(row.event) +
+          '</span></td><td class="ad-num">' +
+          esc(row.count) +
+          '</td><td class="ad-num">' +
+          (row.users === null || row.users === undefined ? "&mdash;" : esc(row.users)) +
+          '</td><td class="ad-num ad-dim">' +
+          avg +
+          "</td></tr>"
+        );
+      })
+      .join("");
+
+    // Declared-but-never-fired scenarios are shown too. A feature nobody has used is exactly the
+    // sort of thing a usage console should be able to tell you, and omitting it hides the finding.
+    var quiet = (declared || [])
+      .filter(function (name) {
+        return !seen[name];
+      })
+      .map(function (name) {
+        return (
+          '<tr class="ad-quiet"><td class="ad-app"><span class="ad-app-name">' +
+          esc(name.replace(/_/g, " ").replace(/^./, function (c) { return c.toUpperCase(); })) +
+          '</span><span class="ad-app-slug">' +
+          esc(name) +
+          '</span></td><td class="ad-num"><span class="ad-nil">0</span></td>' +
+          '<td class="ad-num"><span class="ad-nil">&mdash;</span></td>' +
+          '<td class="ad-num"><span class="ad-nil">&mdash;</span></td></tr>'
+        );
+      })
+      .join("");
+
     return (
       '<table class="ad-table"><thead><tr><th class="ad-th-text">Scenario</th><th>Count</th>' +
-      "<th>Users</th></tr></thead><tbody>" +
-      list
-        .map(function (row) {
-          return (
-            '<tr><td class="ad-app">' +
-            esc(row.label || row.event) +
-            '</td><td class="ad-num">' +
-            esc(row.count) +
-            '</td><td class="ad-num">' +
-            (row.users === null || row.users === undefined ? "&mdash;" : esc(row.users)) +
-            "</td></tr>"
-          );
-        })
-        .join("") +
+      "<th>Users</th><th>Avg value</th></tr></thead><tbody>" +
+      rows +
+      quiet +
       "</tbody></table>"
     );
   }
@@ -173,7 +216,7 @@ credentials: "same-origin",
           "</div>" +
           chart(data.series) +
           "<h3>Scenarios</h3>" +
-          events(data.events);
+          events(data.events, data.declared);
       })
       .catch(function (error) {
         // Say what failed. A silent empty panel is indistinguishable from an app with no usage,

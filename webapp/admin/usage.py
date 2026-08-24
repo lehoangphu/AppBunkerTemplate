@@ -25,8 +25,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 import catalog
 import db
+import telemetry
 from catalog import apps as apps_table
 from catalog import opens as opens_table
+
+from . import catalogue
 
 USAGE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 
@@ -181,10 +184,25 @@ def overview(sub_apps, period: str = DEFAULT_PERIOD, now: datetime | None = None
         return []
 
     live = {catalog.slug_for(item.url): item for item in sub_apps}
+
+    # Telemetry is read separately and merged in, so a telemetry outage costs the Events and Users
+    # columns and nothing else — the opens table still renders. `instrumented` is deliberately
+    # all-time: an app instrumented last month but idle this week is *instrumented and idle*, and
+    # must not be relabelled "not instrumented" just because this window happens to be empty.
+    events_by_app = telemetry.totals_by_app(since)
+    instrumented = telemetry.instrumented_apps()
+
+    def telemetry_for(slug: str) -> tuple[int, int | None]:
+        if slug not in instrumented:
+            return 0, None  # not instrumented: the console renders an em dash, never a zero
+        found = events_by_app.get(slug, {"events": 0, "users": 0})
+        return found["events"], found["users"]
+
     rows: list[AppUsage] = []
 
     for slug, item in live.items():
         stored = catalog_rows.get(slug)
+        event_count, user_count = telemetry_for(slug)
         rows.append(
             AppUsage(
                 slug=slug,
@@ -195,9 +213,12 @@ def overview(sub_apps, period: str = DEFAULT_PERIOD, now: datetime | None = None
                 opens=current.get(slug, 0),
                 previous_opens=previous.get(slug, 0),
                 total_opens=total.get(slug, 0),
+                events=event_count,
+                users=user_count,
                 first_seen_at=stored.first_seen_at if stored else None,
                 last_open_at=last_open.get(slug),
                 retired=False,
+                event_names=catalogue.declared_events(slug),
             )
         )
 
@@ -205,6 +226,7 @@ def overview(sub_apps, period: str = DEFAULT_PERIOD, now: datetime | None = None
     # is the last thing the registry said about them before they were retired.
     for slug in sorted(set(total) - set(live)):
         stored = catalog_rows.get(slug)
+        event_count, user_count = telemetry_for(slug)
         rows.append(
             AppUsage(
                 slug=slug,
@@ -215,6 +237,8 @@ def overview(sub_apps, period: str = DEFAULT_PERIOD, now: datetime | None = None
                 opens=current.get(slug, 0),
                 previous_opens=previous.get(slug, 0),
                 total_opens=total.get(slug, 0),
+                events=event_count,
+                users=user_count,
                 first_seen_at=stored.first_seen_at if stored else None,
                 last_open_at=last_open.get(slug),
                 retired=True,
@@ -277,15 +301,22 @@ def app_detail(
     sub_apps, slug: str, period: str = DEFAULT_PERIOD, now: datetime | None = None
 ) -> dict | None:
     """Everything the console shows for one app, or ``None`` when the slug is unknown."""
+    period = normalise_period(period)
+    now = now or _now()
     rows = overview(sub_apps, period, now)
     match = next((row for row in rows if row.slug == slug), None)
     if match is None:
         return None
+    since, _ = window(period, now)
+    scenarios = catalogue.describe(slug, telemetry.summary(slug, since))
     return {
         "app": match.as_dict(),
-        "period": normalise_period(period),
+        "period": period,
         "series": series(slug, period, now),
-        # Per-scenario telemetry arrives in phase 2. The shape is fixed now so the page renders an
-        # honest empty state rather than being rewritten when the events land.
-        "events": [],
+        "events": scenarios,
+        "eventSeries": telemetry.series(slug, since),
+        # What the app *says* it emits, so the console can show a scenario that is declared but has
+        # never fired — which is a finding, not an absence. A feature nobody has used yet is exactly
+        # the thing a usage console should be able to tell you.
+        "declared": catalogue.declared_events(slug),
     }

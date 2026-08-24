@@ -614,6 +614,37 @@ view. `lehoangphu@gmail.com` is the seeded first admin.
 - Verify with `python webapp\tools\check_admin.py` — it drives the refusals, the button's presence
   and absence, the outage fallback and the period arithmetic.
 
+### Telemetry — declared centrally, never scattered through the apps
+
+`webapp/telemetry.py` owns `home_events` (one row per completed scenario) and
+`webapp/scenarios.py` maps `(method, route rule) -> (slug, event, value)`. An `after_request` hook
+records the match, so **no app imports telemetry** — the same arrangement `_track_app_open` uses for
+opens, and it means an app's behaviour can never change because of instrumentation.
+
+**Instrumenting a new app is two edits, and the second is not optional:** add its routes to
+`SCENARIOS` in `scenarios.py`, and add those events to `CATALOGUE` in `admin/catalogue.py` with a
+label and a unit. Then run `python webapp\tools\check_telemetry.py`.
+
+- **Only a 2xx is recorded.** A 4xx is the user being refused and a 5xx is the app failing; counting
+  either as usage overstates exactly the features that are broken.
+- **Never instrument a per-tick route.** LegalRally's GPS batches, the translators' partial phrases
+  and MasterBuilder's agent heartbeats fire continuously and would swamp the table while saying
+  nothing. **A drive is one `run_started` and one `run_finished`, not four hundred sample rows.**
+  The check asserts those specific routes stay out.
+- **Record shape, never content.** An app's own data — birth dates, addresses, transcripts — stays
+  in that app's tables under that app's consent story. `value` is a count/duration/size; `meta` is
+  categories and flags. Identity is a **salted** one-way `user_key`: an unsalted hash of an email is
+  an email in a costume.
+- **The unit must match what is recorded.** The first draft labelled `book_uploaded` "blocks" while
+  it records milliseconds — a confidently wrong word next to a real number. The check compares the
+  catalogue against the route map in both directions and fails on any mismatch, including a
+  catalogued event nothing can emit.
+- **Recording must never block or raise.** One worker, 32 threads, remote database: `record()`
+  queues and a background thread writes. A full queue **drops**, and failures are not retried — a
+  retry queue grows during an outage and eventually pushes the failure back onto the request path.
+- **A check tool must not manufacture usage.** `check_telemetry.py` drains its queue rather than
+  flushing; an earlier version left 51 synthetic rows in the table it exists to verify.
+
 ## Deployment constraints — read before restructuring
 
 The contents of `webapp/` are zipped **from inside the folder**, so `app.py` and `requirements.txt`

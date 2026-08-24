@@ -13,6 +13,7 @@ import catalog
 import db
 import pwa
 import robots
+import scenarios
 from admin import bp as admin_bp
 from anle import bp as anle_bp
 from bookreader import bp as bookreader_bp
@@ -73,6 +74,12 @@ app.register_blueprint(memorial_bp)
 # The admin console. Deliberately not a registry app: it must not appear on the launcher, must not
 # be framed, and must not count itself as an app open. See webapp/admin/__init__.py.
 app.register_blueprint(admin_bp)
+
+# Per-app scenario telemetry. Declared centrally in webapp/scenarios.py and recorded by an
+# after_request hook, so no app imports telemetry and no app's behaviour can change because of it —
+# the same arrangement as _track_app_open below. Registered after the blueprints so every route it
+# names already exists.
+scenarios.init_app(app)
 
 # WebSocket support: the VoiceAssistant's full-duplex voice bridge, the translators' simultaneous
 # face-to-face mode and their live meeting rooms, and the Book Reader's discussion mode. flask-sock
