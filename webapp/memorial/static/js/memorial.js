@@ -41,6 +41,7 @@
     audioIndex: 0,
     token: "",
     soundBlocked: false,
+    share: null, // {id, url, qr} — the answer the server gave for the memorial now on screen
   };
 
   var el = {};
@@ -51,6 +52,8 @@
     "mm-name", "mm-dates", "mm-headline", "mm-story",
     "mm-owner-tools", "mm-page-note", "mm-edit", "mm-add-photos", "mm-add-audio",
     "mm-narrate", "mm-share", "mm-delete",
+    "mm-share-dialog", "mm-share-title", "mm-share-img", "mm-share-loading", "mm-share-url",
+    "mm-share-copy", "mm-share-send", "mm-share-close", "mm-share-note",
     "mm-manage", "mm-manage-list",
     "mm-tribute-form", "mm-tribute-list", "mm-tribute-count", "mm-tribute-note",
     "mm-tribute-submit", "mm-author", "mm-author-field", "mm-body",
@@ -375,7 +378,10 @@
 
   function renderMemorial(memorial) {
     state.memorial = memorial;
-    root.style.setProperty("--mm-accent", memorial.accent || "#8b6fae");
+    // On the document element, not on `#mm-root`: the dialogs are siblings of the page, not
+    // descendants of it, so an accent set here is the only one they can inherit. Set on `#mm-root`
+    // instead, every primary button inside a dialog renders white on transparent.
+    document.documentElement.style.setProperty("--mm-accent", memorial.accent || "#8b6fae");
     document.title = memorial.name + " \u2014 In memory";
 
     el["mm-name"].textContent = memorial.name;
@@ -541,18 +547,133 @@
     this.value = "";
   });
 
-  el["mm-share"].addEventListener("click", function () {
-    var url = window.location.origin + state.memorial.url;
-    var done = function () {
-      note(el["mm-page-note"], "Link copied: " + url);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(url).then(done, function () {
-        note(el["mm-page-note"], url);
-      });
-    } else {
-      note(el["mm-page-note"], url);
+  // ── Sharing ───────────────────────────────────────────────────────────────────────────────────
+  //
+  // The link and its QR code both come from the server, in one answer, for two reasons that are
+  // easy to miss:
+  //
+  //  * Inside the home launcher this page is in an iframe, so `location.href` is the *launcher's*
+  //    URL. A link built here would send people to the app directory instead of to this person.
+  //  * The picture and the text have to be the same string. Generating them separately is how a QR
+  //    code ends up pointing somewhere the text beside it does not, which nobody can see by looking.
+  //
+  // The answer is cached per memorial, so reopening the overlay is instant and a second visitor
+  // does not re-encode a code that has not changed.
+
+  function shareNote(text, tone) {
+    note(el["mm-share-note"], text, tone);
+  }
+
+  function fillShare(payload) {
+    el["mm-share-img"].src = payload.qr;
+    el["mm-share-img"].alt = "QR code linking to " + (payload.name || "this memorial");
+    show(el["mm-share-img"], true);
+    show(el["mm-share-loading"], false);
+    el["mm-share-url"].textContent = payload.url;
+    el["mm-share-copy"].disabled = false;
+    // navigator.share is the best answer on a phone — it hands the link to whatever the person
+    // already uses. It is absent on most desktops, and the launcher's iframe allows `web-share`,
+    // so the button is shown only when it will actually work rather than failing on the tap.
+    show(el["mm-share-send"], Boolean(navigator.share));
+  }
+
+  function openShare() {
+    if (!state.memorial) return;
+    var id = state.memorial.id;
+    shareNote("");
+    el["mm-share-title"].textContent = state.memorial.name
+      ? "Share " + state.memorial.name + "\u2019s memorial"
+      : "Share this memorial";
+    el["mm-share-dialog"].showModal();
+
+    if (state.share && state.share.id === id) {
+      fillShare(state.share);
+      return;
     }
+    show(el["mm-share-img"], false);
+    show(el["mm-share-loading"], true);
+    el["mm-share-url"].textContent = "";
+    el["mm-share-copy"].disabled = true;
+    show(el["mm-share-send"], false);
+
+    api("/api/memorials/" + encodeURIComponent(id) + "/share")
+      .then(function (body) {
+        if (!state.memorial || state.memorial.id !== id) return; // moved on while it was loading
+        state.share = { id: id, url: body.url, qr: body.qr, name: body.name };
+        fillShare(state.share);
+      })
+      .catch(function (error) {
+        show(el["mm-share-loading"], false);
+        // Never leave the overlay with nothing to give. The path is known even when the server is
+        // not answering, so the reader can still be handed a link they can type or select.
+        el["mm-share-url"].textContent = window.location.origin + state.memorial.url;
+        el["mm-share-copy"].disabled = false;
+        show(el["mm-share-send"], Boolean(navigator.share));
+        shareNote("The code could not be made \u2014 " + error.message, "error");
+      });
+  }
+
+  function shareUrlText() {
+    return el["mm-share-url"].textContent || "";
+  }
+
+  function copyShareUrl() {
+    var url = shareUrlText();
+    if (!url) return;
+
+    function fallback() {
+      var box = document.createElement("textarea");
+      box.value = url;
+      // Off-screen rather than hidden: a display:none element cannot be selected, so the copy
+      // would quietly do nothing.
+      box.setAttribute("readonly", "readonly");
+      box.style.position = "fixed";
+      box.style.top = "-1000px";
+      box.style.opacity = "0";
+      document.body.appendChild(box);
+      var ok = false;
+      try {
+        box.select();
+        ok = document.execCommand("copy");
+      } catch (error) {
+        ok = false;
+      }
+      document.body.removeChild(box);
+      shareNote(ok ? "Link copied." : "Copy the link above.", ok ? "" : "error");
+    }
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () {
+        shareNote("Link copied.");
+      }, fallback);
+      return;
+    }
+    fallback();
+  }
+
+  el["mm-share"].addEventListener("click", openShare);
+  el["mm-share-copy"].addEventListener("click", copyShareUrl);
+  el["mm-share-close"].addEventListener("click", function () {
+    el["mm-share-dialog"].close();
+  });
+  el["mm-share-send"].addEventListener("click", function () {
+    var url = shareUrlText();
+    if (!url || !navigator.share) return;
+    navigator
+      .share({
+        title: state.memorial ? state.memorial.name : "In memory",
+        text: state.memorial && state.memorial.headline ? state.memorial.headline : "",
+        url: url,
+      })
+      .catch(function () {
+        // Cancelling the share sheet rejects too, so this is not reported as a failure.
+      });
+  });
+  // A tap on the dim area around the card closes it, which is what everyone tries first on a phone.
+  // A <dialog>'s backdrop is part of the dialog element itself, so the click lands on the dialog
+  // and not on the card inside it — which is exactly the test.
+  el["mm-share-dialog"].addEventListener("click", function (event) {
+    if (event.target === el["mm-share-dialog"]) el["mm-share-dialog"].close();
   });
 
   el["mm-delete"].addEventListener("click", function () {

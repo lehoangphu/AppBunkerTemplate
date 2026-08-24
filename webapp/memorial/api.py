@@ -21,7 +21,7 @@ import re
 from flask import Response, jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import access, narration, store
+from . import access, narration, share, store
 from .schema import AUDIO, IMAGE, KINDS
 
 # get_engine() raises RuntimeError when no connection string is set, which is an ordinary state, not
@@ -229,6 +229,27 @@ def register_api(bp) -> None:
         if not removed:
             return _not_found()
         return jsonify(ok=True)
+
+    @bp.route("/api/memorials/<memorial_id>/share")
+    def share_memorial(memorial_id):
+        """The absolute link to this memorial, and the same link as a QR code.
+
+        Anyone who can read the memorial can share it — there is no owner guard, because a memorial
+        exists to be passed around, and the family is rarely the person holding the phone.
+
+        The link is built server-side (see :mod:`share`) rather than by the page, so the picture and
+        the text beside it are generated from one string and cannot drift apart. It also means the
+        link is right when the page is being viewed **inside the home launcher's iframe**, where
+        ``location.href`` is the launcher's URL and not this memorial's at all.
+        """
+        try:
+            page = store.get_page(memorial_id)
+        except STORE_ERRORS:
+            return _unavailable()
+        if page is None:
+            return _not_found()
+        url = share.share_url(memorial_id)
+        return jsonify(url=url, qr=share.qr_data_uri(url), name=page["name"])
 
     # ── Photos and audio ─────────────────────────────────────────────────────────────────────────
 

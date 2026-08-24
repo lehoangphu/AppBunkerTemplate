@@ -17,7 +17,7 @@ This document describes how the app works in enough detail to **rebuild it from 
 
 | Who | Can |
 | --- | --- |
-| Anyone, signed in or not | Browse the directory, open any memorial, watch the slideshow with sound, read the story, leave a tribute |
+| Anyone, signed in or not | Browse the directory, open any memorial, watch the slideshow with sound, read the story, **share it**, leave a tribute |
 | A signed-in Google account | Create a memorial |
 | **The account that created a memorial** | Edit its details, add and caption photographs and audio, set the slideshow order, generate narration, moderate tributes, delete the whole page |
 | The author of a tribute | Withdraw their own tribute |
@@ -38,13 +38,15 @@ webapp/memorial/
   store.py                        data access; plain dicts in and out, no SQLAlchemy in the routes
   schema.py                       the three memorial_* tables, created lazily
   narration.py                    Azure Speech: turning a written story into a spoken one
+  share.py                        the absolute link to a memorial, and that link as a QR code
   memorial.md                     this file
   templates/memorial/index.html   one document that renders the directory and a memorial
   static/css/memorial.css         every rule prefixed .mm-
-  static/js/memorial.js           the slideshow, the creator's tools and the tribute form
+  static/js/memorial.js           the slideshow, the creator's tools, sharing and the tribute form
 webapp/tools/
   check_memorial.py               server-side: routes, permissions, ranges, narration, teardown
   check_memorial_slideshow.py     browser: the slideshow really plays, and autoplay is never lost
+  check_memorial_share.py         the QR decodes back to the link beside it, and the overlay works
 webapp/static/icons/memorial/     generated PWA icons (MR on #8b6fae)
 ```
 
@@ -54,8 +56,8 @@ Wired into the platform in three places, and nothing else:
 - `webapp/registry.py` — one `SubApp`, which is what puts it on the home launcher.
 - `webapp/pwa.py` — `INITIALS["memorial"] = "MR"`, which is what its generated icon says.
 
-No new dependency, and **no new environment variable** — it uses the platform's existing database
-and the shared Speech pool.
+No new dependency, and **no new environment variable** — it uses the platform's existing database,
+the shared Speech pool, and the `qrcode` encoder that was already in `requirements.txt`.
 
 ---
 
@@ -197,7 +199,93 @@ through the pool.
 
 ---
 
-## 6. Routes
+## 6. Sharing — a QR code and a link, from one string
+
+A memorial exists to be passed around, and it is passed around in two situations that need
+different things: a phone held out to somebody standing next to you, and a link sent to somebody who
+is not. **Share this memorial** opens one overlay that carries both.
+
+### 6.1 It belongs to every visitor, not to the creator
+
+The button sits under the name, in `.mm-page-actions`, and is visible to **anyone**. It is
+deliberately *not* in `#mm-owner-tools`, which is hidden for every visitor who is not the creator —
+the family is rarely the person holding the phone at a funeral, and a share control only the owner
+can see is a share control almost nobody uses. `check_memorial_share.py` asserts it has not drifted
+back in there, because the regression is invisible to anyone testing while signed in as the owner.
+
+The earlier owner-only **Copy link** button is gone; this replaces it. Two share affordances on one
+page is worse than one.
+
+### 6.2 The link is built by the server, and this is the load-bearing part
+
+`GET /api/memorials/<id>/share` returns `{url, qr, name}` and the page never assembles a link
+itself. Two reasons, and both are silent failures:
+
+- **The home launcher frames every app in an iframe** (§3.2). Inside it, `location.href` is the
+  *launcher's* URL, not this memorial's — a link built in the browser would hand people the app
+  directory. The old owner-only button used `location.origin + memorial.url`, which happened to
+  work only because it never read the path.
+- **The picture and the text must be the same string.** They are generated from one variable in one
+  request. Generated separately, a QR code that points somewhere the text beside it does not is
+  indistinguishable from a correct one — nobody can read a QR code by looking at it.
+
+`share.share_url()` uses `url_for(..., _external=True)`, which is `https://appbunker.org/...` in
+production **only because `auth.py` installs `ProxyFix`**. Without it, App Service's TLS-terminating
+proxy would make every shared link say `http://`.
+
+### 6.3 The QR code
+
+`share.py` uses `qrcode` (already a dependency — Timer shares chains the same way), encoder only,
+never its image backends: their SVG factories size the picture in millimetres, which is meaningless
+for something scaled by CSS. Three details are load-bearing, and each is a way a code fails while
+looking perfectly fine:
+
+| Detail | Why |
+| ------ | --- |
+| Drawn **dark-on-white explicitly** (`#000000` on a `#ffffff` `<rect>`), and placed on a white plate in the overlay | Memorial follows the platform's dark scheme and paints each page in the family's accent. A code that inherited either renders light-on-dark at night, which scanners are entitled to reject and most phones do. It is served as an image, so no stylesheet could correct it |
+| The **four-module quiet zone is inside the `viewBox`** | It is required by the specification, not decoration. A code cropped to its own modules often will not acquire at all, and the failure reads as "my phone is bad at QR codes" |
+| **SVG sized in modules**, `shape-rendering="crispEdges"` | The overlay scales it to whatever the screen gives. Anti-aliased module edges blur the finder patterns a camera locks onto |
+
+Error correction is level **M** (~15%): a memorial URL is short, so M costs a version or two of size
+and buys tolerance of a screen photographed at an angle or half-shadowed by a finger — which is
+exactly how this code gets scanned.
+
+It arrives as a `data:` URI in the same answer and is rendered in an `<img>`, never inlined: an
+image element renders SVG sandboxed, with no script and no external loads.
+
+### 6.4 The overlay
+
+A native `<dialog>` opened with `showModal()`, like the app's other two, so the backdrop, the focus
+trap and Esc come from the platform. Clicking the backdrop closes it; the click is guarded on
+`event.target === dialog`, which is what distinguishes the backdrop from the card.
+
+- **Copy link** uses `navigator.clipboard.writeText`, falling back to an off-screen `<textarea>` and
+  `document.execCommand("copy")`. The fallback is not decoration — the Clipboard API is unavailable
+  on insecure origins and refused in some embedded browsers, and it *rejects* rather than throwing,
+  so without it the button silently does nothing.
+- **Share…** appears only when `navigator.share` exists, so it is never a button that fails on the
+  tap. It works inside the launcher because `#app-iframe` carries `allow="… web-share"`.
+- The URL is printed under the code with `user-select: all` and `overflow-wrap: anywhere`, so it can
+  be grabbed by hand when both of the above fail, and does not overflow the card.
+- The answer is cached per memorial id, so reopening the overlay is instant.
+- **If the request fails the overlay still hands over a link** — the origin plus the known path,
+  with the error said plainly. An overlay that opens with nothing in it is worse than no button.
+
+### 6.5 The accent had to move to `:root`, and why
+
+`--mm-accent` used to be declared on `.mm`. **A modal `<dialog>` is a sibling of the page, not a
+descendant of it**, so inside one the variable resolved to nothing — and `background: var(--mm-accent)`
+with no value is *transparent*, not an error. Every `.mm-btn-primary` in every dialog was therefore
+white text on nothing: the new **Copy link** button, and also the **Save** button on "Create a
+memorial" and **Read it** on the narration dialog, which had shipped invisible.
+
+The variable is now declared on `:root` and set by the script on `document.documentElement`, so the
+dialogs inherit it. `check_memorial_share.py` measures the computed `background-color` of the
+primary button in **all three** dialogs, because nothing about this failure appears in the DOM.
+
+---
+
+## 7. Routes
 
 Base: `/memorial`. Everything except the two page routes returns JSON.
 
@@ -240,6 +328,17 @@ Non-secret bootstrap. Always 200.
 | `GET` | `/api/memorials/<id>` | none | `200 {memorial}` · `404` · `503` |
 | `PATCH` | `/api/memorials/<id>` | creator | `200 {memorial}` · `400` blank name · `403` · `404` · `503` |
 | `DELETE` | `/api/memorials/<id>` | creator | `200 {ok: true}` · `403` · `404` · `503` |
+| `GET` | `/api/memorials/<id>/share` | none | `200 {url, qr, name}` · `404` · `503` |
+
+The share answer, in full — the link and the picture of it, generated from one string (§6.2):
+
+```jsonc
+{
+  "url": "https://appbunker.org/memorial/m/2f1c…",
+  "qr":  "data:image/svg+xml;base64,PHN2ZyB4bWxucz0…",
+  "name": "Nguyen Thi Lan"      // only so the <img alt> can name who the code leads to
+}
+```
 
 `POST`/`PATCH` body: `name` (required, ≤200), `headline` (≤200), `born`/`died` (≤60), `story`,
 `accent` (≤16), `slideSeconds` (clamped to 3–30). Unknown keys are ignored, not rejected.
@@ -321,7 +420,7 @@ A tribute object never carries the author's email:
 
 ---
 
-## 7. Database
+## 8. Database
 
 Three tables, all prefixed `memorial_`, on a `MetaData` owned by this app, created **lazily on first
 use** and tolerant of a concurrent creator (`schema.ensure_schema`).
@@ -362,13 +461,13 @@ database-level cascade; `store.delete_page` does all three.
 
 ---
 
-## 8. Degradation matrix
+## 9. Degradation matrix
 
 Every capability disables only itself. The page always renders and `/memorial` is always 200.
 
 | Missing | Flag | What still works | What does not |
 | ------- | ---- | ---------------- | ------------- |
-| Database | `persists: false` | The page loads and says storage is unavailable | Everything stored: the directory is empty, no memorial can be read or written. Reads answer `{... , persists: false}`; writes answer `503` |
+| Database | `persists: false` | The page loads and says storage is unavailable | Everything stored: the directory is empty, no memorial can be read or written. Reads answer `{... , persists: false}`; writes answer `503`. **Sharing still hands over a link** — `…/share` answers `503` and the overlay falls back to the origin plus the known path, saying the code could not be made |
 | Google sign-in (`GOOGLE_CLIENT_ID` unset) | `signIn: false` | Viewing every memorial; leaving tributes anonymously | Creating and editing — nobody can be identified, so ownership is unknowable |
 | Azure Speech | `narration: false` | The slideshow, uploaded audio, everything else | The "Read the story aloud" button is hidden; `POST …/narrate` answers `503` |
 | Both Speech resources unhealthy | `narrationResources[].healthy` | As above | `POST …/narrate` answers `502` and says so |
@@ -383,7 +482,7 @@ an open edit form.
 
 ---
 
-## 9. Tuning constants
+## 10. Tuning constants
 
 | Constant | Where | Value | Why |
 | -------- | ----- | ----- | --- |
@@ -397,6 +496,8 @@ an open edit form.
 | `MAX_STORY_CHARS` | `narration.py` | 24000 | ~40 minutes of speech |
 | `PROSODY_RATE` | `narration.py` | `-8%` | |
 | `OUTPUT_FORMAT` | `narration.py` | `audio-24khz-96kbitrate-mono-mp3` | Frame-wise concatenable — see §5 |
+| `QUIET` | `share.py` | 4 modules | The specification's minimum quiet zone, baked into the `viewBox` so no layout can trim it — see §6.3 |
+| `ERROR_CORRECTION` | `share.py` | `ERROR_CORRECT_M` (~15%) | A memorial URL is short, so M costs a version or two of size and buys tolerance of a screen photographed at an angle |
 
 Uploads from the creator's browser are sent **sequentially**, not in parallel. The App Service runs
 one worker, and a family selecting thirty photographs at once would otherwise open thirty concurrent
@@ -404,7 +505,7 @@ multi-megabyte requests against it.
 
 ---
 
-## 10. PWA
+## 11. PWA
 
 Inherited with no extra wiring: `registry.SubApp` sets `short_name="Memorial"` and
 `theme_color="#8b6fae"`, and `pwa.INITIALS["memorial"] = "MR"`. Icons were generated with
@@ -416,7 +517,7 @@ suppressed under the platform's locked viewport.
 
 ---
 
-## 11. Verifying it
+## 12. Verifying it
 
 ```powershell
 # server side: routes, permissions, ranges, live narration, teardown. Needs a database.
@@ -425,15 +526,29 @@ python webapp\tools\check_memorial.py
 # browser: the slideshow really plays, and autoplay is never lost silently.
 # Needs a running server and: pip install playwright && playwright install chromium
 python webapp\tools\check_memorial_slideshow.py --base-url http://127.0.0.1:8000
+
+# sharing: the QR really decodes back to the link printed beside it, and the overlay works.
+# Needs a database; the browser half needs a running server on http://127.0.0.1:8000.
+# Optional decoder: pip install zxing-cpp pillow
+python webapp\tools\check_memorial_share.py
 ```
 
 `check_memorial.py` drives the app in-process with `app.test_client()` and forges the session
 identity the way `auth.py` sets it, which is what lets it test ownership without Google. It deletes
 its memorial in a `finally`, so it never leaves rows behind on a shared database.
 
+`check_memorial_share.py` exists because **a share feature fails in ways a screenshot cannot show**.
+A picture of a wrong link looks exactly like a picture of a right one, so it parses the SVG the
+server really returns, rasterises it, reads it back with an independent decoder (`zxing-cpp`) and
+insists the result is character-for-character the `url` in the same answer. It then drives the real
+overlay in Chromium: that it is modal with a backdrop, that the QR renders at a size a camera can
+read on a white plate, that the clipboard receives exactly the link on screen, that Esc closes it,
+and that **every primary button in every dialog is actually painted** — the failure in §6.5 that
+leaves no trace in the DOM. The decoder and Playwright are both optional and skip loudly.
+
 ---
 
-## 12. Known gaps
+## 13. Known gaps
 
 - **No cascade in the database.** `store.delete_page` deletes media and tributes itself. A row
   removed by hand in `psql` would orphan its children.

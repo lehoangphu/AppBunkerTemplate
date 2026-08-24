@@ -2,8 +2,14 @@
  *
  * Every class is prefixed `mm-` so nothing can leak into another app, and the palette is built on
  * the shared design tokens rather than redefining colours. The one thing this app adds of its own is
- * `--mm-accent`: each memorial carries a colour the family chose, set inline on the root by the
- * script, so the same stylesheet renders every page in its own register.
+ * `--mm-accent`: each memorial carries a colour the family chose, set inline by the script, so the
+ * same stylesheet renders every page in its own register.
+ *
+ * That variable is declared on the *document root*, not on `.mm`, and the reason is not stylistic.
+ * A modal `<dialog>` is a sibling of the page, not a descendant of it, so an accent scoped to `.mm`
+ * resolves to nothing inside one — and `background: var(--mm-accent)` with no value is transparent,
+ * which turned every primary button in a dialog into white text on nothing. It is not a subtle
+ * degradation: the Save button on "Create a memorial" was invisible.
  *
  * The stage deliberately holds every photograph absolutely positioned on top of one another and
  * cross-fades opacity, rather than moving a strip. A memorial's photographs are wildly different
@@ -11,8 +17,11 @@
  * where a fade does not.
  */
 
-.mm {
+:root {
   --mm-accent: #8b6fae;
+}
+
+.mm {
   --mm-stage: #101014;
   width: 100%;
   max-width: var(--measure);
@@ -645,6 +654,76 @@
   gap: 0.5rem;
   margin: 0.5rem 0 0;
   padding: 0;
+}
+
+/* ── Sharing ──────────────────────────────────────────────────────────────────────────────────
+   The share button sits with the name rather than in the creator's toolbar, because sharing is
+   something a visitor does. The overlay carries both ways of handing the link over at once. */
+
+.mm-page-actions {
+  display: flex;
+  justify-content: center;
+  margin: 1.4rem 0 2rem;
+}
+.mm-share-mark {
+  font-size: 1.05rem;
+  line-height: 1;
+  color: var(--mm-accent);
+}
+
+.mm-share-dialog {
+  width: min(24rem, calc(100vw - 2rem));
+  text-align: center;
+}
+.mm-share-dialog .mm-form-hint {
+  margin: -0.5rem 0 1.1rem;
+}
+
+/* The white plate is load-bearing, not decoration. The SVG is drawn dark-on-white so scanners will
+   accept it, and in dark mode a code floating on a dark surface reads as a rendering fault — the
+   plate makes the quiet zone look deliberate and keeps the contrast the code needs. */
+.mm-share-qr {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(15rem, 100%);
+  aspect-ratio: 1;
+  margin: 0 auto 1rem;
+  padding: 0.6rem;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+}
+.mm-share-img {
+  width: 100%;
+  height: 100%;
+  /* The SVG carries shape-rendering="crispEdges" itself, so module edges stay hard at any size —
+     that is the property a camera needs, and it cannot be undone from here. */
+}
+.mm-share-loading {
+  margin: 0;
+  font-size: 0.9rem;
+  /* Always on the white plate, so it cannot inherit a light colour from a dark theme. */
+  color: #6b6b78;
+}
+
+.mm-share-url {
+  margin: 0 0 1rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  /* A URL is one unbroken token; without this it overflows the card instead of wrapping. */
+  overflow-wrap: anywhere;
+  /* Selectable and easy to grab by hand, for anyone whose browser refuses the clipboard. */
+  user-select: all;
+}
+
+.mm-share-actions {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.mm-share-dialog .mm-note {
+  margin: 0.75rem 0 0;
+  text-align: center;
 }
 
 @media (max-width: 34rem) {

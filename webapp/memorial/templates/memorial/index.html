@@ -66,6 +66,16 @@
         <p class="mm-headline" id="mm-headline"></p>
       </header>
 
+      <!-- Sharing is not a creator tool. A memorial is passed from hand to hand at a funeral and
+           afterwards, and the person holding the phone is almost never the family — so the button is
+           visible to every visitor, next to the name it belongs to. -->
+      <div class="mm-page-actions">
+        <button type="button" class="mm-btn mm-share-btn" id="mm-share">
+          <span class="mm-share-mark" aria-hidden="true">⤴</span>
+          <span>Share this memorial</span>
+        </button>
+      </div>
+
       <section class="mm-story" id="mm-story" aria-label="Their story"></section>
 
       <div class="mm-owner-tools" id="mm-owner-tools" hidden>
@@ -73,7 +83,6 @@
         <button type="button" class="mm-btn" id="mm-add-photos">Add photographs</button>
         <button type="button" class="mm-btn" id="mm-add-audio">Add music or a recording</button>
         <button type="button" class="mm-btn" id="mm-narrate" hidden>Read the story aloud</button>
-        <button type="button" class="mm-btn mm-btn-quiet" id="mm-share">Copy link</button>
         <button type="button" class="mm-btn mm-btn-danger" id="mm-delete">Delete</button>
       </div>
       <p class="mm-note" id="mm-page-note" hidden></p>
@@ -207,6 +216,37 @@
       <button type="submit" class="mm-btn mm-btn-primary" id="mm-narrate-go">Read it</button>
     </menu>
   </form>
+</dialog>
+
+<!-- Sharing. A native <dialog>, opened with showModal(), so the overlay, the backdrop, the focus
+     trap and Esc all come from the platform rather than being reimplemented — the same choice the
+     two dialogs above make. Both ways of handing the link over live here together: the QR for a
+     phone pointed at this screen, and the copy button for everything else. -->
+<dialog class="mm-dialog mm-share-dialog" id="mm-share-dialog" aria-labelledby="mm-share-title">
+  <div class="mm-form">
+    <h2 id="mm-share-title">Share this memorial</h2>
+    <p class="mm-form-hint" id="mm-share-hint">
+      Point a phone camera at the code, or copy the link and send it to whoever should see it.
+    </p>
+
+    <div class="mm-share-qr" id="mm-share-qr-box">
+      <!-- The QR arrives as a data URI in the share answer. An <img>, not inlined markup: SVG in an
+           image element renders sandboxed, with no script and no external loads. The white plate
+           behind it is not decoration — the code must stay dark-on-white in dark mode or scanners
+           will refuse it. -->
+      <img class="mm-share-img" id="mm-share-img" alt="" hidden />
+      <p class="mm-share-loading" id="mm-share-loading">Making a code…</p>
+    </div>
+
+    <p class="mm-share-url" id="mm-share-url"></p>
+
+    <menu class="mm-dialog-actions mm-share-actions">
+      <button type="button" class="mm-btn" id="mm-share-send" hidden>Share…</button>
+      <button type="button" class="mm-btn mm-btn-primary" id="mm-share-copy" disabled>Copy link</button>
+      <button type="button" class="mm-btn" id="mm-share-close">Close</button>
+    </menu>
+    <p class="mm-note" id="mm-share-note" role="status" aria-live="polite" hidden></p>
+  </div>
 </dialog>
 
 <input type="file" id="mm-photo-input" accept="image/*" multiple hidden />
