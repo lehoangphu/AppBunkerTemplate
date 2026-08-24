@@ -2,14 +2,17 @@
 
 **A place to remember someone.** A family creates a page for a person who has died, fills it with
 their photographs and their story, and shares the link. A visitor arriving at that link sees the
-photographs playing as a slideshow with the sound running alongside them, reads the story, and
-leaves a few words or lights a candle.
+photographs playing as a slideshow while **a voice reads out who this is and their story**, reads it
+themselves, and leaves a few words or lights a candle.
 
 This document describes how the app works in enough detail to **rebuild it from scratch**.
 
 - **Live:** <https://appbunker.org/memorial>
 - **Owner:** `lehoangphu@gmail.com`
 - **Built:** 2026-08-23, from MasterBuilder task `71270d21e09f47fab35cddbb90140ed1`.
+- **The reading was made automatic** on 2026-08-23, from MasterBuilder task
+  `dbb51bb954c84fdba3a279ffb9bdfc13` — "when the slide show starts, use a natural voice to read out
+  the info about the person and their story".
 
 ---
 
@@ -17,9 +20,9 @@ This document describes how the app works in enough detail to **rebuild it from 
 
 | Who | Can |
 | --- | --- |
-| Anyone, signed in or not | Browse the directory, open any memorial, watch the slideshow with sound, read the story, **share it**, leave a tribute |
+| Anyone, signed in or not | Browse the directory, open any memorial, **hear it read aloud**, watch the slideshow, read the story, **share it**, leave a tribute |
 | A signed-in Google account | Create a memorial |
-| **The account that created a memorial** | Edit its details, add and caption photographs and audio, set the slideshow order, generate narration, moderate tributes, delete the whole page |
+| **The account that created a memorial** | Edit its details, add and caption photographs and audio, set the slideshow order, choose the reading voice, moderate tributes, delete the whole page |
 | The author of a tribute | Withdraw their own tribute |
 
 The permission model is one sentence: **a memorial is editable by the Google account that created
@@ -37,15 +40,15 @@ webapp/memorial/
   access.py                       who may edit — the whole permission model, in one place
   store.py                        data access; plain dicts in and out, no SQLAlchemy in the routes
   schema.py                       the three memorial_* tables, created lazily
-  narration.py                    Azure Speech: turning a written story into a spoken one
+  narration.py                    Azure Speech: turning a written memorial into a spoken one
   share.py                        the absolute link to a memorial, and that link as a QR code
   memorial.md                     this file
   templates/memorial/index.html   one document that renders the directory and a memorial
   static/css/memorial.css         every rule prefixed .mm-
-  static/js/memorial.js           the slideshow, the creator's tools, sharing and the tribute form
+  static/js/memorial.js           the slideshow, the reading, the creator's tools, sharing, tributes
 webapp/tools/
-  check_memorial.py               server-side: routes, permissions, ranges, narration, teardown
-  check_memorial_slideshow.py     browser: the slideshow really plays, and autoplay is never lost
+  check_memorial.py               server-side: routes, permissions, ranges, the reading, teardown
+  check_memorial_slideshow.py     browser: the slideshow plays, the reading starts it, autoplay
   check_memorial_share.py         the QR decodes back to the link beside it, and the overlay works
 webapp/static/icons/memorial/     generated PWA icons (MR on #8b6fae)
 ```
@@ -141,18 +144,36 @@ Where autoplay *is* permitted — an installed PWA, or a tab the visitor has alr
 the overlay never appears at all. `check_memorial_slideshow.py` drives both cases in two Chromium
 instances and asserts each behaves differently.
 
-> **Trap for anyone re-testing this.** Playwright launches Chromium with
-> `--autoplay-policy=no-user-gesture-required` among its **own default arguments**, so *adding* the
-> strict flag changes nothing and the blocked-autoplay test passes for the wrong reason. It has to be
-> removed with `ignore_default_args=[...]`, not argued with.
+> **Trap for anyone re-testing this.** It used to be tested by launching a second Chromium with
+> `--autoplay-policy=user-gesture-required`, having first removed Playwright's own
+> `no-user-gesture-required` default with `ignore_default_args` — *adding* the strict flag changes
+> nothing on its own. **That stopped working, and it stopped working silently.** As of Chromium 151
+> neither the bundled headless shell nor the new headless mode refuses `play()` under either flag
+> (probed directly: both answer `played`), so the browser simply played the audio, the page never
+> needed its overlay, and the check reported a bug in an app that was behaving perfectly.
+> `check_memorial_slideshow.py` now stages the refusal in the page itself (`BLOCK_AUTOPLAY`):
+> `HTMLMediaElement.prototype.play` rejects with a real `NotAllowedError` until a genuine
+> `pointerdown` has been seen. That is the whole of the contract the page must honour, and it cannot
+> be invalidated by a browser flag changing meaning again.
 
 ### 4.2 The audio playlist
 
-`audio.loop` is always `false`; sequencing is done on the `ended` event:
+The reading comes **first**, then anything the family uploaded. `tracks()` in `memorial.js` sorts it
+there rather than trusting row order, because a reading is *appended* like any other track and is
+therefore last in the database — and a memorial that opens with the family's chosen music and never
+says whose memorial it is has the feature backwards.
 
-- several tracks -> advance to the next, wrapping, so the sound lasts as long as the photographs;
-- exactly one track and it is **generated narration** -> stop. A reading has an end and should be
-  allowed to reach it; looping a eulogy is not a feature.
+`audio.loop` is always `false`; sequencing is done on the `ended` event, in `nextTrackIndex`:
+
+- the reading ends -> the family's own tracks follow it, if there are any;
+- the family's tracks wrap among **themselves** for as long as the photographs run;
+- **the reading is never returned to.** A eulogy has an end and should be allowed to reach it, and
+  starting it again over a visitor who is still looking at the photographs is the one thing looping
+  would guarantee. A memorial whose only track is the reading therefore falls silent at the end,
+  deliberately.
+
+The `<audio>` element carries no `loop` attribute for the same reason — a looping element never
+fires `ended`, so the whole sequence above would simply never run.
 
 ### 4.3 Other player behaviour
 
@@ -167,35 +188,108 @@ instances and asserts each behaves differently.
 
 ---
 
-## 5. Narration — the reason the sound is usually there at all
+## 5. The reading — what the slideshow starts with
 
-The task asks that audio play with the photographs. A family that has a recording of the person, or
-a piece of music, uploads it. **Most families have neither**, and a slideshow with no sound is the
-feature missing. So the creator can press **Read the story aloud** and the written story becomes a
-spoken one, stored as an ordinary audio track that the player cannot tell from an uploaded file.
+**When the slideshow starts, a neural voice reads out who this is and their story.** Nobody has to
+press anything: the reading is requested by the page on every visit, made once, and stored as an
+ordinary audio track the player cannot tell from an uploaded file.
+
+That "nobody has to press anything" is the point of the whole section. The first version of this app
+had a **Read the story aloud** button, which was the right feature behind the wrong trigger: the
+families who most need a reading — the ones with photographs and a story and no recording of the
+person — are exactly the ones who never discover a button in the creator's toolbar, and their
+visitors got a silent slideshow with nothing to say a reading was ever possible.
+
+### 5.1 What gets read
+
+`narration.reading_text(page)` composes the reading, in the order the page shows it:
+
+```
+<name>.
+
+<headline>.
+
+Born <born>. Died <died>.
+
+<story>
+```
+
+- **The details are read, not only the story.** A visitor arriving at a shared link is being told
+  *who this is* before they are told about them.
+- **The dates are read as sentences**, not as the `1932 — 2026` the page prints. An em dash is not
+  something a voice can say: depending on the engine it is skipped, running the two years together
+  into one number, or read aloud as a word.
+- Each part is its own paragraph, and `_SENTENCE_SPLIT` treats a blank line as a boundary, so a
+  synthesis chunk can never be cut in the middle of the person's name.
+- A memorial always has a name, so there is **always** something to read. A family who has not
+  written a story yet still gets their person's name and dates spoken.
+
+### 5.2 Made once, not on every visit
+
+`reading_key(text)` is a SHA-256 of exactly those words, stored on the track in
+`memorial_media.narration_key`. Every visit calls `POST /api/memorials/<id>/narration`, which
+
+1. composes the text and hashes it;
+2. if the stored reading's key matches, **returns it — one database query, nothing sent to Azure**;
+3. otherwise synthesizes one, stores it with the new key, and returns it.
+
+The key deliberately hashes **the text only, never the voice**. Editing a comma regenerates the
+reading; merely re-opening the page never does; and a creator who chose Andrew keeps Andrew when the
+story is edited, because the new reading is made in `narration_voice` from the row it replaces.
+
+Without a key, "is this reading still current?" could only be answered by synthesizing a new one and
+comparing — doing the expensive thing in order to find out whether the expensive thing was needed.
+
+### 5.3 Why a visitor may trigger it, and what stops that being expensive
+
+`POST …/narration` takes **no authentication**. It has to: the request is that a visitor who opens a
+shared link hears the memorial, and a reading that only exists once the family remembers to press a
+button is the feature not working for most of them.
+
+What keeps that from being an open invitation to spend money is that it is a *cache*, plus three
+guards:
+
+| Guard | Where | Why |
+| ----- | ----- | --- |
+| One reading per wording | `narration_key` | Only the one account allowed to edit the memorial can change the wording, so the number of syntheses is bounded by edits, not by visits |
+| One synthesis at a time, per memorial | `_narration_locks`, taken **without blocking** | Two visitors arriving together produce one reading. The loser is answered `202 {status: "generating"}` and comes back, rather than parking a second request thread for the length of a synthesis |
+| A failure is remembered for 60 s | `NARRATION_FAILURE_COOLDOWN_SECONDS` | Otherwise every arrival *and every refresh* spends up to `SYNTHESIS_TIMEOUT_SECONDS` per chunk rediscovering the same failure |
+
+The last two matter more than they look. The App Service runs **one worker with 32 threads for the
+whole site**, so an unbounded narration route is not a slow page — it is other apps going down.
+
+### 5.4 The synthesis itself
 
 `narration.py`:
 
-- goes through **`webapp/speech_pool.py`**, never `AZURE_SPEECH_KEY` directly, so a story the primary
-  Speech resource cannot serve is read by the backup instead of failing. `/config` reports
+- goes through **`webapp/speech_pool.py`**, never `AZURE_SPEECH_KEY` directly, so a memorial the
+  primary Speech resource cannot serve is read by the backup instead of failing. `/config` reports
   `narrationResources` with per-resource health, because a silent fallback is how a dead primary goes
-  unnoticed;
+  unnoticed. (Measured: the primary `PhuAzureSpeech` currently answers **401** — its subscription is
+  disabled — and every reading is served by `SpeechCentralUS`.)
 - offers four **multilingual** voices (`en-US-AvaMultilingualNeural` by default). Multilingual on
   purpose: a memorial carries names and places from other languages, and a monolingual voice mangles
   exactly the words that matter most;
 - reads at `rate="-8%"` — this is a eulogy, not an announcement;
-- **chunks the story at sentence boundaries** (`CHUNK_CHARS = 1800`) and concatenates the resulting
-  MP3s. MP3 is a stream of self-contained frames, so joining the bytes yields one playable file with
-  no re-encoding. **This is why the output format is MP3 and not WAV**, where the same trick would
-  leave a RIFF header in the middle of the audio;
+- **chunks at sentence boundaries** (`CHUNK_CHARS = 1800`) and concatenates the resulting MP3s. MP3
+  is a stream of self-contained frames, so joining the bytes yields one playable file with no
+  re-encoding. **This is why the output format is MP3 and not WAV**, where the same trick would leave
+  a RIFF header in the middle of the audio;
 - escapes the text into SSML. A single `&` in a typed story would otherwise make the document invalid
   and Azure would answer 400 for that chunk — a silent gap in the middle of a reading;
-- caps the story at `MAX_STORY_CHARS = 24000`, past which "generate narration" stops being a click;
-- **replaces** rather than appends: re-reading an edited story deletes the previous generated track
-  (`narration = true`), or a memorial ends up with a stack of stale readings all trying to play.
+- caps the whole reading at `MAX_READING_CHARS = 24000`;
+- **replaces** rather than appends: `store.replace_narration` deletes any previous generated track,
+  or a memorial ends up with a stack of stale readings all trying to play.
 
-Measured: a two-paragraph story returned ~61 KB of real MP3 (`ff f3 …` frame header) end to end
-through the pool.
+Measured end to end through the pool over HTTP: a name, a headline, two dates and a one-sentence
+story returned **107 KB of real MP3 in 3.3 s**; a two-paragraph story, ~170 KB.
+
+### 5.5 The creator still chooses the voice
+
+**Choose the reading voice** (`POST …/narrate`, creator only) re-reads the memorial in a named voice
+and replaces the stored track. It is the same code path with two differences: it takes the voice from
+the request, and it **waits** for the per-memorial lock instead of declining, because there is one
+creator, they are watching, and "somebody else is reading it" answers a question they did not ask.
 
 ---
 
@@ -392,10 +486,17 @@ A media object:
 
 | Method | Path | Auth | Codes |
 | ------ | ---- | ---- | ----- |
-| `POST` | `/api/memorials/<id>/narrate` | creator | `201 {item, voice}` · `400` empty or oversized story · `403` · `404` · `502` Speech failed on every resource · `503` narration not configured / no storage |
+| `POST` | `/api/memorials/<id>/narration` | **none** | `200 {narration, voice, generated: false}` served from store · `201 {narration, voice, generated: true}` just made · `202 {status: "generating", narration: null}` another request is making it · `400` nothing to read · `404` · `502` Speech failed on every resource, or failed within the last 60 s · `503` narration not configured / no storage |
+| `POST` | `/api/memorials/<id>/narrate` | creator | `201 {item, voice}` · `400` nothing to read or too much of it · `403` · `404` · `502` · `503` |
 
-Body: optional `voice` (anything not offered falls back to the default — never trust a voice name
-from the client).
+`…/narration` is what the page calls on **every** visit; `…/narrate` is the creator choosing a voice.
+Both return a media object — under `narration` and `item` respectively, which is the name each one's
+callers already used. `…/narration` takes no body; `…/narrate` takes optional `voice` (anything not
+offered falls back to the default — never trust a voice name from the client).
+
+**It is a `POST` and not a `GET`** because the first call for a new wording creates something. A
+client receiving `202` should retry after a few seconds; `memorial.js` retries every 3 s, 20 times,
+then gives up silently — a reading that could not be made is a quieter page, not a broken one.
 
 ### Tributes
 
@@ -445,8 +546,22 @@ use** and tolerant of a concurrent creator (`schema.ensure_schema`).
 ### `memorial_media`
 
 `id` PK · `memorial_id` · `kind` (`image`/`audio`) · `caption` · `mime` · `source_name` ·
-`byte_size` · `data` `LargeBinary` · `position` · `narration` `Boolean` · `created_at`.
+`byte_size` · `data` `LargeBinary` · `position` · `narration` `Boolean` · `narration_key`
+`String(64)` · `narration_voice` `String(80)` · `created_at`.
 Index on `(memorial_id, kind, position)`.
+
+`narration_key` and `narration_voice` are set only on a generated reading, and are **never in a
+response** — they are answered *about* by `POST …/narration`, and neither is anything a visitor has a
+use for. See §5.2 for what they are.
+
+> **They arrived after the app shipped, so `create_all` cannot deliver them.** `create_all` only ever
+> creates; a table that already exists in a deployed database never gains a column from the
+> definition. `schema._migrate` is the only thing that does: it reads `information_schema` first and,
+> only if something is missing, runs `ALTER TABLE memorial_media ADD COLUMN IF NOT EXISTS …`. The
+> read-first order keeps the ordinary case to one catalogue query with no lock on a table the
+> slideshow is reading, and `IF NOT EXISTS` lets several workers race on the first request after a
+> deploy — exactly as `ensure_schema` already treats an existing table as success. Adding an entry to
+> `_ADDED_MEDIA_COLUMNS` is the whole of a future migration.
 
 ### `memorial_comments`
 
@@ -469,8 +584,9 @@ Every capability disables only itself. The page always renders and `/memorial` i
 | ------- | ---- | ---------------- | ------------- |
 | Database | `persists: false` | The page loads and says storage is unavailable | Everything stored: the directory is empty, no memorial can be read or written. Reads answer `{... , persists: false}`; writes answer `503`. **Sharing still hands over a link** — `…/share` answers `503` and the overlay falls back to the origin plus the known path, saying the code could not be made |
 | Google sign-in (`GOOGLE_CLIENT_ID` unset) | `signIn: false` | Viewing every memorial; leaving tributes anonymously | Creating and editing — nobody can be identified, so ownership is unknowable |
-| Azure Speech | `narration: false` | The slideshow, uploaded audio, everything else | The "Read the story aloud" button is hidden; `POST …/narrate` answers `503` |
-| Both Speech resources unhealthy | `narrationResources[].healthy` | As above | `POST …/narrate` answers `502` and says so |
+| Azure Speech | `narration: false` | The slideshow, uploaded audio, everything else | Nothing is read aloud. The "Choose the reading voice" button is hidden, the page does not ask for a reading, and both narration routes answer `503` |
+| Both Speech resources unhealthy | `narrationResources[].healthy` | As above | `POST …/narration` and `…/narrate` answer `502`, and the failure is remembered for 60 s so the next visitor is refused immediately rather than waiting for it again |
+| A reading that cannot be made | — | The photographs, the story, uploaded audio, tributes | The page falls back to silence, or to the family's own audio. The failure is **never surfaced to a visitor**: a memorial is not broken because a voice could not be synthesized |
 
 `STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)` in `api.py`. **`RuntimeError` matters**:
 `db.get_engine()` raises it when no connection string is configured, so catching only
@@ -493,9 +609,11 @@ an open edit form.
 | `DEFAULT_ACCENT` | `store.py` | `#8b6fae` | Matches the `SubApp` theme colour and the generated icon |
 | `TOKENS` | `store.py` | candle, flower, heart, dove, star | Validated server-side too, so a hand-made request cannot store a gesture the page cannot render |
 | `CHUNK_CHARS` | `narration.py` | 1800 | Well under Azure's ceiling, so one slow chunk cannot push the whole narration past the request timeout |
-| `MAX_STORY_CHARS` | `narration.py` | 24000 | ~40 minutes of speech |
+| `MAX_READING_CHARS` | `narration.py` | 24000 | ~40 minutes of speech. Measured against the **whole reading**, since that is what is synthesized |
 | `PROSODY_RATE` | `narration.py` | `-8%` | |
 | `OUTPUT_FORMAT` | `narration.py` | `audio-24khz-96kbitrate-mono-mp3` | Frame-wise concatenable — see §5 |
+| `NARRATION_FAILURE_COOLDOWN_SECONDS` | `api.py` | 60 | A failing reading must not let every visitor and every refresh park one of the site's 32 shared threads rediscovering it |
+| `READING_RETRY_MS` / `READING_TRIES` | `memorial.js` | 3000 / 20 | ~1 minute of coming back for a `202`, then it gives up rather than hammering |
 | `QUIET` | `share.py` | 4 modules | The specification's minimum quiet zone, baked into the `viewBox` so no layout can trim it — see §6.3 |
 | `ERROR_CORRECTION` | `share.py` | `ERROR_CORRECT_M` (~15%) | A memorial URL is short, so M costs a version or two of size and buys tolerance of a screen photographed at an angle |
 
@@ -520,10 +638,11 @@ suppressed under the platform's locked viewport.
 ## 12. Verifying it
 
 ```powershell
-# server side: routes, permissions, ranges, live narration, teardown. Needs a database.
+# server side: routes, permissions, ranges, the reading (live), the cache, teardown. Needs a database.
 python webapp\tools\check_memorial.py
 
-# browser: the slideshow really plays, and autoplay is never lost silently.
+# browser: the slideshow plays, the reading is what starts it, a memorial with no reading gets one,
+# and autoplay is never lost silently.
 # Needs a running server and: pip install playwright && playwright install chromium
 python webapp\tools\check_memorial_slideshow.py --base-url http://127.0.0.1:8000
 
@@ -537,6 +656,12 @@ python webapp\tools\check_memorial_share.py
 identity the way `auth.py` sets it, which is what lets it test ownership without Google. It deletes
 its memorial in a `finally`, so it never leaves rows behind on a shared database.
 
+`check_memorial_slideshow.py` seeds its reading **already current** — a real WAV with a matching
+`narration_key` — so the playback checks never wait on Azure or spend money to find out whether the
+player puts the reading first. Section 2c is the exception and is deliberately live: it opens a
+memorial that has *no* reading and waits for one to arrive and start playing, which is the only check
+that exercises the whole chain the task asked for.
+
 `check_memorial_share.py` exists because **a share feature fails in ways a screenshot cannot show**.
 A picture of a wrong link looks exactly like a picture of a right one, so it parses the SVG the
 server really returns, rasterises it, reads it back with an independent decoder (`zxing-cpp`) and
@@ -545,6 +670,15 @@ overlay in Chromium: that it is modal with a backdrop, that the QR renders at a 
 read on a white plate, that the clipboard receives exactly the link on screen, that Esc closes it,
 and that **every primary button in every dialog is actually painted** — the failure in §6.5 that
 leaves no trace in the DOM. The decoder and Playwright are both optional and skip loudly.
+
+> **Two Windows traps cost real time here and will again.** A second `app.py` on a port another
+> worktree is already serving **binds successfully and silently receives nothing** — Werkzeug sets
+> `SO_REUSEADDR`, so the first listener keeps the traffic and you spend the next twenty minutes
+> debugging an app that is serving yesterday's JavaScript. Check with
+> `Get-NetTCPConnection -LocalPort <port> -State Listen` and pick a free port; the OAuth redirect
+> URIs are registered for 8000, 9002 and 9003, and anything else is fine for checks that do not sign
+> in. The same applies to *stopping* a server: kill the shell and re-verify the port is free before
+> starting the next one.
 
 ---
 
@@ -563,6 +697,20 @@ leaves no trace in the DOM. The decoder and Playwright are both optional and ski
   upload order.
 - **Narration is English-voiced.** The voices are multilingual and handle names and phrases from
   other languages, but there is no per-memorial language choice.
+- **The reading cannot be turned off.** It is deliberate — the task is that a memorial speaks when it
+  opens — but a family who uploaded the person's *own* recorded voice now hears the synthesized
+  reading first and their recording second. Nothing is lost, and the ordering is defensible, but a
+  per-memorial "read this aloud" switch is the obvious next request.
+- **The first visitor to a new or edited memorial waits for the synthesis** (~3 s measured for a
+  short memorial, longer for a full story) before there is any sound. The photographs start
+  immediately, so it is a quiet opening rather than a blocked one, and every later visitor is served
+  from store.
+- **`_narration_locks` is never pruned.** One `threading.Lock` per memorial ever viewed by a process,
+  a few dozen bytes each. Bounded in practice by the number of memorials, which signed-in people
+  create one at a time.
+- **The 202 path is only covered server-side.** The client's retry loop is exercised by reading the
+  code, not by a check — forcing two simultaneous first-visits in a browser was not worth the
+  machinery.
 - **Tributes are unmoderated before publication.** Anyone can post anonymously; the creator removes
   what they do not want. There is no rate limit, which is a deliberate scale-appropriate choice and
   the first thing to revisit if it is ever abused.

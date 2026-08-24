@@ -2,7 +2,10 @@
  *
  * Three jobs, in the order they matter:
  *
- *  1. **Play the memorial.** Photographs cross-fade on a timer while the sound plays. The one hard
+ *  1. **Play the memorial.** Photographs cross-fade on a timer while the sound plays, and the sound
+ *     is normally a reading: when the slideshow starts, a neural voice reads out who this is and
+ *     their story. It is asked for on every visit (`requestReading`) and made once per wording, so
+ *     it is there whether or not the family ever pressed a button. The one hard
  *     problem here is autoplay: every browser refuses to start audio without a user gesture, and it
  *     refuses *silently* — `play()` returns a promise that rejects and nothing appears on screen. So
  *     the pictures always start (they need no permission), the audio is attempted, and only if that
@@ -183,7 +186,22 @@
   }
 
   function tracks() {
-    return (state.memorial && state.memorial.audio) || [];
+    // The reading comes first, whatever order the server stored things in. It is appended like any
+    // other track (so it is the *last* row), but it is the thing the slideshow is supposed to open
+    // with — a memorial that starts with the family's chosen music and never says whose memorial it
+    // is has the feature backwards.
+    var list = (state.memorial && state.memorial.audio) || [];
+    var reading = [];
+    var rest = [];
+    for (var i = 0; i < list.length; i++) {
+      (list[i].narration ? reading : rest).push(list[i]);
+    }
+    return reading.concat(rest);
+  }
+
+  function readingCount() {
+    var list = tracks();
+    return list.length && list[0].narration ? 1 : 0;
   }
 
   function renderSlides() {
@@ -278,6 +296,17 @@
     show(el["mm-mute"], true);
   }
 
+  function nextTrackIndex(current) {
+    var list = tracks();
+    if (!list.length) return -1;
+    var first = readingCount(); // where the family's own tracks begin
+    if (current + 1 < list.length) return current + 1;
+    // Past the end. The family's tracks loop for as long as the photographs run; **the reading does
+    // not**. A eulogy has an end, and starting it over on a visitor who is still looking at the
+    // photographs is the one thing looping would guarantee.
+    return first < list.length ? first : -1;
+  }
+
   function startSound() {
     var audio = el["mm-audio"];
     if (!tracks().length) return Promise.resolve(false);
@@ -298,11 +327,9 @@
   }
 
   el["mm-audio"].addEventListener("ended", function () {
-    var list = tracks();
-    if (!list.length) return;
-    var onlyReading = list.length === 1 && list[0].narration;
-    if (onlyReading) return; // A reading finished. Let the photographs continue in silence.
-    loadTrack(state.audioIndex + 1);
+    var next = nextTrackIndex(state.audioIndex);
+    if (next < 0) return; // A reading finished and there is nothing else. Let the photographs run on.
+    loadTrack(next);
     el["mm-audio"].play().catch(function () {});
   });
 
@@ -360,6 +387,58 @@
     else if (state.playing) schedule();
   });
 
+  // ── The reading that starts the show ──────────────────────────────────────────────────────────
+  //
+  // Every visit asks the server for the memorial's reading. Nearly always it already exists and the
+  // answer is one database row, so this costs a round trip and nothing else. The first visit after a
+  // memorial is created or its story is edited is the exception: the server is making the recording,
+  // answers 202, and this comes back for it.
+  //
+  // It is asked for *unconditionally* rather than only when the memorial has no audio, because only
+  // the server knows whether the reading it holds still matches the words on the page. Asking is
+  // cheap; guessing is how a family edits a story and is read the old one forever.
+
+  var READING_RETRY_MS = 3000;
+  var READING_TRIES = 20; // ~1 minute — past a long story, and it gives up rather than hammering
+
+  function adoptReading(item) {
+    var list = ((state.memorial && state.memorial.audio) || []).filter(function (track) {
+      return !track.narration;
+    });
+    list.unshift(item);
+    state.memorial.audio = list;
+    if (state.memorial.canEdit) renderManage();
+
+    // It arrived late, so take over from whatever was filling the silence. The visitor's own
+    // choices are kept: a muted player stays muted, and a paused show stays paused.
+    loadTrack(0);
+    if (state.playing) startSound();
+  }
+
+  function requestReading(id, triesLeft) {
+    if (!state.config || !state.config.narration) return; // no Speech here; nothing to ask for
+    json("POST", "/api/memorials/" + encodeURIComponent(id) + "/narration", {})
+      .then(function (result) {
+        if (!state.memorial || state.memorial.id !== id) return; // moved on; this is not ours
+        if (result.narration) {
+          var held = tracks()[0];
+          if (held && held.narration && held.id === result.narration.id) return; // already playing it
+          adoptReading(result.narration);
+          return;
+        }
+        // 202: another visitor's request is making it right now. Come back for it.
+        if (triesLeft > 0) {
+          window.setTimeout(function () {
+            requestReading(id, triesLeft - 1);
+          }, READING_RETRY_MS);
+        }
+      })
+      .catch(function () {
+        // Never surfaced. The photographs are the memorial; a reading that could not be made is a
+        // quieter page, not a broken one, and the creator still has "Read it aloud" to try again.
+      });
+  }
+
   // ── One memorial ──────────────────────────────────────────────────────────────────────────────
 
   function renderStory(text) {
@@ -401,6 +480,7 @@
     view("page");
     setPlaying(true);
     startSound();
+    requestReading(memorial.id, READING_TRIES);
   }
 
   function loadMemorial(id) {
@@ -719,7 +799,7 @@
         return refreshMemorial();
       })
       .then(function () {
-        note(el["mm-page-note"], "The story is now read aloud with the photographs.");
+        note(el["mm-page-note"], "The memorial is now read aloud in that voice.");
       })
       .catch(function (error) {
         el["mm-narrate-error"].textContent = error.message;

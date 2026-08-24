@@ -6,8 +6,14 @@ Three capabilities, three failure modes, each disabling only itself (``AGENTS.md
   that the site has no storage configured.
 * no sign-in   -> ``signIn: false``; nobody can be identified, so no memorial can be created or
   edited. Visiting an existing one and leaving a tribute still work.
-* no Speech    -> ``narration: false``; the "read the story aloud" button is hidden. An uploaded
-  audio track still plays, and so does the slideshow.
+* no Speech    -> ``narration: false``; nothing is read aloud. The page does not ask for a reading and
+  the voice picker is hidden. An uploaded audio track still plays, and so does the slideshow.
+
+The reading itself lives on two routes with deliberately different rules. ``POST …/narration`` is
+what the *page* calls on every visit and takes no authentication, because the whole point is that a
+visitor who opens a shared link hears the memorial without the family having pressed anything; it is
+kept cheap by a content hash, a non-blocking per-memorial lock and a failure cooldown (see
+``memorial.md`` §5). ``POST …/narrate`` is the creator choosing a voice.
 
 Photo and audio bytes are served from :func:`store.media_bytes` with **HTTP Range support**, because
 the slideshow's audio track is a media element the browser expects to be able to seek. Without a
@@ -17,6 +23,8 @@ the slideshow's audio track is a media element the browser expects to be able to
 from __future__ import annotations
 
 import re
+import threading
+import time
 
 from flask import Response, jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
@@ -28,6 +36,23 @@ from .schema import AUDIO, IMAGE, KINDS
 # a bug. Catching only SQLAlchemyError here would turn "no database" into a 500 HTML page and break
 # every JSON caller — see AGENTS.md.
 STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
+
+# How long a failed reading is remembered before another visitor is allowed to try again.
+#
+# This is the same reasoning as ``speech_pool``'s own cooldown, one level up. The narration route is
+# open to any visitor, so a memorial whose synthesis is failing would otherwise have every arrival —
+# and every refresh — spend up to ``SYNTHESIS_TIMEOUT_SECONDS`` per chunk rediscovering the same
+# failure. The App Service runs one worker with 32 threads **for the whole site**, so that is not a
+# slow page, it is other apps going down.
+NARRATION_FAILURE_COOLDOWN_SECONDS = 60
+
+# One lock per memorial, so two visitors arriving together produce one reading rather than two. It
+# is taken *without blocking*: the loser is told to come back rather than parking a request thread
+# for the length of a synthesis, for the same reason as the cooldown above. The dict is never
+# pruned; a lock is a few dozen bytes and memorials are made by signed-in people, one at a time.
+_narration_locks: dict[str, threading.Lock] = {}
+_narration_failures: dict[str, tuple[float, str]] = {}
+_narration_guard = threading.Lock()
 
 # Per-file upload ceiling. app.py caps request bodies at 32 MB; mirrored here so an oversized file
 # gets a clean JSON 413 with a human message instead of a raw Werkzeug error page.
@@ -121,6 +146,81 @@ def _owner_guard(memorial_id: str):
     if not access.owns(owner):
         return _forbidden(), None
     return None, owner
+
+
+def _narration_lock(memorial_id: str) -> threading.Lock:
+    with _narration_guard:
+        lock = _narration_locks.get(memorial_id)
+        if lock is None:
+            lock = threading.Lock()
+            _narration_locks[memorial_id] = lock
+        return lock
+
+
+def _narration_cooling(memorial_id: str) -> str | None:
+    """The message from a recent failure while it is still being remembered, else ``None``."""
+    with _narration_guard:
+        failed = _narration_failures.get(memorial_id)
+        if not failed:
+            return None
+        when, message = failed
+        if time.monotonic() - when < NARRATION_FAILURE_COOLDOWN_SECONDS:
+            return message
+        _narration_failures.pop(memorial_id, None)
+        return None
+
+
+def _remember_narration_failure(memorial_id: str, message: str) -> None:
+    with _narration_guard:
+        _narration_failures[memorial_id] = (time.monotonic(), message)
+
+
+def _forget_narration_failure(memorial_id: str) -> None:
+    with _narration_guard:
+        _narration_failures.pop(memorial_id, None)
+
+
+def _narration_unavailable():
+    return (
+        jsonify(
+            error="narration_unavailable",
+            message="Narration is not configured on this server.",
+        ),
+        503,
+    )
+
+
+def _store_reading(memorial_id: str, text: str, voice_wanted: str | None):
+    """Synthesize one reading and store it.
+
+    Returns ``(item, voice, None)`` on success, or ``(None, None, (payload, status))`` — so each
+    route can name the result whatever its own callers already expect while the work, the error
+    mapping and the failure cooldown stay in one place.
+    """
+    try:
+        audio, mime, voice = narration.narrate(text, voice_wanted)
+    except narration.NarrationError as exc:
+        # 400 is the caller's own doing (nothing to read, or too much of it) and will fail the same
+        # way next time, so it is not worth remembering. Anything else is the service, and both
+        # Speech resources have already been tried by the pool.
+        if exc.status is None:
+            return None, None, (jsonify(error="narration_failed", message=str(exc)), 400)
+        _remember_narration_failure(memorial_id, str(exc))
+        return None, None, (jsonify(error="narration_failed", message=str(exc)), 502)
+
+    try:
+        item = store.replace_narration(
+            memorial_id=memorial_id,
+            data=audio,
+            mime=mime,
+            caption=f"Read aloud by {narration.voice_label(voice)}",
+            key=narration.reading_key(text),
+            voice=voice,
+        )
+    except STORE_ERRORS:
+        return None, None, _unavailable()
+    _forget_narration_failure(memorial_id)
+    return item, voice, None
 
 
 def register_api(bp) -> None:
@@ -365,19 +465,79 @@ def register_api(bp) -> None:
 
     # ── Narration ────────────────────────────────────────────────────────────────────────────────
 
+    @bp.route("/api/memorials/<memorial_id>/narration", methods=["POST"])
+    def ensure_narration(memorial_id):
+        """The reading the slideshow starts with — returned if it exists, made once if it does not.
+
+        **Deliberately open to any visitor.** The whole request is that a visitor who opens a shared
+        link *hears* who this is, and a reading that only appears once the family remembers to press
+        a button is exactly the feature not working for most of them. What keeps that from being an
+        open invitation to spend money is that it is a cache: a reading is made once per wording, and
+        the wording can only be changed by the one account allowed to edit the memorial.
+
+        It is a POST, not a GET, because the first call for a new wording creates something.
+        """
+        try:
+            page = store.get_page(memorial_id)
+        except STORE_ERRORS:
+            return _unavailable()
+        if page is None:
+            return _not_found()
+
+        text = narration.reading_text(page)
+        key = narration.reading_key(text)
+
+        try:
+            held = store.narration_track(memorial_id)
+        except STORE_ERRORS:
+            return _unavailable()
+        # The ordinary case, and the only one that must be fast: a reading already matches the words
+        # on the page. Answered from the database, with nothing sent to Azure.
+        if held and held["key"] == key:
+            return jsonify(narration=held["item"], voice=held["voice"], generated=False)
+
+        if not narration.is_enabled():
+            return _narration_unavailable()
+        if not text:
+            return jsonify(error="narration_failed", message="There is nothing to read yet."), 400
+
+        cooling = _narration_cooling(memorial_id)
+        if cooling:
+            return jsonify(error="narration_failed", message=cooling), 502
+
+        lock = _narration_lock(memorial_id)
+        if not lock.acquire(blocking=False):
+            # Someone else is already reading this memorial aloud. Say so and let the caller come
+            # back for it, rather than holding a second request thread open for the same work.
+            return jsonify(status="generating", narration=None), 202
+        try:
+            # Re-read under the lock: the thread that just released it may have stored exactly the
+            # reading being asked for, and paying for it twice is the thing the lock is here to stop.
+            try:
+                held = store.narration_track(memorial_id)
+            except STORE_ERRORS:
+                return _unavailable()
+            if held and held["key"] == key:
+                return jsonify(narration=held["item"], voice=held["voice"], generated=False)
+            # An edited story keeps the voice the family chose, rather than resetting to the default.
+            item, voice, failure = _store_reading(
+                memorial_id, text, held["voice"] if held else None
+            )
+            if failure:
+                return failure
+            return jsonify(narration=item, voice=voice, generated=True), 201
+        finally:
+            lock.release()
+
     @bp.route("/api/memorials/<memorial_id>/narrate", methods=["POST"])
     def narrate(memorial_id):
+        """Re-read the memorial in a voice the creator picked. The automatic reading is the default;
+        this is how it is changed."""
         denied, _owner = _owner_guard(memorial_id)
         if denied:
             return denied
         if not narration.is_enabled():
-            return (
-                jsonify(
-                    error="narration_unavailable",
-                    message="Narration is not configured on this server.",
-                ),
-                503,
-            )
+            return _narration_unavailable()
         body = request.get_json(silent=True) or {}
         try:
             page = store.get_page(memorial_id)
@@ -386,24 +546,17 @@ def register_api(bp) -> None:
         if page is None:
             return _not_found()
 
-        try:
-            audio, mime, voice = narration.narrate(page["story"], body.get("voice"))
-        except narration.NarrationError as exc:
-            # 400 is the caller's own error (empty or oversized story); anything else is the
-            # service, and both Speech resources have already been tried by the pool.
-            status = 400 if exc.status is None else 502
-            return jsonify(error="narration_failed", message=str(exc)), status
-
-        try:
-            item = store.replace_narration(
-                memorial_id=memorial_id,
-                data=audio,
-                mime=mime,
-                caption=f"The story, read aloud ({voice.split('-')[-1].replace('Neural', '')})",
+        lock = _narration_lock(memorial_id)
+        # The creator asked for a specific voice, so unlike the automatic route this waits its turn
+        # instead of declining: there is one of them, they are watching, and coming back with
+        # "somebody else is reading it" would be an answer to a question they did not ask.
+        with lock:
+            item, voice, failure = _store_reading(
+                memorial_id, narration.reading_text(page), body.get("voice")
             )
-        except STORE_ERRORS:
-            return _unavailable()
-        return jsonify(item=item, voice=voice), 201
+            if failure:
+                return failure
+            return jsonify(item=item, voice=voice), 201
 
     # ── Tributes ─────────────────────────────────────────────────────────────────────────────────
 

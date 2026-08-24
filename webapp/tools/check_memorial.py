@@ -22,6 +22,10 @@ plausible-looking client in front of it, and each of them fails silently in a di
 * **The sound the visitor came for.** A memorial with a story but no recording is the normal case,
   so narration is what makes "audio plays with the pictures" true for most families. This runs it
   end to end against the Speech pool and checks the bytes are really an MP3.
+* **The reading nobody asked for.** It is supposed to start with the slideshow whether or not the
+  family ever pressed a button, and to be made *once* per wording. Both halves fail silently: a
+  broken trigger is a silent memorial that looks exactly like the old one, and a broken cache is a
+  bill nobody sees, since the page works perfectly either way.
 * **Tributes.** Anyone may leave one; only the memorial's creator or the author may remove it.
 """
 
@@ -335,7 +339,7 @@ def test_tributes(test_client, memorial_id: str) -> None:
 
 
 def test_narration(test_client, memorial_id: str) -> None:
-    print("\n11. Reading the story aloud")
+    print("\n11. Reading the memorial aloud")
     pieces = narration.chunk("One. Two! Three?\n\nFour.")
     check("a story splits at sentence boundaries", len(pieces) >= 1, str(pieces))
     check(
@@ -349,6 +353,47 @@ def test_narration(test_client, memorial_id: str) -> None:
     check(
         "a voice the client invented falls back to the default",
         narration.clean_voice("evil-voice") == narration.DEFAULT_VOICE,
+    )
+
+    # The reading is the *person*, not just their story — the task this app exists for asks for the
+    # details to be read out too, and a visitor arriving at a shared link needs to be told who this
+    # is before they are told about them.
+    spoken = narration.reading_text(
+        {
+            "name": "Margaret Chen",
+            "headline": "She kept the garden on Alma Street",
+            "born": "1932",
+            "died": "2026",
+            "story": "She was born in Hue.",
+        }
+    )
+    for label, fragment in (
+        ("the name", "Margaret Chen."),
+        ("the headline", "She kept the garden on Alma Street."),
+        ("the dates, as sentences", "Born 1932. Died 2026."),
+        ("the story", "She was born in Hue."),
+    ):
+        check(f"the reading carries {label}", fragment in spoken, spoken[:120])
+    check(
+        "the name is read before the story",
+        spoken.index("Margaret Chen") < spoken.index("She was born in Hue"),
+    )
+    check(
+        "the em dash the page prints is never spoken",
+        "\u2014" not in spoken,
+        spoken[:120],
+    )
+    check(
+        "a memorial with only a name still has something to read",
+        narration.reading_text({"name": "Just A Name"}).strip() == "Just A Name.",
+    )
+    check(
+        "the key changes when a word does",
+        narration.reading_key("a story") != narration.reading_key("a story."),
+    )
+    check(
+        "and is stable for the same words",
+        narration.reading_key(" a story ") == narration.reading_key("a story"),
     )
 
     if not narration.is_enabled():
@@ -382,6 +427,11 @@ def test_narration(test_client, memorial_id: str) -> None:
         json={"voice": "en-US-AndrewMultilingualNeural"},
     )
     check("re-reading succeeds", response.status_code == 201, str(response.status_code))
+    check(
+        "in the voice that was asked for",
+        body(response).get("voice") == "en-US-AndrewMultilingualNeural",
+        str(body(response).get("voice")),
+    )
     page = body(test_client.get(f"/memorial/api/memorials/{memorial_id}")).get("memorial", {})
     generated = [track for track in page.get("audio", []) if track.get("narration")]
     check(
@@ -392,14 +442,108 @@ def test_narration(test_client, memorial_id: str) -> None:
     check("the uploaded track is untouched", len(page.get("audio", [])) == 2,
           str(len(page.get("audio", []))))
 
-    empty = store.create_page(name="No story", created_by=OWNER)
-    response = test_client.post(f"/memorial/api/memorials/{empty['id']}/narrate", json={})
-    check(
-        "an empty story is the caller's error, not the service's",
-        response.status_code == 400,
-        str(response.status_code),
+
+def test_auto_narration(test_client, memorial_id: str) -> None:
+    """The reading starts with the slideshow, without anyone having pressed a button.
+
+    This is the whole request the feature exists for, and every part of it fails quietly if it
+    regresses: a visitor simply gets a silent memorial, exactly as they did before, with nothing on
+    the page and nothing in a log to say that a reading was supposed to happen.
+    """
+    print("\n11b. The reading happens on its own, and only once")
+    if not narration.is_enabled():
+        print("  SKIP  no Speech resource configured — the automatic reading is not exercised live")
+        return
+
+    page = store.create_page(
+        name="Auto Narration",
+        headline="Read without being asked",
+        born="1940",
+        died="2020",
+        story="She liked the long way home.",
+        created_by=OWNER,
     )
-    store.delete_page(empty["id"])
+    page_id = page["id"]
+    try:
+        # A visitor, not the creator: nobody has to be signed in for a shared link to speak.
+        sign_in(test_client, None)
+        response = test_client.post(f"/memorial/api/memorials/{page_id}/narration", json={})
+        check(
+            "a visitor's first view produces the reading",
+            response.status_code == 201,
+            str(response.status_code) + " " + str(body(response))[:160],
+        )
+        first = body(response)
+        if response.status_code != 201:
+            return
+        check("it says it made one", first.get("generated") is True)
+        reading = first.get("narration") or {}
+        check("which is a generated audio track", reading.get("narration") is True)
+        raw = test_client.get(f"/memorial/api/media/{reading.get('id')}/raw").get_data()
+        check("with real MP3 bytes behind it", len(raw) > 2000, f"{len(raw)} bytes")
+
+        # The one property that keeps this from costing money on every page view.
+        response = test_client.post(f"/memorial/api/memorials/{page_id}/narration", json={})
+        again = body(response)
+        check("a second view is served from store", response.status_code == 200,
+              str(response.status_code))
+        check("and did not synthesize again", again.get("generated") is False)
+        check(
+            "handing back the same recording",
+            (again.get("narration") or {}).get("id") == reading.get("id"),
+        )
+
+        # Editing the story must invalidate it, or a family corrects a name and is read the old one
+        # for ever.
+        sign_in(test_client, OWNER)
+        test_client.patch(
+            f"/memorial/api/memorials/{page_id}",
+            json={"story": "She liked the long way home, and always stopped at the bridge."},
+        )
+        sign_in(test_client, None)
+        response = test_client.post(f"/memorial/api/memorials/{page_id}/narration", json={})
+        third = body(response)
+        check("an edited story is read again", response.status_code == 201,
+              str(response.status_code))
+        check(
+            "replacing the stale reading rather than joining it",
+            len(
+                [
+                    track
+                    for track in body(
+                        test_client.get(f"/memorial/api/memorials/{page_id}")
+                    ).get("memorial", {}).get("audio", [])
+                    if track.get("narration")
+                ]
+            )
+            == 1,
+        )
+
+        # A creator who chose a voice keeps it when the words change — otherwise every edit silently
+        # resets the family's choice to the default.
+        sign_in(test_client, OWNER)
+        test_client.post(
+            f"/memorial/api/memorials/{page_id}/narrate",
+            json={"voice": "en-US-BrianMultilingualNeural"},
+        )
+        test_client.patch(
+            f"/memorial/api/memorials/{page_id}", json={"headline": "Changed again"}
+        )
+        sign_in(test_client, None)
+        response = test_client.post(f"/memorial/api/memorials/{page_id}/narration", json={})
+        check(
+            "and the chosen voice survives the edit",
+            body(response).get("voice") == "en-US-BrianMultilingualNeural",
+            str(body(response).get("voice")),
+        )
+
+        check(
+            "a memorial that does not exist is 404, not a synthesis",
+            test_client.post("/memorial/api/memorials/nope/narration", json={}).status_code == 404,
+        )
+        _ = third
+    finally:
+        store.delete_page(page_id)
 
 
 def test_teardown(test_client, memorial_id: str, media_ids: list[str]) -> None:
@@ -494,6 +638,7 @@ def main() -> int:
         media_ids = test_media(test_client, memorial_id)
         test_tributes(test_client, memorial_id)
         test_narration(test_client, memorial_id)
+        test_auto_narration(test_client, memorial_id)
         test_teardown(test_client, memorial_id, media_ids)
         test_wiring(test_client)
     finally:

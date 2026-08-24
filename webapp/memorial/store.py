@@ -294,6 +294,8 @@ def add_media(
     source_name: str,
     caption: str = "",
     narration: bool = False,
+    narration_key: str = "",
+    narration_voice: str = "",
 ) -> dict:
     """Append one photo or audio track to a memorial and return its metadata."""
     if kind not in schema.KINDS:
@@ -319,6 +321,8 @@ def add_media(
                 data=data,
                 position=next_position,
                 narration=bool(narration),
+                narration_key=narration_key or "",
+                narration_voice=narration_voice or "",
                 created_at=now,
             )
         )
@@ -329,11 +333,45 @@ def add_media(
     return _media_row_to_dict(row)
 
 
-def replace_narration(*, memorial_id: str, data: bytes, mime: str, caption: str) -> dict:
+def narration_track(memorial_id: str) -> dict | None:
+    """The generated reading stored for this memorial: ``{item, key, voice}``, or ``None``.
+
+    ``key`` and ``voice`` are kept out of the media dict on purpose. The media dict is what goes
+    into a response for a page anyone can read, and neither of them is anything a visitor has a use
+    for; this is the one caller that needs them, and it asks for them by name.
+    """
+    schema.ensure_schema()
+    with db.get_engine().connect() as conn:
+        row = conn.execute(
+            select(*_MEDIA_COLUMNS, media.c.narration_key, media.c.narration_voice)
+            .where(media.c.memorial_id == memorial_id, media.c.narration.is_(True))
+            .order_by(media.c.created_at.desc())
+        ).first()
+    if row is None:
+        return None
+    return {
+        "item": _media_row_to_dict(row),
+        "key": row.narration_key or "",
+        "voice": row.narration_voice or "",
+    }
+
+
+def replace_narration(
+    *,
+    memorial_id: str,
+    data: bytes,
+    mime: str,
+    caption: str,
+    key: str = "",
+    voice: str = "",
+) -> dict:
     """Store generated narration, dropping any previous generated track for this memorial.
 
     Re-narrating an edited story is the normal case, so without the delete a memorial would end up
     with a stack of stale readings all trying to play at once.
+
+    ``key`` fingerprints the words that were read and ``voice`` records who read them, which is what
+    lets the next visitor be given this recording instead of paying for a new one.
     """
     schema.ensure_schema()
     with db.get_engine().begin() as conn:
@@ -350,6 +388,8 @@ def replace_narration(*, memorial_id: str, data: bytes, mime: str, caption: str)
         source_name="narration.mp3",
         caption=caption,
         narration=True,
+        narration_key=key,
+        narration_voice=voice,
     )
 
 

@@ -15,6 +15,11 @@ The shape follows how a memorial is actually used:
   survives a redeploy (App Service's filesystem does not), and ``position`` is the order the
   slideshow runs in. ``narration`` marks a track this app generated from the story with Azure
   Speech, which is what lets it be replaced rather than piling up a new copy on every re-narrate.
+  ``narration_key`` and ``narration_voice`` are what make that reading *automatic*: the key is a
+  hash of the exact words that were read, so a visitor's page load can tell in one query whether the
+  stored reading still matches the memorial or has been left behind by an edit — without which every
+  visit would have to re-synthesize to find out. The voice is remembered separately so a creator who
+  chose Andrew keeps Andrew when the story is edited and the reading is regenerated for them.
 * ``memorial_comments`` is one row per visitor tribute. ``token`` is the small gesture chosen
   alongside the words (a candle, flowers, a heart); it is stored as short text rather than an enum
   type so adding a gesture later is an insert, not an ``ALTER TYPE``.
@@ -36,6 +41,7 @@ from sqlalchemy import (
     Table,
     Text,
     inspect,
+    text,
 )
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -85,6 +91,11 @@ media = Table(
     Column("data", LargeBinary, nullable=False),
     Column("position", Integer, nullable=False, default=0),
     Column("narration", Boolean, nullable=False, default=False),
+    # Set only on a generated reading: a hash of the words that were read, and the voice that read
+    # them. See the module docstring — together they are what lets a visitor's page load decide
+    # "this reading is still the memorial" without calling Azure to find out.
+    Column("narration_key", String(64), nullable=False, default=""),
+    Column("narration_voice", String(80), nullable=False, default=""),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Index(f"ix_{TABLE_PREFIX}media_page", "memorial_id", "kind", "position"),
 )
@@ -106,10 +117,38 @@ comments = Table(
 _lock = threading.Lock()
 _ready = False
 
+# Columns added after this app first shipped. ``create_all`` only ever *creates*, so a table that
+# already exists in a deployed database never gains them from the definition above — this list, and
+# :func:`_migrate`, are the only things that do. Adding a column here is the whole migration.
+_ADDED_MEDIA_COLUMNS = (
+    ("narration_key", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("narration_voice", "VARCHAR(80) NOT NULL DEFAULT ''"),
+)
+
 
 def _tables_exist(engine) -> bool:
     existing = set(inspect(engine).get_table_names())
     return {table.name for table in metadata.tables.values()}.issubset(existing)
+
+
+def _migrate(engine) -> None:
+    """Bring an already-created ``memorial_media`` up to the definition above.
+
+    Read first and only then write, so the ordinary case — every column already present — costs one
+    catalogue query and takes no lock on a table the slideshow is reading. ``IF NOT EXISTS`` carries
+    the rest: several workers can reach this at once on the first request after a deploy, and the
+    losers of that race must succeed rather than raise, exactly as ``ensure_schema`` treats an
+    already-created table as success.
+    """
+    existing = {column["name"] for column in inspect(engine).get_columns(media.name)}
+    missing = [(name, ddl) for name, ddl in _ADDED_MEDIA_COLUMNS if name not in existing]
+    if not missing:
+        return
+    with engine.begin() as conn:
+        for name, ddl in missing:
+            conn.execute(
+                text(f"ALTER TABLE {media.name} ADD COLUMN IF NOT EXISTS {name} {ddl}")
+            )
 
 
 def ensure_schema() -> None:
@@ -132,4 +171,5 @@ def ensure_schema() -> None:
         except SQLAlchemyError:
             if not _tables_exist(engine):
                 raise
+        _migrate(engine)
         _ready = True

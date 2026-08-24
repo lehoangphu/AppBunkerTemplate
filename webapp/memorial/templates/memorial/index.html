@@ -82,7 +82,7 @@
         <button type="button" class="mm-btn" id="mm-edit">Edit details</button>
         <button type="button" class="mm-btn" id="mm-add-photos">Add photographs</button>
         <button type="button" class="mm-btn" id="mm-add-audio">Add music or a recording</button>
-        <button type="button" class="mm-btn" id="mm-narrate" hidden>Read the story aloud</button>
+        <button type="button" class="mm-btn" id="mm-narrate" hidden>Choose the reading voice</button>
         <button type="button" class="mm-btn mm-btn-danger" id="mm-delete">Delete</button>
       </div>
       <p class="mm-note" id="mm-page-note" hidden></p>
@@ -201,10 +201,10 @@
 <!-- Choosing a narration voice. -->
 <dialog class="mm-dialog" id="mm-narrate-dialog">
   <form method="dialog" class="mm-form" id="mm-narrate-form">
-    <h2>Read the story aloud</h2>
+    <h2>Choose the reading voice</h2>
     <p class="mm-form-hint">
-      The story is read by a neural voice and saved as the memorial's sound, so it plays with the
-      photographs. Re-reading replaces the previous recording.
+      When the slideshow starts, a neural voice reads out the details and the story on its own. Pick
+      a different voice here and it will be read again in that one, replacing the current recording.
     </p>
     <label class="mm-field">
       <span>Voice</span>
@@ -251,7 +251,7 @@
 
 <input type="file" id="mm-photo-input" accept="image/*" multiple hidden />
 <input type="file" id="mm-audio-input" accept="audio/*" hidden />
-<audio id="mm-audio" preload="auto" loop></audio>
+<audio id="mm-audio" preload="auto"></audio>
 {% endblock %}
 
 {% block scripts %}
