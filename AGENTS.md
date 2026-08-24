@@ -610,7 +610,8 @@ view. `lehoangphu@gmail.com` is the seeded first admin.
 - **An em dash is not a zero.** Opens are recorded for every app, but per-app scenario telemetry and
   unique users are being rolled out app by app; the table shows `—` for "not instrumented" and a
   number only when it was really measured. Collapsing the two would quietly turn "we do not know"
-  into "nobody used it".
+  into "nobody used it". The boundary is `scenarios.py`: an app declared there with no traffic shows
+  a real `0`, because we are watching and nothing happened.
 - Verify with `python webapp\tools\check_admin.py` — it drives the refusals, the button's presence
   and absence, the outage fallback and the period arithmetic.
 

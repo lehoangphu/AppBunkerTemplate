@@ -25,6 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 import catalog
 import db
+import scenarios
 import telemetry
 from catalog import apps as apps_table
 from catalog import opens as opens_table
@@ -186,15 +187,19 @@ def overview(sub_apps, period: str = DEFAULT_PERIOD, now: datetime | None = None
     live = {catalog.slug_for(item.url): item for item in sub_apps}
 
     # Telemetry is read separately and merged in, so a telemetry outage costs the Events and Users
-    # columns and nothing else — the opens table still renders. `instrumented` is deliberately
-    # all-time: an app instrumented last month but idle this week is *instrumented and idle*, and
-    # must not be relabelled "not instrumented" just because this window happens to be empty.
+    # columns and nothing else — the opens table still renders.
+    #
+    # "Instrumented" means *declared in scenarios.py*, not "has rows". Keying it off rows was wrong
+    # in a way that inverts the whole point: an app we are watching that simply has not been used
+    # yet would render an em dash and read as "we do not know", when in fact we know precisely — we
+    # are watching, and nothing happened. That is a 0. The em dash is reserved for an app nothing
+    # instruments, where we genuinely cannot say.
     events_by_app = telemetry.totals_by_app(since)
-    instrumented = telemetry.instrumented_apps()
+    instrumented = set(scenarios.declared_routes())
 
     def telemetry_for(slug: str) -> tuple[int, int | None]:
         if slug not in instrumented:
-            return 0, None  # not instrumented: the console renders an em dash, never a zero
+            return 0, None  # nothing watches this app: the console renders an em dash
         found = events_by_app.get(slug, {"events": 0, "users": 0})
         return found["events"], found["users"]
 

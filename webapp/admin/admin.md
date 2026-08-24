@@ -208,9 +208,12 @@ comparison against all history.
   iframe loads `/<app>` too.
 - **`home_app_opens` has no user dimension**, so unique users is unavailable for all historical data
   and is reported as `None`.
-- **An em dash is not a zero.** Both the table and the JSON distinguish "not instrumented" (`None`)
-  from "measured zero". Collapsing them would quietly turn *we do not know* into *nobody used it*,
-  which is the one thing a usage console must never blur.
+- **An em dash is not a zero, and a zero is not an em dash.** Both the table and the JSON
+  distinguish *we do not know* from *we know it was zero*, and the boundary is **`scenarios.py`, not
+  the data**. An app that is declared there and simply has not been used shows **`0`** — we are
+  watching, and nothing happened. Only an app nothing instruments (today: the retired `translator`)
+  shows an em dash. Keying this off "has rows" instead was the first implementation and it inverted
+  the point: every quiet-but-watched app claimed we had no idea, when we had a precise one.
 - **A retired app keeps its history.** Removing an app from `SUB_APPS` leaves its rows, so the
   overview surfaces those slugs flagged `retired` (today: `translator`) instead of dropping them —
   otherwise historical totals stop adding up. Their name comes from the catalog row, the last thing
