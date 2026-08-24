@@ -579,6 +579,41 @@ per-app login.
   `https://appbunker.org/auth/callback`, `https://www.appbunker.org/auth/callback`,
   `https://phuprototype.azurewebsites.net/auth/callback` for prod.
 
+## The admin console — one platform role, separate from every app's own
+
+`webapp/admins.py` owns the **AppBunker platform admin** role, and `webapp/admin/` is the console it
+unlocks at `/admin`: usage across every app, with day/week/month/all filters and a per-app detail
+view. `lehoangphu@gmail.com` is the seeded first admin.
+
+- **Platform admin is not app admin, and must not be merged with one.** MasterBuilder has its own
+  (`masterbuilder_users.role`, plus an `ADMIN_EMAILS` frozenset) and Anle has `ANLE_ADMIN_EMAIL` for
+  a different person entirely. Folding them together would mean granting someone the right to edit
+  one app's content also handed them everybody else's usage data — a different decision that
+  deserves to be made separately. **Adding an app admin is that app's business; adding a platform
+  admin is `home_admins`.**
+- **The role is a table, `home_admins`**, in the platform-owned `home_` namespace beside
+  `home_apps` — so the set can grow without a deploy. `APPBUNKER_ADMIN_EMAILS` (comma-separated) is
+  honoured on top of it and persisted into it on the next start.
+- **A database outage falls back to the seed list rather than denying everyone.** Denying looks like
+  the safe default and is the wrong one: it locks the admin out of the console at exactly the moment
+  something is broken and they need to look. The fallback is the built-in address plus the
+  environment — both server-side, neither reachable by a caller — so it costs nothing an attacker
+  can use. `is_admin()` also answers `False` outside a request context instead of raising, since
+  "there is no request" plainly means "nobody is signed in".
+- **The button in the masthead is a display decision, never the gate.** Every `/admin` route checks
+  the role server-side and returns `403` — the same `403` whether the caller is anonymous or a
+  signed-in non-admin, so poking at the URL confirms nothing.
+- **The console is deliberately not a registry app.** It is not in `SUB_APPS`, so it never appears on
+  the launcher, is never framed, gets no PWA manifest, and — the one that would actually corrupt
+  something — is not counted by `_track_app_open`, so the console cannot pollute the numbers it
+  reports.
+- **An em dash is not a zero.** Opens are recorded for every app, but per-app scenario telemetry and
+  unique users are being rolled out app by app; the table shows `—` for "not instrumented" and a
+  number only when it was really measured. Collapsing the two would quietly turn "we do not know"
+  into "nobody used it".
+- Verify with `python webapp\tools\check_admin.py` — it drives the refusals, the button's presence
+  and absence, the outage fallback and the period arithmetic.
+
 ## Deployment constraints — read before restructuring
 
 The contents of `webapp/` are zipped **from inside the folder**, so `app.py` and `requirements.txt`

@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+
+{% block title %}Admin — AppBunker{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('admin.static', filename='css/admin.css') }}" />
+{% endblock %}
+
+{% block content %}
+<main class="ad">
+  <header class="ad-head">
+    <div class="ad-titles">
+      <a class="ad-back" href="{{ url_for('index') }}">&larr; AppBunker</a>
+      <h1>Admin</h1>
+    </div>
+    {# Period filter as real links, so the page works with JavaScript off and every view is a URL
+       the admin can bookmark or share with another admin. #}
+    <nav class="ad-periods" aria-label="Filter by period">
+      {% for name in periods %}
+      <a class="ad-period{% if name == period %} is-on{% endif %}"
+         href="{{ url_for('admin.index', period=name) }}"
+         {% if name == period %}aria-current="page"{% endif %}
+         data-period="{{ name }}">{{ {'day': 'Day', 'week': 'Week', 'month': 'Month', 'all': 'All time'}[name] }}</a>
+      {% endfor %}
+    </nav>
+  </header>
+
+  {% if degraded %}
+  <p class="ad-note ad-note-warn">
+    Usage is unavailable — the database could not be read. This is <strong>not</strong> the same as
+    no usage; the numbers below would be missing either way, so none are shown.
+  </p>
+  {% else %}
+  <section class="ad-summary" aria-label="Summary">
+    <div class="ad-stat">
+      <span class="ad-stat-n">{{ totals.opens }}</span>
+      <span class="ad-stat-l">opens
+        {%- if period != 'all' %} this {{ period }}{% endif %}</span>
+    </div>
+    <div class="ad-stat">
+      <span class="ad-stat-n">{{ totals.apps }}</span>
+      <span class="ad-stat-l">live apps</span>
+    </div>
+    <div class="ad-stat">
+      <span class="ad-stat-n">{{ totals.totalOpens }}</span>
+      <span class="ad-stat-l">opens all time</span>
+    </div>
+    {% if totals.retired %}
+    <div class="ad-stat">
+      <span class="ad-stat-n">{{ totals.retired }}</span>
+      <span class="ad-stat-l">retired</span>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="ad-panel" aria-labelledby="ad-apps-h">
+    <div class="ad-panel-head">
+      <h2 id="ad-apps-h">Usage by app</h2>
+      <span class="ad-hint">Click a column to rank &middot; click a row for detail</span>
+    </div>
+
+    <div class="ad-scroll">
+      <table class="ad-table" id="ad-table">
+        <thead>
+          <tr>
+            <th scope="col" data-sort="name" class="ad-th-text">App</th>
+            <th scope="col" data-sort="opens" aria-sort="descending">Opens</th>
+            <th scope="col" data-sort="trend">Trend</th>
+            <th scope="col" data-sort="events">Events</th>
+            <th scope="col" data-sort="users">Users</th>
+            <th scope="col" data-sort="total">All time</th>
+            <th scope="col" data-sort="last">Last used</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+          <tr data-slug="{{ row.slug }}"
+              data-name="{{ row.name }}"
+              data-opens="{{ row.opens }}"
+              data-trend="{{ '' if row.trend is none else '%.6f' % row.trend }}"
+              data-events="{{ row.events }}"
+              data-users="{{ '' if row.users is none else row.users }}"
+              data-total="{{ row.total_opens }}"
+              data-last="{{ row.last_open_at.isoformat() if row.last_open_at else '' }}"
+              tabindex="0">
+            <td class="ad-app">
+              <span class="ad-app-name">{{ row.name }}</span>
+              {% if row.retired %}<span class="ad-tag">Retired</span>{% endif %}
+              <span class="ad-app-slug">{{ row.url }}</span>
+            </td>
+            <td class="ad-num">{{ row.opens }}</td>
+            <td class="ad-num">
+              {% if row.trend is none %}
+                {% if row.opens %}<span class="ad-new">new</span>{% else %}<span class="ad-nil">&mdash;</span>{% endif %}
+              {% else %}
+                <span class="ad-trend {{ 'is-up' if row.trend > 0 else ('is-down' if row.trend < 0 else '') }}">
+                  {{ '%+.0f%%' % (row.trend * 100) }}
+                </span>
+              {% endif %}
+            </td>
+            {# Events and unique users arrive with phase-2 telemetry. Shown as an em dash, never as
+               0: "no data yet" and "measured zero" are different claims and must not look alike. #}
+            <td class="ad-num">{% if row.events %}{{ row.events }}{% else %}<span class="ad-nil" title="Telemetry not yet instrumented for this app">&mdash;</span>{% endif %}</td>
+            <td class="ad-num">{% if row.users is not none %}{{ row.users }}{% else %}<span class="ad-nil" title="Opens are not attributed to a user; unique users start with per-app telemetry">&mdash;</span>{% endif %}</td>
+            <td class="ad-num ad-dim">{{ row.total_opens }}</td>
+            <td class="ad-num ad-dim" data-rel="{{ row.last_open_at.isoformat() if row.last_open_at else '' }}">
+              {{ row.last_open_at.strftime('%d %b') if row.last_open_at else '—' }}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <p class="ad-note">
+      <strong>Opens</strong> counts a load of an app's own page, including when the launcher frames
+      it. <strong>Users</strong> and <strong>Events</strong> need per-app telemetry, which is being
+      rolled out app by app — an em dash means not yet instrumented, not zero usage.
+    </p>
+  </section>
+
+  <section class="ad-panel" aria-labelledby="ad-admins-h">
+    <div class="ad-panel-head">
+      <h2 id="ad-admins-h">Platform admins</h2>
+      <span class="ad-hint">Can see this console</span>
+    </div>
+    <ul class="ad-admins">
+      {% for entry in admin_list %}
+      <li>
+        <span class="ad-admin-email">{{ entry.email }}</span>
+        {% if entry.seeded %}<span class="ad-tag">First admin</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="ad-note">
+      Platform admins are separate from each app's own admins: MasterBuilder and Anle keep their
+      own lists, so granting one never grants the other.
+    </p>
+  </section>
+  {% endif %}
+</main>
+
+<div class="ad-detail" id="ad-detail" hidden aria-live="polite">
+  <div class="ad-detail-card" role="dialog" aria-modal="true" aria-labelledby="ad-detail-h">
+    <header class="ad-detail-head">
+      <h2 id="ad-detail-h">App</h2>
+      <button class="ad-close" id="ad-close" type="button" aria-label="Close">&times;</button>
+    </header>
+    <div class="ad-detail-body" id="ad-detail-body"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('admin.static', filename='js/admin.js') }}" defer></script>
+{% endblock %}

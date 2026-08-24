@@ -7,11 +7,13 @@ from dotenv import load_dotenv
 from flask import Flask, abort, jsonify, render_template, request
 from flask_sock import Sock
 
+import admins
 import auth
 import catalog
 import db
 import pwa
 import robots
+from admin import bp as admin_bp
 from anle import bp as anle_bp
 from bookreader import bp as bookreader_bp
 from bookreader.stream import register_stream as register_bookreader_stream
@@ -46,6 +48,11 @@ app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 # GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are unset. See webapp/auth.py.
 auth.init_app(app)
 
+# The platform admin role, and the ``is_platform_admin`` flag every template can read. Sits next to
+# auth because it answers a question only sign-in can answer; the console's own routes re-check it
+# server-side. See webapp/admins.py.
+admins.init_app(app)
+
 # Site-wide crawler policy: noindex on every response, a robots.txt that names the AI-training
 # tokens, and a 403 for user agents that identify as scrapers. Registered before the blueprints so
 # its before_request gate runs ahead of any app's own. See webapp/robots.py.
@@ -62,6 +69,10 @@ app.register_blueprint(anle_bp)
 app.register_blueprint(fate_reader_bp)
 app.register_blueprint(timer_bp)
 app.register_blueprint(memorial_bp)
+
+# The admin console. Deliberately not a registry app: it must not appear on the launcher, must not
+# be framed, and must not count itself as an app open. See webapp/admin/__init__.py.
+app.register_blueprint(admin_bp)
 
 # WebSocket support: the VoiceAssistant's full-duplex voice bridge, the translators' simultaneous
 # face-to-face mode and their live meeting rooms, and the Book Reader's discussion mode. flask-sock

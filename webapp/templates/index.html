@@ -17,6 +17,12 @@
     <a class="masthead-open" id="app-open" href="#" target="_top" hidden title="Open in full view" aria-label="Open app in full view">
       <span aria-hidden="true">&#8599;</span> Full view
     </a>
+    {# Admins only. This is a display decision, not the access control: every /admin route checks
+       the role server-side, because a hidden button is not a gate and the URL is guessable.
+       target="_top" so it breaks out when an app is framed below the masthead. #}
+    {% if is_platform_admin %}
+    <a class="masthead-admin" href="{{ url_for('admin.index') }}" target="_top" title="AppBunker admin console">Admin</a>
+    {% endif %}
     {% include "_auth.html" %}
     <span class="status">
       <span class="dot" aria-hidden="true"></span>
