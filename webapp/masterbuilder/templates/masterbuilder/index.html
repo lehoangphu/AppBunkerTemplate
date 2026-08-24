@@ -515,9 +515,15 @@
       <dl class="mb-confirm-meta">
         <dt data-i18n="confirm.app">App</dt>
         <dd id="mb-confirm-app"></dd>
-        <dt data-i18n="confirm.model">Model</dt>
-        <dd id="mb-confirm-model"></dd>
       </dl>
+      <div class="mb-confirm-model">
+        <label class="mb-confirm-inst-label" for="mb-confirm-model"
+          data-i18n="confirm.model">Model</label>
+        <select id="mb-confirm-model" class="mb-input mb-select">
+          <option value="" data-i18n="option.anyModel">Any available model</option>
+        </select>
+        <p class="mb-note mb-confirm-model-hint" data-i18n="confirm.modelHint">Change the model here if you want a different one to pick this task up.</p>
+      </div>
       <p class="mb-confirm-inst-label" data-i18n="confirm.instruction">Task instruction</p>
       <div class="mb-confirm-inst" id="mb-confirm-instruction"></div>
       <div class="mb-confirm-pics-wrap" id="mb-confirm-files-wrap" hidden>

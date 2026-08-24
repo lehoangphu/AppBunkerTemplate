@@ -113,6 +113,7 @@
       "confirm.lede": "Please confirm that you want to add this task.",
       "confirm.app": "App",
       "confirm.model": "Model",
+      "confirm.modelHint": "Change the model here if you want a different one to pick this task up.",
       "confirm.instruction": "Task instruction",
       "btn.back": "Back to edit",
       "btn.submit": "Submit",
@@ -278,6 +279,7 @@
       "confirm.lede": "Vui lòng xác nhận rằng bạn muốn thêm công việc này.",
       "confirm.app": "Ứng dụng",
       "confirm.model": "Mô hình",
+      "confirm.modelHint": "Đổi mô hình tại đây nếu bạn muốn một mô hình khác nhận công việc này.",
       "confirm.instruction": "Nội dung công việc",
       "btn.back": "Quay lại chỉnh sửa",
       "btn.submit": "Gửi",
@@ -401,7 +403,7 @@
   const agentsDetails = document.getElementById("mb-agents");
   const agentsList = document.getElementById("mb-agents-list");
   const agentsError = document.getElementById("mb-agents-error");
-  const confirmModel = document.getElementById("mb-confirm-model");
+  const confirmModelSelect = document.getElementById("mb-confirm-model");
   const advancedDetails = document.getElementById("mb-advanced");
   const accountPanel = document.getElementById("mb-account");
   const accountRole = document.getElementById("mb-account-role");
@@ -777,26 +779,45 @@
       });
     }
 
-    if (!modelSelect) {
+    knownModels = (data && data.models) || [];
+    fillModelSelect(modelSelect, knownModels);
+    // The confirmation overlay carries its own copy of the same picker, so a list that refreshes
+    // while it is open must reach it too — otherwise the choices there quietly go stale.
+    if (confirmOverlay && !confirmOverlay.hidden) {
+      fillModelSelect(confirmModelSelect, knownModels);
+    }
+  }
+
+  // The models a live agent is currently running, as last reported by /api/agents. Held here so the
+  // confirmation overlay can build its picker at open time without waiting on a request.
+  let knownModels = [];
+
+  // Both model pickers — Advanced and the confirmation overlay — are built from this one function so
+  // they can never offer different choices or label "any" differently.
+  function fillModelSelect(select, models, preferred) {
+    if (!select) {
       return;
     }
-    const selected = modelSelect.value;
-    modelSelect.innerHTML = "";
+    const selected = preferred === undefined ? select.value : (preferred || "");
+    const list = (models || []).slice();
+    // An explicitly chosen model stays on the list even once its agent stops heartbeating. `model`
+    // is a routing key, not a label, so silently dropping it would re-file the task as "any model"
+    // — a different task from the one the user is looking at, decided without telling them.
+    if (selected && list.indexOf(selected) === -1) {
+      list.push(selected);
+    }
+    select.innerHTML = "";
     const any = document.createElement("option");
     any.value = "";
     any.textContent = t("option.anyModel");
-    modelSelect.appendChild(any);
-    (data && data.models || []).forEach(function (model) {
+    select.appendChild(any);
+    list.forEach(function (model) {
       const option = document.createElement("option");
       option.value = model;
       option.textContent = model;
-      modelSelect.appendChild(option);
+      select.appendChild(option);
     });
-    if (selected && Array.prototype.some.call(modelSelect.options, function (opt) {
-      return opt.value === selected;
-    })) {
-      modelSelect.value = selected;
-    }
+    select.value = selected && list.indexOf(selected) !== -1 ? selected : "";
   }
 
   let agentsLoading = false;
@@ -1758,7 +1779,14 @@
 
   function openConfirm(appName, instruction, model) {
     confirmApp.textContent = appName;
-    confirmModel.textContent = model || t("option.anyModel");
+    if (confirmModelSelect) {
+      // Build the picker from the last known agent models, seeded with whatever Advanced was set to
+      // — including a model that is no longer live, which fillModelSelect keeps rather than drops.
+      fillModelSelect(confirmModelSelect, knownModels, model || "");
+      // …then ask for a fresh list. renderAgents refills this select while the overlay is open, and
+      // preserves the selection, so a slow answer can never overwrite a choice made in the meantime.
+      loadAgents();
+    }
     confirmInstruction.textContent = instruction;
     confirmFiles.innerHTML = "";
     if (attachedFiles.length) {
@@ -1779,11 +1807,31 @@
     document.body.classList.remove("mb-modal-open");
   }
 
+  // Changing the model here re-routes the task that is about to be filed. It writes straight into
+  // the pending payload — the overlay is the last thing the user sees before Submit, so what it
+  // shows has to be what gets posted, not a picture of a decision taken earlier in Advanced.
+  if (confirmModelSelect) {
+    confirmModelSelect.addEventListener("change", function () {
+      const chosen = confirmModelSelect.value;
+      if (pendingTask && pendingTask.payload) {
+        if (chosen) {
+          pendingTask.payload.model = chosen;
+        } else {
+          delete pendingTask.payload.model;
+        }
+      }
+      // Mirror it back into Advanced so the two pickers never disagree, and so the choice carries
+      // to the next task exactly as one made there would.
+      if (modelSelect) {
+        fillModelSelect(modelSelect, knownModels, chosen);
+      }
+    });
+  }
+
   confirmBack.addEventListener("click", function () {
     closeConfirm();
     instructionInput.focus();
   });
-
   confirmOverlay.addEventListener("click", function (event) {
     // A click on the backdrop (outside the card) behaves like "Back to edit".
     if (event.target === confirmOverlay) {

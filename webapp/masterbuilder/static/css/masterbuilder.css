@@ -1039,6 +1039,21 @@
   font-weight: 600;
 }
 
+/* The model picker is a live control on the confirmation card, not a summary line: it is the last
+   chance to change which model the task is filed against, so it gets a full-width field rather than
+   the compact dt/dd pairing the App line uses. */
+.mb-confirm-model {
+  margin: 0 0 0.9rem;
+}
+
+.mb-confirm-model label {
+  display: block;
+}
+
+.mb-confirm-model-hint {
+  margin: 0.35rem 0 0;
+}
+
 .mb-confirm-inst-label {
   margin: 0 0 0.3rem;
   font-size: 0.8rem;

@@ -569,13 +569,48 @@ the main resource degrades nothing while a backup is configured. `/config` publi
 operator can tell "running on the backup" from "fine" — which look identical from the outside.
 
 **Confirm overlay on "Add task".** The **Add task** button no longer files immediately. It opens a
-modal overlay — *"Please confirm that you want to add this task."* — showing the target **App** and
-the final **Task instruction**, with two choices: **Submit** (actually POSTs to `/api/tasks`) or
-**Back to edit** (closes the overlay, keeping the form intact). The backdrop and `Esc` also act as
-"Back to edit". This gives dictated instructions a final human check before they enter the queue.
-The backdrop both dims *and* **blurs** the page behind it (`backdrop-filter: blur(8px)`, with the
-`-webkit-` prefix for iOS Safari, since every app here is installable as a PWA) so the dialog reads
-as a layer above the page rather than part of it.
+modal overlay — *"Please confirm that you want to add this task."* — showing the target **App**, a
+live **Model** picker (below) and the final **Task instruction**, with two choices: **Submit**
+(actually POSTs to `/api/tasks`) or **Back to edit** (closes the overlay, keeping the form intact).
+The backdrop and `Esc` also act as "Back to edit". This gives dictated instructions a final human
+check before they enter the queue. The backdrop both dims *and* **blurs** the page behind it
+(`backdrop-filter: blur(8px)`, with the `-webkit-` prefix for iOS Safari, since every app here is
+installable as a PWA) so the dialog reads as a layer above the page rather than part of it.
+
+### The model is chosen on the overlay, not just displayed there
+
+`#mb-confirm-model` is a **`<select>`**, not a line of text. It was text, taken from the collapsed
+**Advanced** section, and that combination made the routing decision effectively unreachable: nobody
+opens a closed `<details>`, so tasks went to the queue as "any available model" while the last
+screen before Submit stated a decision it offered no way to take. Now the confirmation card is where
+the model is picked.
+
+Four properties are load-bearing, and `webapp/tools/check_masterbuilder_confirm_model.py` drives a
+real browser to pin every one of them:
+
+- **It offers exactly what Advanced offers.** Both selects are built by one function,
+  `fillModelSelect(select, models, preferred)`, from the same `models` list `GET /api/agents`
+  returns, so they can never present different choices or label "any" differently. `openConfirm`
+  seeds it from the last known list and *then* calls `loadAgents()`; `renderAgents` refills the
+  overlay's copy only while it is open, and preserves the current selection, so a slow answer can
+  never overwrite a choice made in the meantime.
+- **It opens on whatever Advanced holds**, and a change made on the overlay is **mirrored back** into
+  Advanced — the two are one decision, and the choice carries to the next task exactly as one made
+  in Advanced would.
+- **Changing it changes what is POSTed.** The `change` handler writes straight into
+  `pendingTask.payload` — setting `model`, or `delete`-ing the key for "any available model" so the
+  request never carries an empty string. A picker that only repaints is worse than no picker,
+  because it reports a routing decision that did not happen; the check therefore asserts against the
+  intercepted request body, not the DOM.
+- **A chosen model survives its agent going offline.** `fillModelSelect` keeps the current selection
+  on the list even when the refreshed `models` no longer contains it. `model` is a routing key, not
+  a label — dropping it silently re-files the task as "any model", which is a different task,
+  decided without telling anyone.
+
+The overlay's picker is a full-width `.mb-input.mb-select` with its own `<label for>` and a hint,
+rather than a `<dd>` in the compact `dl` the App line uses: the `dl` is a single flex row that a
+real control would burst. It inherits `.mb-input`'s 16px floor, which is what keeps iOS from zooming
+the page when it is focused (`AGENTS.md`, platform-wide).
 
 > **Two deletions in `index.html` are load-bearing, and both have already happened once.**
 > The overlay's wrapper element carries three separate jobs: `class="mb-overlay"` makes it
@@ -715,6 +750,7 @@ webapp/masterbuilder/
 ../tools/check_masterbuilder_loading.py # dev-only Playwright check: the loading screen paints with no stylesheet, animates, clears, and the second load is served entirely from the service worker's boot cache
 ../tools/check_masterbuilder_paint.py  # dev-only Playwright check: the app stylesheet is non-render-blocking, first paint beats it, the screen lifts only once it has applied, and the failsafe frees the app when it never arrives
 ../tools/check_masterbuilder_files.py  # dev-only: a task carries files of any type; `pictures` stays images-only for old clients; unknown types are named from the extension; the limits fit inside the 32 MB request cap
+../tools/check_masterbuilder_confirm_model.py  # dev-only Playwright check: the confirmation overlay's model dropdown offers what Advanced offers, opens on it, mirrors back, files what it shows, and keeps a chosen model whose agent went offline
 ../static/sw.js                         # platform service worker — carries the opt-in `cache-boot-assets` message this app uses
 ../../.github/workflows/masterbuilder-watchdog.yml  # off-machine: fails every 15 min when the queue is stalled or backing up
 ```
@@ -1734,6 +1770,12 @@ model is persisted in `payload.model`; tasks without that field are legacy any-m
 While Advanced is open and the page is visible, the browser refreshes this directory and its model
 choices every 5 seconds, in addition to loading immediately when the section opens. This keeps agent
 availability current without requiring the user to reload the page or click a refresh control.
+
+**Advanced is not the only place the model is chosen.** The confirmation overlay carries the same
+picker, built by the same function from the same list, and it is the one most people actually use —
+see [The model is chosen on the overlay, not just displayed
+there](#the-model-is-chosen-on-the-overlay-not-just-displayed-there). A change made there is
+mirrored back into this dropdown, so the two never disagree.
 
 Claims accept the agent model in the JSON body, `model` query parameter, or
 `X-MasterBuilder-Model`. A model-targeted task is claimable only by the exact same model. A caller
