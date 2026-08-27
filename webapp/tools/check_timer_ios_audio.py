@@ -335,7 +335,7 @@ def expected_asset_version() -> str:
     for relative in ("static/css/timer.css", "static/js/timer.js"):
         digest.update(relative.encode("ascii"))
         digest.update(b"\0")
-        digest.update((root / relative).read_bytes())
+        digest.update((root / relative).read_text(encoding="utf-8").encode("utf-8"))
     return digest.hexdigest()[:12]
 
 

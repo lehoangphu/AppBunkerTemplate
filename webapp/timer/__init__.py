@@ -22,7 +22,9 @@ def _asset_version() -> str:
     for relative in _ASSET_FILES:
         digest.update(relative.encode("ascii"))
         digest.update(b"\0")
-        digest.update((_ROOT / relative).read_bytes())
+        # Git checks these text files out as CRLF on Windows and LF on App Service. Universal-newline
+        # reading keeps one deployed version stable across both environments.
+        digest.update((_ROOT / relative).read_text(encoding="utf-8").encode("utf-8"))
     return digest.hexdigest()[:12]
 
 

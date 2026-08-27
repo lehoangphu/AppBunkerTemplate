@@ -59,13 +59,15 @@ webapp/timer/
 **There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
 along with the Library tab. See [Yours and Explore](#yours-and-explore).
 
-The CSS and JavaScript URLs carry `?v=<12 hex chars>`, derived in `__init__.py` from the contents of
-both files. Installed PWAs and the native WKWebView keep persistent WebKit stores separate from
-Safari's, so an unversioned `/timer/static/js/timer.js` could remain an old runtime even after Safari
-had revalidated its own copy. Any CSS or JavaScript edit now changes both URLs. The service worker's
-persistent `proto-boot-v1` cache is matched by the complete URL, so an old unversioned entry cannot
-answer the new request. A document already suspended in memory still needs one navigation or reload;
-after that, deployments cannot alias a new Timer runtime to its old cached URL.
+The CSS and JavaScript URLs carry `?v=<12 hex chars>`, derived in `__init__.py` from the UTF-8
+contents of both files after universal-newline normalization (so Windows CRLF and App Service LF
+produce the same version). Installed PWAs and the native WKWebView keep persistent WebKit stores
+separate from Safari's, so an unversioned `/timer/static/js/timer.js` could remain an old runtime even
+after Safari had revalidated its own copy. Any CSS or JavaScript edit now changes both URLs. The
+service worker's persistent `proto-boot-v1` cache is matched by the complete URL, so an old
+unversioned entry cannot answer the new request. A document already suspended in memory still needs
+one navigation or reload; after that, deployments cannot alias a new Timer runtime to its old cached
+URL.
 
 Verified by twelve dev-only checks, none of them in `requirements.txt`:
 
