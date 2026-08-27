@@ -77,7 +77,7 @@ Verified by twelve dev-only checks, none of them in `requirements.txt`:
 | `webapp/tools/check_timer_name.py` | the **chain's name**: one box and no second control, it being visibly larger and bolder than the ordinary fields, the placeholder saying what it is in the current language, editing after focus, the edit reaching `localStorage` only when focus leaves, the confirmation appearing only on a real change, Enter committing, the name surviving a reload, and Save committing a pending edit before it reads it | Playwright |
 | `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all, and (§8) that neither introduction has a length limit — 5,600 characters typed, reloaded and still 5,600, with no `maxlength` on either box | Playwright |
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, the choice surviving a reload — and that the temple cue is the **recording** (one buffer source, no oscillators) while a blocked fetch still rings the **synthesised** bell (18 oscillators) with no error | Chrome over the DevTools protocol |
-| `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all — plus WKWebView dropping the final Azure `ended` callback: the audible clip still advances exactly once, does not replay through the device voice, and timer 1's guidance keeps the selected Azure voice, `intro` style and speed | Playwright |
+| `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, repeated 502s standing Azure down without retrying every sentence, no engine at all — plus both installed-WebKit callback losses: an Azure clip that loses `ended` still advances once, and a single failed Azure chunk whose device fallback loses `onend` advances on engine-idle within four seconds while timer 1's guidance retries and keeps Azure | Playwright |
 | `webapp/tools/check_timer_speed.py` | the **reading-speed control**: both controls present and stopping at the ends of the range, the pace surviving a reload, `speed=` reaching `/api/tts` for introductions and `0` for announcements, the device voice's `rate` dropping, a mid-reading nudge NOT rewriting what the chain is saved as, and a fresh run starting at the chain's configured pace | Playwright |
 | `webapp/tools/check_timer_ios_audio.py` | the **installed iOS paths**: content-addressed CSS/JS bypassing a stale unversioned service-worker entry; the `playback` session claimed on Start; a real interruption falling back to the device voice; a healthy context staying Azure; resume on return/tap; an interrupted started clip falling back within five seconds; an audibly finished clip advancing as Azure even when installed WebKit omits `ended` and stops its audio clock; and a content-free diagnostic trace spanning Start through first-timer dispatch | Playwright |
 | `webapp/tools/check_timer_fullscreen.py` | **full-screen editing** of both introduction boxes: the overlay filling the viewport and covering the pinned chrome, what is typed being saved, Exit and Escape restoring the page, a redraw never stranding the scroll lock, the label following the language, and the safe-area insets | Playwright |
@@ -660,9 +660,14 @@ Five details are load-bearing:
   network finishes in the device's voice instead of stopping mid-sentence. Speech unconfigured, a
   502 or a dead network must cost the listener the *timbre* of the voice and nothing else — a chain
   that stops talking is a chain someone stops trusting.
-* **One failure stands the server voice down for `VOICE_STANDDOWN_MS` (60 s).** Without it a dead
-  Azure would add a bounded-but-real fetch to every sentence of a reading. A blip then costs the
-  rest of that reading its timbre; it can never cost it its timing.
+* **Two consecutive playback failures stand the server voice down for `VOICE_STANDDOWN_MS` (60 s).**
+  One failure is an utterance failure, not proof the service is gone: that line uses the device and
+  the next line retries Azure. This distinction is load-bearing at the chain/timer boundary — a
+  failed final introduction chunk must not force timer 1's guidance onto the device voice. A second
+  consecutive failure is enough evidence of a real outage and prevents adding a bounded-but-real
+  fetch to every remaining sentence. Any decoded Azure response clears the failure count, and a
+  rejection from a cancelled/superseded reading is ignored so a stale request cannot downgrade the
+  run that replaced it.
 * **The fetch is bounded** (`VOICE_FETCH_TIMEOUT_MS`, 12 s, via `AbortController`) and the per-chunk
   watchdog is given that bound on top when the server voice is in play, because its silence can be a
   request still in flight rather than an engine that died.
@@ -675,6 +680,15 @@ Five details are load-bearing:
   `VOICE_INTERRUPTION_EARLY_MS` (150 ms) before the expected end. Only that explicit early
   interruption takes the device fallback. The generic per-chunk watchdog asks the same playback
   record before it may fall back, so a delayed timer cannot misclassify already-finished audio.
+* **An audible device fallback does not depend only on `SpeechSynthesisUtterance.onend`.** The two
+  production PWA traces from 2026-08-27 both showed the same sequence: Azure completed chunks 1–2,
+  chunk 3 got `SpeechCentralUS returned no audio`, device speech audibly completed but emitted no
+  `onend`, and the generic watchdog held the chain in `intro` for about 16 seconds. While a device
+  utterance is active, `speakChunks()` now polls `speechSynthesis.speaking/pending` every
+  `DEVICE_IDLE_POLL_MS` (100 ms) with `setTimeout`; after speech has first been observed busy, two
+  consecutive idle observations complete it as `device_idle`. Requiring observed activity and two
+  polls prevents an engine that has not started yet from being mistaken for finished. The generic
+  per-chunk watchdog remains the hard release if WebKit's state is stuck as well.
 * **The next sentence is fetched while the current one plays**, so the gap between them stays the
   breath it is meant to be rather than a round trip. Decoded audio is cached in the page
   (`VOICE_CACHE_MAX`, 60 entries, keyed by request URL) and on the server
@@ -1598,7 +1612,7 @@ sign-in through `webapp/auth.py`.
 | Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain") and Yours says so instead of listing. **No star is offered and no favourites section is drawn** — a favourite belongs to a person, and there is nobody to keep one for. **Explore still works** — reading everyone's chains needs no identity, and every card simply draws no star. Nothing else changes. |
 | Web Audio | — | No closing sound, **and no Azure voice** — playback and the closing sound share one `AudioContext`, so the page falls back to the device's own `speechSynthesis` for everything spoken. Nothing else changes: the sound is played inside the timer, so the chain's timing does not depend on it, and the run head still marks the last ten seconds with `is-closing`. The picker still works and still saves the choice. |
 | `static/audio/temple-bell.mp3` | — | Offline before the service worker kept it, a fetch still in flight when the cue fires, a browser that will not decode mp3, or the file simply removed: the **synthesised** temple voice rings in its place. Nothing on screen changes, nothing is logged as an error, and the cue is still ten seconds long ending on the finish. Every other sound is unaffected because none of them is a file. |
-| Azure Speech | `voice` | Announcements, both introductions and the closing words are read by the **device's own voice** instead, exactly as the app sounded before. Nothing on screen changes and nothing is lost but the timbre. Same outcome for a single failed request, which stands the server voice down for 60 s. |
+| Azure Speech | `voice` | Announcements, both introductions and the closing words are read by the **device's own voice** instead, exactly as the app sounded before. Nothing on screen changes and nothing is lost but the timbre. One failed request falls back for that utterance and the next line retries Azure; two consecutive playback failures stand it down for 60 s. |
 | Web Speech | — | Nothing to fall back *to*. With Azure working, no difference at all. With **both** gone there is no spoken announcement, **neither introduction** and no spoken ending — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, both introductions are still saved and still shown on screen, and **the closing words are still shown on the run head**. |
 | A natural device voice | — | Only reachable once Azure is already unavailable: whatever voice the engine has for the language is used, and both introductions and the closing words are still read, still slowly, just in a flatter voice. |
 | Screen Wake Lock | — | The screen may sleep during a run or a reading; the deadline-based clock is still correct when it wakes. |
@@ -2021,6 +2035,12 @@ intro callback. It also proves every point has one opaque trace id, contiguous s
 no `text` or `label` key. `check_telemetry.py` independently drives the real Flask endpoint, verifies
 the elapsed value and state shape reach the queue, rejects an unknown stage, and proves an extra
 content-shaped key is not stored.
+
+`check_timer_voice.py` also reproduces the exact two-trace production signature without calling
+Speech: the third introduction chunk returns 502 twice (prefetch and playback), the device voice
+reports `speaking` and audibly finishes while dropping `onend`, and the test requires the chain to
+leave `intro` within four seconds rather than the old ~16-second watchdog. It then requires timer
+1's own guidance to be requested from Azure and proves only the failed chunk reached the device.
 
 Two details in it are load-bearing. Only buffers that came from `decodeAudioData` are counted as
 speech: the closing bell's strike transient is a buffer source too, and a chain short enough to

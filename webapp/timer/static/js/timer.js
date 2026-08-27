@@ -1508,11 +1508,13 @@
   // nothing else: a chain that stops talking is a chain someone stops trusting.
   const SPEECH_LANG = { vi: "vi-VN", en: "en-US" };
 
-  // A fetch that never answers must not be able to hold a chain back, so it is bounded — and one
-  // failure stands the server voice down for a minute rather than paying that bound on every
-  // chunk. A blip then costs the rest of a reading its timbre; it can never cost it its timing.
+  // A fetch that never answers must not be able to hold a chain back, so it is bounded. Two
+  // consecutive playback failures stand the server voice down for a minute: one failed utterance
+  // remains a per-utterance fallback, so the timer that follows can still use Azure, while a real
+  // outage stops adding the bound to every sentence.
   const VOICE_FETCH_TIMEOUT_MS = 12000;
   const VOICE_STANDDOWN_MS = 60000;
+  const VOICE_STANDDOWN_FAILURES = 2;
   // WebKit can audibly finish a BufferSource without dispatching its `ended` event. Verify shortly
   // after the decoded clip should finish, so a lost event completes the line without replaying it
   // through the device voice.
@@ -1527,6 +1529,7 @@
 
   let serverVoice = false;
   let serverVoiceFailedAt = 0;
+  let serverVoiceFailures = 0;
   let voiceSource = null;
   let voiceCompletionTimer = 0;
   let voiceStateCleanup = null;
@@ -1728,6 +1731,8 @@
       if (isStale()) {
         return null;
       }
+      serverVoiceFailures = 0;
+      serverVoiceFailedAt = 0;
       emitIntroDiagnostic(diagnostic, "azure_buffer_ready", {
         engine: "azure",
         chunkIndex: chunkIndex,
@@ -1836,9 +1841,13 @@
         }, Math.max(0, (buffer.duration || 0) * 1000) + VOICE_END_GRACE_MS);
       });
     }).catch(function () {
-      // One failure stands the server voice down; the listener keeps their chain, in the device's
-      // own voice, and the next chain tries the good one again.
-      serverVoiceFailedAt = Date.now();
+      if (isStale()) {
+        return;
+      }
+      serverVoiceFailures += 1;
+      if (serverVoiceFailures >= VOICE_STANDDOWN_FAILURES) {
+        serverVoiceFailedAt = Date.now();
+      }
       fallBack("fetch_failed");
     });
     return playback;
@@ -2059,6 +2068,11 @@
   const INTRO_MAX_CHARS = 120;
   const INTRO_GAP_MS = 320;
   const INTRO_PARAGRAPH_GAP_MS = 750;
+  // WebKit can finish speaking without dispatching SpeechSynthesisUtterance.onend. Poll the engine
+  // state with timers (not animation frames, which stop in the background) and require two idle
+  // observations so a transient state change cannot cut off a line.
+  const DEVICE_IDLE_POLL_MS = 100;
+  const DEVICE_IDLE_CONFIRM_POLLS = 2;
   // Rough speaking speed at rate 1, used only to size the watchdogs. It is deliberately generous:
   // an over-long watchdog costs a pause after the engine has already stopped, an under-long one
   // cuts a sentence off mid-word.
@@ -2352,6 +2366,42 @@
           next("device_unavailable");
           return;
         }
+        let observedSpeaking = false;
+        let idlePolls = 0;
+        function completeDevice(completionReason) {
+          if (advanced || session.cancelled || session.finished) {
+            return;
+          }
+          emitIntroDiagnostic(session.diagnostic, "device_complete", {
+            engine: "device",
+            reason: completionReason,
+            chunkIndex: index,
+            chunkCount: chunks.length,
+          });
+          next(completionReason);
+        }
+        function pollDevice() {
+          if (advanced || session.cancelled || session.finished) {
+            return;
+          }
+          let busy = true;
+          try {
+            busy = !!(synth.speaking || synth.pending);
+          } catch (_e) {
+            return;
+          }
+          if (busy) {
+            observedSpeaking = true;
+            idlePolls = 0;
+          } else if (observedSpeaking) {
+            idlePolls += 1;
+            if (idlePolls >= DEVICE_IDLE_CONFIRM_POLLS) {
+              completeDevice("device_idle");
+              return;
+            }
+          }
+          window.setTimeout(pollDevice, DEVICE_IDLE_POLL_MS);
+        }
         try {
           const u = new window.SpeechSynthesisUtterance(chunk.text);
           u.lang = tag;
@@ -2360,19 +2410,15 @@
           if (voice) {
             u.voice = voice;
           }
-          u.onend = function () {
-            emitIntroDiagnostic(session.diagnostic, "device_complete", {
-              engine: "device", reason: "device_ended", chunkIndex: index, chunkCount: chunks.length,
-            });
-            next("device_ended");
-          };
-          u.onerror = function () {
-            emitIntroDiagnostic(session.diagnostic, "device_complete", {
-              engine: "device", reason: "device_error", chunkIndex: index, chunkCount: chunks.length,
-            });
-            next("device_error");
-          };
+          u.onend = function () { completeDevice("device_ended"); };
+          u.onerror = function () { completeDevice("device_error"); };
           synth.speak(u);
+          try {
+            observedSpeaking = !!(synth.speaking || synth.pending);
+          } catch (_e) {
+            observedSpeaking = false;
+          }
+          window.setTimeout(pollDevice, DEVICE_IDLE_POLL_MS);
           emitIntroDiagnostic(session.diagnostic, "device_started", {
             engine: "device",
             reason: reason || "server_unavailable",
@@ -2380,13 +2426,7 @@
             chunkCount: chunks.length,
           });
         } catch (_e) {
-          emitIntroDiagnostic(session.diagnostic, "device_complete", {
-            engine: "device",
-            reason: "device_exception",
-            chunkIndex: index,
-            chunkCount: chunks.length,
-          });
-          next("device_exception");
+          completeDevice("device_exception");
         }
       }
 
@@ -2404,11 +2444,10 @@
         withDeviceVoice("server_unavailable");
       }
 
-      // `onend` is not guaranteed: a tab that is throttled, an engine that drops the queue, or a
-      // voice that never loads all end in silence with no event. `advanced` makes both paths
-      // idempotent, so a late `onend` after the watchdog fired changes nothing. If Azure audio has
-      // stalled, replay this same line through the device engine before advancing; skipping the
-      // line would make the voice both less natural and less trustworthy.
+      // Neither engine's `onend` is guaranteed. Device speech has the active idle poll above; this
+      // larger timer remains the hard release for an engine whose state is stuck too. `advanced`
+      // makes every path idempotent. If Azure audio has stalled, replay this same line through the
+      // device engine before advancing; skipping it would make the voice less trustworthy.
       const allowance = 4000 + (onServerVoice ? VOICE_FETCH_TIMEOUT_MS : 0);
       session.timeouts.push(window.setTimeout(function () {
         if (advanced || session.cancelled || session.finished) {

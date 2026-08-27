@@ -56,13 +56,28 @@ STUB = """
 (() => {
   window.__spoken = [];
   window.__cancels = 0;
+  window.__dropNextDeviceEnd = false;
+  window.__droppedDeviceEnds = 0;
+  window.__deviceSpeechMs = 10;
   const fake = {
     speaking: false,
     pending: false,
     paused: false,
-    speak(u) { window.__spoken.push({ text: u.text, rate: u.rate, lang: u.lang });
-               if (typeof u.onend === "function") { setTimeout(() => u.onend(), 10); } },
-    cancel() { window.__cancels += 1; },
+    speak(u) {
+      window.__spoken.push({ text: u.text, rate: u.rate, lang: u.lang });
+      this.speaking = true;
+      const drop = window.__dropNextDeviceEnd;
+      window.__dropNextDeviceEnd = false;
+      setTimeout(() => {
+        this.speaking = false;
+        if (drop) {
+          window.__droppedDeviceEnds += 1;
+        } else if (typeof u.onend === "function") {
+          u.onend();
+        }
+      }, window.__deviceSpeechMs);
+    },
+    cancel() { window.__cancels += 1; this.speaking = false; },
     pause() {}, resume() {},
     getVoices() { return []; },
     addEventListener() {}, removeEventListener() {},
@@ -156,14 +171,21 @@ def silence(milliseconds: int) -> bytes:
 class Voice:
     """The stubbed ``/timer/api/tts``, and the record of what the page asked it for."""
 
-    def __init__(self, *, fail: bool = False, clip_ms: int = CLIP_MS) -> None:
+    def __init__(
+        self,
+        *,
+        fail: bool = False,
+        fail_texts: set[str] | None = None,
+        clip_ms: int = CLIP_MS,
+    ) -> None:
         self.fail = fail
+        self.fail_texts = fail_texts or set()
         self.audio = silence(clip_ms)
         self.requests: list[str] = []
 
     def handle(self, route) -> None:
         self.requests.append(route.request.url)
-        if self.fail:
+        if self.fail or self.texts()[-1] in self.fail_texts:
             route.fulfill(status=502, content_type="application/json",
                           body='{"error":"speech_failed"}')
             return
@@ -185,7 +207,14 @@ class Voice:
         return [parse_qs(urlparse(url).query).get(key, [""])[0] for url in self.requests]
 
 
-def open_page(browser, base_url: str, voice: Voice, *, intro: str = INTRO):
+def open_page(
+    browser,
+    base_url: str,
+    voice: Voice,
+    *,
+    intro: str = INTRO,
+    step_intro: str = "",
+):
     context = browser.new_context(service_workers="block")
     page = context.new_page()
     config = {"done": False}
@@ -195,14 +224,14 @@ def open_page(browser, base_url: str, voice: Voice, *, intro: str = INTRO):
     page.goto(base_url.rstrip("/") + "/timer", wait_until="domcontentloaded")
     page.wait_for_selector("#tm-start")
     page.evaluate(
-        """([intro]) => {
+        """([intro, stepIntro]) => {
             localStorage.setItem("timer-chain", JSON.stringify([
-              {label: "Bước một", seconds: 90},
+              {label: "Bước một", seconds: 90, intro: stepIntro},
               {label: "Bước hai", seconds: 30},
             ]));
             localStorage.setItem("timer-intro", intro);
         }""",
-        [intro],
+        [intro, step_intro],
     )
     config["done"] = False
     page.reload(wait_until="domcontentloaded")
@@ -307,15 +336,44 @@ def test_failure_falls_back(browser, base_url: str) -> None:
     started = wait_until(lambda: running(page), timeout=25)
     check("the chain still starts", started, state(page)["classes"])
 
-    # One failure stands the server voice down for a minute, so the rest of the reading must not
-    # pay the round trip again — this is what stops a dead Azure adding a fetch to every sentence.
-    check("Azure is not retried for every sentence", len(voice.requests) <= 2,
+    # Two actual playback failures stand the server voice down; prefetches already in flight may
+    # account for the other two requests, but the rest of the chain must not keep trying a dead API.
+    check("repeated Azure failures stop adding requests", len(voice.requests) <= 4,
           f"{len(voice.requests)} requests for {len(state(page)['spoken'])} spoken chunks")
     close(page)
 
 
+def test_one_failed_chunk_recovers_promptly(browser, base_url: str) -> None:
+    print("\n3. One failed Azure chunk cannot delay or downgrade timer 1")
+    failed_chunk = "Chúng ta sẽ bắt đầu ngay sau đây."
+    guidance = "Hít vào chậm và giữ nhịp thở tự nhiên."
+    voice = Voice(fail_texts={failed_chunk}, clip_ms=200)
+    page = open_page(browser, base_url, voice, step_intro=guidance)
+    page.evaluate(
+        """() => {
+          window.__dropNextDeviceEnd = true;
+          window.__deviceSpeechMs = 500;
+        }"""
+    )
+    page.click("#tm-start")
+
+    check("the Azure failure reaches the device fallback",
+          wait_until(lambda: failed_chunk in state(page)["spoken"], timeout=6),
+          str(state(page)["spoken"]))
+    check("the missing device onend callback was exercised",
+          wait_until(lambda: page.evaluate("() => window.__droppedDeviceEnds") == 1, timeout=3),
+          str(page.evaluate("() => window.__droppedDeviceEnds")))
+    check("device idle advances without the 16-second generic watchdog",
+          wait_until(lambda: running(page), timeout=4), state(page)["classes"])
+    check("timer 1 guidance retries and uses Azure",
+          wait_until(lambda: guidance in voice.texts(), timeout=5), str(voice.texts()))
+    check("only the failed introduction chunk used the device voice",
+          state(page)["spoken"] == [failed_chunk], str(state(page)["spoken"]))
+    close(page)
+
+
 def test_no_engine_at_all(browser, base_url: str) -> None:
-    print("\n3. No Azure and no device voice: the chain starts immediately and says why")
+    print("\n4. No Azure and no device voice: the chain starts immediately and says why")
     voice = Voice(fail=True)
     context = browser.new_context(service_workers="block")
     page = context.new_page()
@@ -351,7 +409,7 @@ def test_no_engine_at_all(browser, base_url: str) -> None:
 
 
 def test_announcement_only(browser, base_url: str) -> None:
-    print("\n4. A chain with no introduction still announces its first timer through Azure")
+    print("\n5. A chain with no introduction still announces its first timer through Azure")
     voice = Voice(clip_ms=200)
     page = open_page(browser, base_url, voice, intro="")
     page.click("#tm-start")
@@ -365,7 +423,7 @@ def test_announcement_only(browser, base_url: str) -> None:
 
 
 def test_lost_final_ended_advances_with_azure(browser, base_url: str) -> None:
-    print("\n5. A lost final Azure ended event advances once without changing voices")
+    print("\n6. A lost final Azure ended event advances once without changing voices")
     chain_intro = "Chuẩn bị bắt đầu."
     step_intro = "Hít vào chậm và giữ nhịp thở tự nhiên."
     selected_voice = "vi-VN-HoaiMyNeural"
@@ -464,6 +522,7 @@ def main() -> int:
         try:
             test_azure_speaks_and_gates(browser, args.base_url)
             test_failure_falls_back(browser, args.base_url)
+            test_one_failed_chunk_recovers_promptly(browser, args.base_url)
             test_no_engine_at_all(browser, args.base_url)
             test_announcement_only(browser, args.base_url)
             test_lost_final_ended_advances_with_azure(browser, args.base_url)

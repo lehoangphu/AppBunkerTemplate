@@ -69,6 +69,7 @@ _ENUM_FIELDS = {
         "context_not_running",
         "server_unavailable",
         "device_ended",
+        "device_idle",
         "device_error",
         "device_exception",
         "device_unavailable",
