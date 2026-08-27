@@ -1931,17 +1931,11 @@
   // an over-long watchdog costs a pause after the engine has already stopped, an under-long one
   // cuts a sentence off mid-word.
   const INTRO_CHARS_PER_SECOND = 12;
-  // The **floor** under the whole-reading watchdog, not a ceiling on it — and that word changed
-  // with this task. It was `Math.min(INTRO_HARD_CEILING_MS, …)`, which was harmless while an
-  // introduction could not exceed 2000 characters (a ~4 minute read, watchdog ~11 minutes) and
-  // became a silent content limit the moment it could: past roughly 11,000 characters the reading
-  // is simply abandoned mid-sentence and the chain starts, with nothing on screen saying why.
-  // Removing the character cap without this would have moved the cap rather than lifted it.
-  //
-  // As a floor it still does the job it was added for — an engine that goes quiet must cost a few
-  // seconds, never the session — because the per-chunk watchdogs below (75s each, at ~120
-  // characters a chunk) already bound how long a stalled reading can sit before it advances.
-  const INTRO_MIN_CEILING_MS = 20 * 60 * 1000;
+  // The whole-reading watchdog is a last-resort release, not a content limit. A short introduction
+  // must not inherit a 20-minute floor: if an audio completion event is lost, the user should reach
+  // the first timer after a bounded delay. The per-chunk watchdog remains the normal recovery path,
+  // while this floor covers a missing event before the first chunk can establish one.
+  const INTRO_MIN_CEILING_MS = 45 * 1000;
 
   let introSession = null;
 
@@ -2089,6 +2083,7 @@
       }
       const chunk = chunks[index];
       let advanced = false;
+      let fallbackStarted = false;
 
       function next() {
         if (advanced || session.cancelled || session.finished) {
@@ -2099,6 +2094,12 @@
       }
 
       function withDeviceVoice() {
+        if (fallbackStarted) {
+          stopSpeech();
+          next();
+          return;
+        }
+        fallbackStarted = true;
         if (!synth) {
           next();
           return;
@@ -2131,15 +2132,26 @@
 
       // `onend` is not guaranteed: a tab that is throttled, an engine that drops the queue, or a
       // voice that never loads all end in silence with no event. `advanced` makes both paths
-      // idempotent, so a late `onend` after the watchdog fired changes nothing. The server voice
-      // is given the fetch bound on top, because its silence can be a request still in flight.
+      // idempotent, so a late `onend` after the watchdog fired changes nothing. If Azure audio has
+      // stalled, replay this same line through the device engine before advancing; skipping the
+      // line would make the voice both less natural and less trustworthy.
       const allowance = 4000 + (onServerVoice ? VOICE_FETCH_TIMEOUT_MS : 0);
       session.timeouts.push(window.setTimeout(function () {
         if (advanced || session.cancelled || session.finished) {
           return;
         }
-        stopSpeech();
-        next();
+        if (onServerVoice) {
+          if (fallbackStarted) {
+            stopSpeech();
+            next();
+          } else {
+            stopServerVoice();
+            withDeviceVoice();
+          }
+        } else {
+          stopSpeech();
+          next();
+        }
       }, Math.min(75000, speakingBudgetMs(chunk.text.length) * 2.5 + allowance)));
     }
 
@@ -2150,6 +2162,7 @@
       if (session.cancelled || session.finished) {
         return;
       }
+      stopServerVoice();
       stopSpeech();
       finish();
     }, Math.max(INTRO_MIN_CEILING_MS, speakingBudgetMs(total) * 3 + 20000)));

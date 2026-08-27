@@ -804,13 +804,11 @@ and reports `maxIntro` and `maxStepIntro` as **`null`** — a statement that the
 ceiling, rather than a gap.
 
 **The reading watchdog had to move with it, and this is the part that would have quietly re-imposed
-the limit.** The whole-reading ceiling was `Math.min(20 minutes, 3 × the estimate + 20 s)`, which is
-harmless while an introduction cannot exceed 2000 characters (a ~4 minute read) and becomes a
-content cap the moment it can: past roughly 11,000 characters the reading is abandoned mid-sentence
-and the chain starts, with nothing on screen saying why. It is now `Math.max` of the same two, so
-20 minutes is the **floor** under the watchdog rather than the ceiling on it. Its original job
-survives — the per-chunk watchdogs (75 s each, at ~120 characters a chunk) already bound how long a
-stalled reading can sit before it advances, so a silent engine still cannot hold the session.
+the limit.** The whole-reading ceiling is `Math.max(45 s, 3 × the estimate + 20 s)`. The short floor
+keeps a lost first audio completion from leaving a short introduction stuck for minutes, while the
+estimate still gives genuinely long readings enough time. The per-chunk watchdogs (75 s each, at
+about 120 characters a chunk) remain the normal recovery path, so a silent engine still cannot hold
+the session.
 
 Nothing else needed raising. The introduction is split into `INTRO_MAX_CHARS` (120) chunks before it
 reaches any engine, so `voice.MAX_CHARS` (600) was never a bound on its length, and the `intro`
@@ -871,10 +869,8 @@ or from the reading's completion callback, so there is only one path to get wron
   because the user is left on a screen that says it is about to begin. So every chunk carries a
   watchdog (`2.5 ×` its estimated speaking time `+ 4 s`, plus the 12 s fetch bound when the server
   voice is in play, capped at 75 s) and the whole reading carries a ceiling of `3 ×` the estimate
-  `+ 20 s`, with a **floor** of 20 minutes. `Math.max`, not `Math.min` — see "Each timer's own
-  introduction": as a `min` it silently truncated any introduction over about 11,000 characters
-  once the character caps were lifted. Both paths are idempotent, so a late ending after a watchdog
-  fired changes nothing.
+  `+ 20 s`, with a **floor** of 45 seconds. If Azure audio stalls, the same chunk is replayed once
+  through the device voice before the reader advances; a late Azure completion remains harmless.
 * **The first utterance is still started synchronously inside the Start click** — the gesture that
   unlocks the device voice on a phone, and the same one that resumes the `AudioContext` the server
   voice plays through.
