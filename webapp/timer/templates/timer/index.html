@@ -3,7 +3,7 @@
 {% block title %}Timer — Prototype{% endblock %}
 
 {% block head %}
-<link rel="stylesheet" href="{{ url_for('timer.static', filename='css/timer.css') }}" />
+<link rel="stylesheet" href="{{ url_for('timer.static', filename='css/timer.css', v=timer_asset_version) }}" />
 {% endblock %}
 
 {% block content %}
@@ -246,5 +246,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('timer.static', filename='js/timer.js') }}"></script>
+<script src="{{ url_for('timer.static', filename='js/timer.js', v=timer_asset_version) }}"></script>
 {% endblock %}

@@ -7,7 +7,26 @@ There are no built-in chains. What the app offers to browse is what people have 
 chains under **Của bạn / Yours**, and everybody's under **Khám phá / Explore**.
 """
 
+import hashlib
+from pathlib import Path
+
 from flask import Blueprint, render_template
+
+_ROOT = Path(__file__).resolve().parent
+_ASSET_FILES = ("static/css/timer.css", "static/js/timer.js")
+
+
+def _asset_version() -> str:
+    """Content address the shell assets so persistent WebKit stores cannot retain an old runtime."""
+    digest = hashlib.sha256()
+    for relative in _ASSET_FILES:
+        digest.update(relative.encode("ascii"))
+        digest.update(b"\0")
+        digest.update((_ROOT / relative).read_bytes())
+    return digest.hexdigest()[:12]
+
+
+ASSET_VERSION = _asset_version()
 
 bp = Blueprint(
     "timer",
@@ -20,7 +39,7 @@ bp = Blueprint(
 
 @bp.route("/", strict_slashes=False)
 def index():
-    return render_template("timer/index.html")
+    return render_template("timer/index.html", timer_asset_version=ASSET_VERSION)
 
 
 from .api import register_api  # noqa: E402  (deferred so the blueprint exists first)

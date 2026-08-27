@@ -1506,10 +1506,13 @@
   // chunk. A blip then costs the rest of a reading its timbre; it can never cost it its timing.
   const VOICE_FETCH_TIMEOUT_MS = 12000;
   const VOICE_STANDDOWN_MS = 60000;
-  // WebKit can audibly finish a BufferSource without dispatching its `ended` event. Verify the
-  // AudioContext clock shortly after the decoded clip should finish, so a lost event completes the
-  // line without replaying it through the device voice.
+  // WebKit can audibly finish a BufferSource without dispatching its `ended` event. Verify shortly
+  // after the decoded clip should finish, so a lost event completes the line without replaying it
+  // through the device voice.
   const VOICE_END_GRACE_MS = 750;
+  // A context can enter `suspended` a few milliseconds before WebKit reports the scheduled buffer
+  // duration as elapsed. Treat only an earlier transition as an interruption.
+  const VOICE_INTERRUPTION_EARLY_MS = 150;
   // Decoded audio, keyed by request URL. Announcements repeat on every run of a chain, so this is
   // what makes the second run speak with no network at all — the browser's own HTTP cache backs it
   // up for a week besides.
@@ -1519,6 +1522,7 @@
   let serverVoiceFailedAt = 0;
   let voiceSource = null;
   let voiceCompletionTimer = 0;
+  let voiceStateCleanup = null;
   let voiceOptions = {};
   let voiceDefaults = {};
   let selectedVoices = {};
@@ -1657,6 +1661,11 @@
       window.clearTimeout(voiceCompletionTimer);
       voiceCompletionTimer = 0;
     }
+    if (voiceStateCleanup) {
+      const cleanup = voiceStateCleanup;
+      voiceStateCleanup = null;
+      cleanup();
+    }
     const source = voiceSource;
     voiceSource = null;
     if (source) {
@@ -1669,12 +1678,17 @@
    *  not be spoken at all — and `onFail` is not an error path, it is the fallback path. */
   function playServerVoice(text, style, isStale, onEnd, onFail) {
     const ctx = audioCtx;
+    const now = function () {
+      return (window.performance && typeof window.performance.now === "function")
+        ? window.performance.now()
+        : Date.now();
+    };
     const playback = {
-      context: null,
-      endsAt: 0,
+      wallEndsAt: 0,
+      interrupted: false,
       started: false,
       finished: function () {
-        return this.started && this.context && this.context.currentTime >= this.endsAt - 0.05;
+        return this.started && !this.interrupted && now() >= this.wallEndsAt;
       },
     };
     if (!ctx) {
@@ -1723,15 +1737,31 @@
             window.clearTimeout(voiceCompletionTimer);
             voiceCompletionTimer = 0;
           }
+          if (voiceStateCleanup) {
+            const cleanup = voiceStateCleanup;
+            voiceStateCleanup = null;
+            cleanup();
+          }
           try { source.onended = null; } catch (_e) { /* ignore */ }
           voiceSource = null;
           onEnd();
         }
         source.onended = complete;
         voiceSource = source;
-        playback.context = ctx;
-        playback.endsAt = ctx.currentTime + Math.max(0, buffer.duration || 0);
+        playback.wallEndsAt = now() + Math.max(0, buffer.duration || 0) * 1000;
         playback.started = true;
+        if (typeof ctx.addEventListener === "function") {
+          const onStateChange = function () {
+            if (ctx.state !== "running"
+                && now() < playback.wallEndsAt - VOICE_INTERRUPTION_EARLY_MS) {
+              playback.interrupted = true;
+            }
+          };
+          ctx.addEventListener("statechange", onStateChange);
+          voiceStateCleanup = function () {
+            ctx.removeEventListener("statechange", onStateChange);
+          };
+        }
         source.start();
         voiceCompletionTimer = window.setTimeout(function () {
           voiceCompletionTimer = 0;
@@ -1741,8 +1771,8 @@
           if (playback.finished()) {
             complete();
           } else {
-            // The context stopped before the clip's own timeline finished. The server request was
-            // healthy, so only this line falls back and the next one still tries Azure.
+            // The context reported an interruption before the clip should have finished. The server
+            // request was healthy, so only this line falls back and the next one still tries Azure.
             fallBack();
           }
         }, Math.max(0, (buffer.duration || 0) * 1000) + VOICE_END_GRACE_MS);

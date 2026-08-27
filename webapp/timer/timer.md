@@ -43,14 +43,14 @@ browser's own voice kept as a per-utterance fallback — see
 
 ```
 webapp/timer/
-  __init__.py                 blueprint (url_prefix=/timer, own static folder), registers the API
+  __init__.py                 blueprint, API registration, and the content hash for shell assets
   api.py                      the JSON endpoints and the capability flags
   voice.py                    Azure AI Speech: SSML, the voices, the retry and the in-process cache
   share.py                    the share link for a chain, and that link as a QR code
   schema.py                   the three tables, created lazily
   store.py                    queries over them: yours / everyone's / one by id / favourites / upsert / delete / load counts
   timer.md                    this file
-  templates/timer/index.html  the page
+  templates/timer/index.html  the page; loads CSS/JS through content-addressed URLs
   static/css/timer.css        every rule prefixed `tm-`
   static/js/timer.js          the whole app: chain editing, the run engine, Yours and Explore
   static/audio/temple-bell.mp3  the recorded đại hồng chung the default cue plays (94 KB, 10.008 s)
@@ -58,6 +58,14 @@ webapp/timer/
 
 **There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
 along with the Library tab. See [Yours and Explore](#yours-and-explore).
+
+The CSS and JavaScript URLs carry `?v=<12 hex chars>`, derived in `__init__.py` from the contents of
+both files. Installed PWAs and the native WKWebView keep persistent WebKit stores separate from
+Safari's, so an unversioned `/timer/static/js/timer.js` could remain an old runtime even after Safari
+had revalidated its own copy. Any CSS or JavaScript edit now changes both URLs. The service worker's
+persistent `proto-boot-v1` cache is matched by the complete URL, so an old unversioned entry cannot
+answer the new request. A document already suspended in memory still needs one navigation or reload;
+after that, deployments cannot alias a new Timer runtime to its old cached URL.
 
 Verified by twelve dev-only checks, none of them in `requirements.txt`:
 
@@ -68,7 +76,7 @@ Verified by twelve dev-only checks, none of them in `requirements.txt`:
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, the choice surviving a reload — and that the temple cue is the **recording** (one buffer source, no oscillators) while a blocked fetch still rings the **synthesised** bell (18 oscillators) with no error | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all — plus WKWebView dropping the final Azure `ended` callback: the audible clip still advances exactly once, does not replay through the device voice, and timer 1's guidance keeps the selected Azure voice, `intro` style and speed | Playwright |
 | `webapp/tools/check_timer_speed.py` | the **reading-speed control**: both controls present and stopping at the ends of the range, the pace surviving a reload, `speed=` reaching `/api/tts` for introductions and `0` for announcements, the device voice's `rate` dropping, a mid-reading nudge NOT rewriting what the chain is saved as, and a fresh run starting at the chain's configured pace | Playwright |
-| `webapp/tools/check_timer_ios_audio.py` | the **iOS audio session**: the `playback` session claimed on the Start gesture, a context iOS has interrupted falling back to the device voice with nothing started on it, a healthy context still using Azure, returning to the page or tapping it resuming the session, and a started clip interrupted without `ended` falling back within five seconds instead of stalling the chain | Playwright |
+| `webapp/tools/check_timer_ios_audio.py` | the **installed iOS paths**: content-addressed CSS/JS bypassing a stale unversioned service-worker entry; the `playback` session claimed on Start; a real interruption falling back to the device voice; a healthy context staying Azure; resume on return/tap; an interrupted started clip falling back within five seconds; and an audibly finished clip advancing as Azure even when installed WebKit omits `ended` and stops its audio clock | Playwright |
 | `webapp/tools/check_timer_fullscreen.py` | **full-screen editing** of both introduction boxes: the overlay filling the viewport and covering the pinned chrome, what is typed being saved, Exit and Escape restoring the page, a redraw never stranding the scroll lock, the label following the language, and the safe-area insets | Playwright |
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
 | `webapp/tools/check_timer_closing.py` | the **closing words**: one box and none of the old chooser's controls, the default wording and its following the interface language, typing being kept without pressing anything, the language buttons then leaving it alone, surviving a reload, the line shown on the run head **and spoken** at the reading pace, an empty box staying empty, and an ending arranged by the **old** page being carried into the box | Chrome over the DevTools protocol |
@@ -628,14 +636,15 @@ Five details are load-bearing:
 * **The fetch is bounded** (`VOICE_FETCH_TIMEOUT_MS`, 12 s, via `AbortController`) and the per-chunk
   watchdog is given that bound on top when the server voice is in play, because its silence can be a
   request still in flight rather than an engine that died.
-* **An audible Azure clip does not depend only on `BufferSource.onended`.** WKWebView can play a
-  source to its audible end and omit that callback. `playServerVoice()` records the
-  `AudioContext.currentTime` at which the decoded buffer must finish and checks it after the
-  duration plus `VOICE_END_GRACE_MS` (750 ms). If the audio clock reached that point, the chunk
-  completes as Azure — it is never replayed through the device voice. If the clock stopped short
-  because iOS interrupted the context, that one chunk takes the device fallback. The generic
-  per-chunk watchdog performs the same clock check before it may fall back, so delayed timers cannot
-  misclassify already-finished Azure audio.
+* **An audible Azure clip does not depend only on `BufferSource.onended` or the audio clock.**
+  Installed WebKit can play a source to its audible end, omit that callback, and auto-suspend the
+  context before `AudioContext.currentTime` reaches the exact decoded duration. `playServerVoice()`
+  therefore records a monotonic wall-clock deadline and watches the context's `statechange` events.
+  After the duration plus `VOICE_END_GRACE_MS` (750 ms), elapsed time means the line completed as
+  Azure unless the context reported a non-running state more than
+  `VOICE_INTERRUPTION_EARLY_MS` (150 ms) before the expected end. Only that explicit early
+  interruption takes the device fallback. The generic per-chunk watchdog asks the same playback
+  record before it may fall back, so a delayed timer cannot misclassify already-finished audio.
 * **The next sentence is fetched while the current one plays**, so the gap between them stays the
   breath it is meant to be rather than a round trip. Decoded audio is cached in the page
   (`VOICE_CACHE_MAX`, 60 entries, keyed by request URL) and on the server
@@ -699,12 +708,13 @@ every noise the app makes — the bells as much as the voice — goes through th
   fetched, immediately before starting the source — then falls back to the device voice if it is
   not. On iOS the device voice is on the media session rather than the muted one, so it is heard
   where a buffer would not be.
-* **Do not equate a missing `onended` with failed playback.** Once a source has started,
-  `playServerVoice()` also schedules a duration-based check against the AudioContext clock. A clock
-  that reached the decoded buffer's end is proof the Azure line completed even if WKWebView lost
-  the callback; a clock frozen before that point is an interruption and takes the bounded device
-  fallback. This distinction prevents an audibly completed chain introduction from being repeated
-  in the device voice and leaves the context ready for timer 1's selected Azure voice.
+* **Do not equate a missing `onended` or stopped audio clock with failed playback.** Once a source
+  has started, `playServerVoice()` schedules a duration-based wall-clock check and separately
+  records any context transition that happened meaningfully before the expected end. Elapsed
+  duration with no early interruption is proof the Azure line completed even if installed WebKit
+  lost the callback and auto-suspended its clock; an early `suspended`/`interrupted` event takes the
+  bounded device fallback. This distinction prevents an audibly completed chain introduction from
+  being repeated in the device voice and leaves timer 1 on the selected Azure voice.
 
 That last point is the one worth keeping if the others are ever revisited. **A `BufferSource`
 started on a stopped context throws nothing, plays nothing, and never fires `onended` either**, so
@@ -1914,13 +1924,19 @@ voice and that **nothing is started on the stopped context**. It also asserts th
 healthy context still uses Azure — because a fallback that fired when it should not would quietly
 cost every listener the good voice, and would look like a pass.
 
-It also drops the `ended` callback from a started Azure introduction and freezes the fake
-AudioContext clock before the clip's expected end. That is the distinction the production recovery
-depends on: a genuinely interrupted source must reach the device fallback and start the timer
-within five seconds, while `check_timer_voice.py` lets the clock run to the same clip's audible end
-and proves that case advances exactly once without touching the device voice. The latter then
-asserts timer 1's own guidance still requests the same selected Azure voice with `style=intro` and
-the selected `speed`.
+It also drops the `ended` callback from a started Azure introduction. One case dispatches an early
+`interrupted` state transition and freezes the fake AudioContext clock, proving a genuinely
+interrupted source reaches the device fallback and starts the timer within five seconds. Another
+waits until the clip has audibly ended, then simulates installed WebKit auto-suspending with a
+stopped clock: the chain must advance without touching the device voice. `check_timer_voice.py`
+keeps the ordinary lost-callback case and proves exact-once advancement plus timer 1 guidance using
+the same selected Azure voice, `style=intro` and selected `speed`.
+
+The same check runs one service-worker-enabled case instead of blocking the worker: it seeds
+`proto-boot-v1` with a deliberately stale unversioned Timer script, reloads, and proves the page
+requests the current content hash for both JS and CSS and never executes the stale entry. The
+speech-stub cases still block service workers because Playwright routing does not see requests the
+worker handles.
 
 Two details in it are load-bearing. Only buffers that came from `decodeAudioData` are counted as
 speech: the closing bell's strike transient is a buffer source too, and a chain short enough to

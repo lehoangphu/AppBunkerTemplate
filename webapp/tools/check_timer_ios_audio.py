@@ -37,7 +37,9 @@ right session, not that WebKit grants it. Only a real iPhone can say the latter.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
+from pathlib import Path
 import struct
 import sys
 import time
@@ -49,7 +51,9 @@ from playwright.sync_api import sync_playwright
 # in a chain where a phone has usually locked and the context has been stopped.
 CHAIN = '[{"label": "Bước một", "seconds": 4}, {"label": "Bước hai", "seconds": 90}]'
 
-CLIP_MS = 300
+# Leave enough real-time room for Playwright to observe start and dispatch an interruption before
+# production's 150 ms end tolerance. A 300 ms clip made that assertion depend on scheduler luck.
+CLIP_MS = 1200
 
 # `speechSynthesis` is stubbed because a headless Chromium has no voices, and because anything it
 # records is the *signal* that the device fallback fired. `navigator.audioSession` is stubbed
@@ -98,6 +102,7 @@ STUB = """
   window.__ctxTime = null;
   window.__resumes = 0;
   window.__starts = 0;
+  window.__lastVoiceContext = null;
   const base = Object.getOwnPropertyDescriptor(window.BaseAudioContext.prototype, "state");
   Object.defineProperty(window.AudioContext.prototype, "state", {
     configurable: true,
@@ -138,6 +143,7 @@ STUB = """
     // source would measure the bell and call it speech.
     if (this.buffer && decoded.has(this.buffer)) {
       window.__starts += 1;
+      window.__lastVoiceContext = this.context;
     }
     return realStart.apply(this, arguments);
   };
@@ -323,8 +329,60 @@ def running(page) -> bool:
     return "is-running" in page.evaluate("() => document.getElementById('tm-run').className")
 
 
+def expected_asset_version() -> str:
+    root = Path(__file__).resolve().parents[1] / "timer"
+    digest = hashlib.sha256()
+    for relative in ("static/css/timer.css", "static/js/timer.js"):
+        digest.update(relative.encode("ascii"))
+        digest.update(b"\0")
+        digest.update((root / relative).read_bytes())
+    return digest.hexdigest()[:12]
+
+
+def test_installed_cache_cannot_serve_old_runtime(browser, base_url: str) -> None:
+    print("\n1. An installed app cannot reuse an old unversioned Timer runtime")
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto(base_url.rstrip("/") + "/timer", wait_until="domcontentloaded")
+    controlled = page.evaluate(
+        """async () => {
+          await navigator.serviceWorker.ready;
+          if (!navigator.serviceWorker.controller) {
+            await new Promise((resolve) => navigator.serviceWorker.addEventListener(
+              "controllerchange", resolve, { once: true }));
+          }
+          const cache = await caches.open("proto-boot-v1");
+          await cache.put("/timer/static/js/timer.js", new Response(
+            "window.__staleTimerAsset = true;",
+            { headers: { "Content-Type": "application/javascript" } }));
+          return !!navigator.serviceWorker.controller;
+        }"""
+    )
+    check("the installed-page service worker controls the reload", controlled)
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector("#tm-start")
+
+    version = expected_asset_version()
+    script_src = page.locator('script[src*="/timer/static/js/timer.js"]').get_attribute("src") or ""
+    style_href = page.locator('link[href*="/timer/static/css/timer.css"]').get_attribute("href") or ""
+    check("Timer JavaScript has a content-addressed URL",
+          script_src.endswith("?v=" + version), script_src)
+    check("Timer CSS has the same content-addressed URL",
+          style_href.endswith("?v=" + version), style_href)
+    check("a stale unversioned boot-cache entry was not executed",
+          not page.evaluate("() => !!window.__staleTimerAsset"))
+
+    page.evaluate(
+        """async () => {
+          const cache = await caches.open("proto-boot-v1");
+          await cache.delete("/timer/static/js/timer.js");
+        }"""
+    )
+    close(page)
+
+
 def test_playback_session_is_claimed(browser, base_url: str) -> None:
-    print("\n1. The page asks WebKit for the playback session, so the Ring/Silent switch cannot mute it")
+    print("\n2. The page asks WebKit for the playback session, so the Ring/Silent switch cannot mute it")
     voice = Voice()
     config = Config()
     page = open_page(browser, base_url, voice, config, need_voice=False)
@@ -345,7 +403,7 @@ def test_playback_session_is_claimed(browser, base_url: str) -> None:
 
 
 def test_healthy_context_still_uses_azure(browser, base_url: str) -> None:
-    print("\n2. A context that is running still speaks with Azure — the fallback is not over-eager")
+    print("\n3. A context that is running still speaks with Azure — the fallback is not over-eager")
     voice = Voice()
     config = Config()
     page = open_page(browser, base_url, voice, config)
@@ -358,7 +416,7 @@ def test_healthy_context_still_uses_azure(browser, base_url: str) -> None:
 
 
 def test_interrupted_context_falls_back(browser, base_url: str) -> None:
-    print("\n3. A context iOS has interrupted is spoken by the device, not swallowed")
+    print("\n4. A context iOS has interrupted is spoken by the device, not swallowed")
     voice = Voice()
     config = Config()
     page = open_page(browser, base_url, voice, config)
@@ -380,7 +438,7 @@ def test_interrupted_context_falls_back(browser, base_url: str) -> None:
 
 
 def test_returning_to_the_page_resumes_it(browser, base_url: str) -> None:
-    print("\n4. Coming back from a lock, and a tap, both put the session back")
+    print("\n5. Coming back from a lock, and a tap, both put the session back")
     voice = Voice()
     config = Config()
     page = open_page(browser, base_url, voice, config, need_voice=False)
@@ -413,7 +471,7 @@ def test_returning_to_the_page_resumes_it(browser, base_url: str) -> None:
 
 
 def test_interrupted_started_clip_falls_back_bounded(browser, base_url: str) -> None:
-    print("\n5. A started clip interrupted without ended falls back promptly and cannot stall")
+    print("\n6. A started clip interrupted without ended falls back promptly and cannot stall")
     intro = "Chuẩn bị bắt đầu."
     voice = Voice()
     config = Config()
@@ -425,7 +483,13 @@ def test_interrupted_started_clip_falls_back_bounded(browser, base_url: str) -> 
     check("the Azure introduction started", started,
           f"{page.evaluate('() => window.__starts')} sources started")
     if started:
-        page.evaluate("() => { window.__ctxTime = 0; window.__ctxState = 'interrupted'; }")
+        page.evaluate(
+            """() => {
+              window.__ctxTime = 0;
+              window.__ctxState = "interrupted";
+              window.__lastVoiceContext.dispatchEvent(new Event("statechange"));
+            }"""
+        )
 
     fell_back = wait_until(lambda: intro in spoken(page), timeout=5)
     check("the interrupted line falls back to the device voice within five seconds",
@@ -436,6 +500,40 @@ def test_interrupted_started_clip_falls_back_bounded(browser, base_url: str) -> 
     check("the lost Azure completion was exercised",
           page.evaluate("() => window.__droppedVoiceEnds") == 1,
           str(page.evaluate("() => window.__droppedVoiceEnds")))
+    close(page)
+
+
+def test_finished_clip_with_stopped_clock_stays_azure(browser, base_url: str) -> None:
+    print("\n7. An audibly finished clip stays Azure when an installed WebKit clock stops at its end")
+    intro = "Chuẩn bị bắt đầu."
+    voice = Voice()
+    config = Config()
+    page = open_page(browser, base_url, voice, config, intro=intro)
+    page.evaluate("() => { window.__dropNextVoiceEnd = true; }")
+    page.click("#tm-start")
+
+    started = wait_until(lambda: page.evaluate("() => window.__starts") >= 1, timeout=5)
+    check("the Azure introduction started", started,
+          f"{page.evaluate('() => window.__starts')} sources started")
+    if started:
+        page.wait_for_timeout(CLIP_MS + 100)
+        page.evaluate(
+            """() => {
+              window.__ctxTime = 0;
+              window.__ctxState = "suspended";
+              window.__lastVoiceContext.dispatchEvent(new Event("statechange"));
+              window.__ctxState = null;
+            }"""
+        )
+
+    check("the finished Azure line advances without device replay",
+          wait_until(lambda: running(page), timeout=5),
+          page.evaluate("() => document.getElementById('tm-run').className"))
+    check("the device voice was not used", spoken(page) == [], str(spoken(page)))
+    check("the lost completion event was exercised",
+          page.evaluate("() => window.__droppedVoiceEnds") == 1,
+          str(page.evaluate("() => window.__droppedVoiceEnds")))
+    page.evaluate("() => { window.__ctxTime = null; }")
     close(page)
 
 
@@ -458,11 +556,13 @@ def main() -> int:
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=not args.headed)
         try:
+            test_installed_cache_cannot_serve_old_runtime(browser, args.base_url)
             test_playback_session_is_claimed(browser, args.base_url)
             test_healthy_context_still_uses_azure(browser, args.base_url)
             test_interrupted_context_falls_back(browser, args.base_url)
             test_returning_to_the_page_resumes_it(browser, args.base_url)
             test_interrupted_started_clip_falls_back_bounded(browser, args.base_url)
+            test_finished_clip_with_stopped_clock_stays_azure(browser, args.base_url)
         finally:
             browser.close()
 
@@ -476,4 +576,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-
