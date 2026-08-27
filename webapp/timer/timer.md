@@ -1854,7 +1854,10 @@ is stated. `/timer/api/tts` is stubbed with a generated WAV of an exact length, 
 under test is sequencing rather than pronunciation, and because a real synthesis costs a second a
 chunk and would make "did the chain wait?" untestable. `decodeAudioData` sniffs the container and
 ignores the declared MIME type, which is why silence in a WAV stands in for Azure's MP3 with no
-binary fixture in the repository.
+binary fixture in the repository. Its browser contexts block service workers so those route stubs
+cannot be bypassed after a reload, and every Azure-path case waits until the intercepted
+`/timer/config` response has actually enabled the server voice before pressing Start. Without both,
+the same check passes locally and reports device fallback against production for a harness race.
 
 Chrome is driven straight over the DevTools protocol rather than through Playwright because this
 machine's npm registry needs credentials; `websockets` is already a dependency. The page's clock is

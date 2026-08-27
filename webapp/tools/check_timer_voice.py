@@ -186,12 +186,12 @@ class Voice:
 
 
 def open_page(browser, base_url: str, voice: Voice, *, intro: str = INTRO):
-    page = browser.new_page()
+    context = browser.new_context(service_workers="block")
+    page = context.new_page()
+    config = {"done": False}
     page.add_init_script(STUB)
     page.route("**/timer/api/tts*", voice.handle)
-    # The app only offers the server voice when the server says it has one, and a machine running
-    # this check may have no Speech credentials at all.
-    page.route("**/timer/config", _force_server_voice)
+    page.route("**/timer/config", lambda route: _force_server_voice(route, config))
     page.goto(base_url.rstrip("/") + "/timer", wait_until="domcontentloaded")
     page.wait_for_selector("#tm-start")
     page.evaluate(
@@ -204,17 +204,23 @@ def open_page(browser, base_url: str, voice: Voice, *, intro: str = INTRO):
         }""",
         [intro],
     )
+    config["done"] = False
     page.reload(wait_until="domcontentloaded")
     page.wait_for_selector("#tm-start")
     page.wait_for_selector("#tm-intro-note", state="attached")
+    if not wait_until(lambda: config["done"], timeout=30):
+        raise RuntimeError("/timer/config never answered — the Azure assertions would be meaningless")
+    page.wait_for_timeout(100)
     return page
 
 
-def _force_server_voice(route) -> None:
+def _force_server_voice(route, ready=None) -> None:
     response = route.fetch()
     body = response.json()
     body["voice"] = True
     route.fulfill(response=response, json=body)
+    if ready is not None:
+        ready["done"] = True
 
 
 def state(page) -> dict:
@@ -238,6 +244,16 @@ def wait_until(predicate, timeout: float = 20.0, step: float = 0.1) -> bool:
             return True
         time.sleep(step)
     return False
+
+
+def close(page) -> None:
+    try:
+        page.unroute_all(behavior="ignoreErrors")
+    except Exception:  # noqa: BLE001 - teardown must never decide the result
+        pass
+    context = page.context
+    page.close()
+    context.close()
 
 
 def test_azure_speaks_and_gates(browser, base_url: str) -> None:
@@ -272,7 +288,7 @@ def test_azure_speaks_and_gates(browser, base_url: str) -> None:
           "intro" in voice.styles(), str(voice.styles()))
     check("the step announcement was asked for in the announcing pace",
           "announce" in voice.styles(), str(voice.styles()))
-    page.close()
+    close(page)
 
 
 def test_failure_falls_back(browser, base_url: str) -> None:
@@ -295,13 +311,15 @@ def test_failure_falls_back(browser, base_url: str) -> None:
     # pay the round trip again — this is what stops a dead Azure adding a fetch to every sentence.
     check("Azure is not retried for every sentence", len(voice.requests) <= 2,
           f"{len(voice.requests)} requests for {len(state(page)['spoken'])} spoken chunks")
-    page.close()
+    close(page)
 
 
 def test_no_engine_at_all(browser, base_url: str) -> None:
     print("\n3. No Azure and no device voice: the chain starts immediately and says why")
     voice = Voice(fail=True)
-    page = browser.new_page()
+    context = browser.new_context(service_workers="block")
+    page = context.new_page()
+    config = {"done": False}
     page.add_init_script(
         """(() => {
             Object.defineProperty(window, "speechSynthesis", { value: undefined, configurable: true });
@@ -310,7 +328,7 @@ def test_no_engine_at_all(browser, base_url: str) -> None:
         })();"""
     )
     page.route("**/timer/api/tts*", voice.handle)
-    page.route("**/timer/config", _force_server_voice)
+    page.route("**/timer/config", lambda route: _force_server_voice(route, config))
     page.goto(base_url.rstrip("/") + "/timer", wait_until="domcontentloaded")
     page.wait_for_selector("#tm-start")
     page.evaluate(
@@ -320,12 +338,16 @@ def test_no_engine_at_all(browser, base_url: str) -> None:
         }""",
         [INTRO],
     )
+    config["done"] = False
     page.reload(wait_until="domcontentloaded")
     page.wait_for_selector("#tm-start")
+    if not wait_until(lambda: config["done"], timeout=30):
+        raise RuntimeError("/timer/config never answered — the no-engine path was not exercised")
+    page.wait_for_timeout(100)
     page.click("#tm-start")
     started = wait_until(lambda: running(page), timeout=25)
     check("the chain runs anyway", started, state(page)["classes"])
-    page.close()
+    close(page)
 
 
 def test_announcement_only(browser, base_url: str) -> None:
@@ -339,7 +361,86 @@ def test_announcement_only(browser, base_url: str) -> None:
     check("the announcement was synthesised", asked, str(voice.texts()))
     check("it used the announcing pace", voice.styles()[:1] == ["announce"], str(voice.styles()))
     check("the device voice was not used", state(page)["spoken"] == [], str(state(page)["spoken"]))
-    page.close()
+    close(page)
+
+
+def test_lost_final_ended_advances_with_azure(browser, base_url: str) -> None:
+    print("\n5. A lost final Azure ended event advances once without changing voices")
+    chain_intro = "Chuẩn bị bắt đầu."
+    step_intro = "Hít vào chậm và giữ nhịp thở tự nhiên."
+    selected_voice = "vi-VN-HoaiMyNeural"
+    voice = Voice(clip_ms=500)
+    context = browser.new_context(service_workers="block")
+    page = context.new_page()
+    config = {"done": False}
+    page.add_init_script(STUB)
+    page.add_init_script(DROP_FIRST_AZURE_END)
+    page.route("**/timer/api/tts*", voice.handle)
+    page.route("**/timer/config", lambda route: _force_server_voice(route, config))
+    page.goto(base_url.rstrip("/") + "/timer", wait_until="domcontentloaded")
+    page.wait_for_selector("#tm-start")
+    page.evaluate(
+        """([intro, guidance, selected]) => {
+            localStorage.setItem("timer-lang", "vi");
+            localStorage.setItem("timer-chain", JSON.stringify([
+              {label: "Bước một", seconds: 90, intro: guidance},
+            ]));
+            localStorage.setItem("timer-intro", intro);
+            localStorage.setItem("timer-intro-speed", "1");
+            localStorage.setItem("timer-voice-vi", selected);
+        }""",
+        [chain_intro, step_intro, selected_voice],
+    )
+    config["done"] = False
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector("#tm-start")
+    if not wait_until(lambda: config["done"], timeout=30):
+        raise RuntimeError("/timer/config never answered — the Azure assertions would be meaningless")
+    page.wait_for_timeout(100)
+    page.evaluate(
+        """() => {
+          const run = document.getElementById("tm-run");
+          window.__runningTransitions = 0;
+          let running = run.classList.contains("is-running");
+          new MutationObserver(function () {
+            const next = run.classList.contains("is-running");
+            if (next && !running) { window.__runningTransitions += 1; }
+            running = next;
+          }).observe(run, { attributes: true, attributeFilter: ["class"] });
+        }"""
+    )
+    page.click("#tm-start")
+
+    check("the final Azure completion callback was actually dropped",
+          wait_until(lambda: page.evaluate("() => window.__droppedAzureEnds") == 1, timeout=5),
+          str(page.evaluate("() => window.__droppedAzureEnds")))
+    check("the audible completion advances without waiting for the long watchdog",
+          wait_until(lambda: running(page), timeout=6), state(page)["classes"])
+    check("the device voice did not replay the completed Azure line",
+          state(page)["spoken"] == [], str(state(page)["spoken"]))
+
+    asked_for_guidance = wait_until(lambda: step_intro in voice.texts(), timeout=6)
+    check("timer 1 guidance is still requested from Azure", asked_for_guidance,
+          str(voice.texts()))
+    if asked_for_guidance:
+        intro_requests = [
+            i for i, text in enumerate(voice.texts()) if text in (chain_intro, step_intro)
+        ]
+        check("both introductions reached Azure", len(intro_requests) == 2,
+              str([voice.texts()[i] for i in intro_requests]))
+        if len(intro_requests) == 2:
+            check("both introductions keep the selected natural voice",
+                  all(voice.values("voice")[i] == selected_voice for i in intro_requests),
+                  str([voice.values("voice")[i] for i in intro_requests]))
+            check("both introductions keep intro style and the selected speed",
+                  all(voice.styles()[i] == "intro" and voice.values("speed")[i] == "1"
+                      for i in intro_requests),
+                  str([(voice.styles()[i], voice.values("speed")[i]) for i in intro_requests]))
+    page.wait_for_timeout(1500)
+    check("the chain entered running exactly once after late callbacks settled",
+          page.evaluate("() => window.__runningTransitions") == 1,
+          str(page.evaluate("() => window.__runningTransitions")))
+    close(page)
 
 
 def test_lost_final_ended_advances_with_azure(browser, base_url: str) -> None:
