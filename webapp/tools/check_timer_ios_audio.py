@@ -251,6 +251,17 @@ class Config:
         self.done = True
 
 
+class Diagnostics:
+    """Installed-runtime trace points emitted by the page, kept off the test database."""
+
+    def __init__(self) -> None:
+        self.points: list[dict] = []
+
+    def handle(self, route) -> None:
+        self.points.append(route.request.post_data_json)
+        route.fulfill(status=204, body="")
+
+
 def open_page(
     browser,
     base_url: str,
@@ -259,6 +270,7 @@ def open_page(
     *,
     need_voice: bool = True,
     intro: str = "",
+    diagnostics: Diagnostics | None = None,
 ):
     # `service_workers="block"` is load-bearing, not tidiness. The app registers a root-scoped
     # service worker on `load`, so from the reload onward the page is controlled by it — and a
@@ -270,6 +282,13 @@ def open_page(
     context = browser.new_context(service_workers="block")
     page = context.new_page()
     page.add_init_script(STUB)
+    if diagnostics is not None:
+        page.add_init_script(
+            """Object.defineProperty(navigator, "standalone", {
+                 configurable: true, value: true
+               });"""
+        )
+        page.route("**/timer/api/intro-diagnostics", diagnostics.handle)
     page.route("**/timer/api/tts*", voice.handle)
     page.route("**/timer/config", config.handle)
     page.goto(base_url.rstrip("/") + "/timer", wait_until="domcontentloaded")
@@ -508,7 +527,8 @@ def test_finished_clip_with_stopped_clock_stays_azure(browser, base_url: str) ->
     intro = "Chuẩn bị bắt đầu."
     voice = Voice()
     config = Config()
-    page = open_page(browser, base_url, voice, config, intro=intro)
+    diagnostics = Diagnostics()
+    page = open_page(browser, base_url, voice, config, intro=intro, diagnostics=diagnostics)
     page.evaluate("() => { window.__dropNextVoiceEnd = true; }")
     page.click("#tm-start")
 
@@ -533,7 +553,63 @@ def test_finished_clip_with_stopped_clock_stays_azure(browser, base_url: str) ->
     check("the lost completion event was exercised",
           page.evaluate("() => window.__droppedVoiceEnds") == 1,
           str(page.evaluate("() => window.__droppedVoiceEnds")))
+    traced = wait_until(
+        lambda: any(point.get("stage") == "first_timer_dispatched" for point in diagnostics.points),
+        timeout=5,
+    )
+    check("the installed run emitted through the first-timer dispatch", traced,
+          str([point.get("stage") for point in diagnostics.points]))
+    if traced:
+        stages = [point.get("stage") for point in diagnostics.points]
+        required = [
+            "run_start",
+            "intro_session_start",
+            "chunk_start",
+            "azure_started",
+            "azure_complete",
+            "chunk_advance",
+            "intro_session_finish",
+            "intro_callback",
+            "chain_started",
+            "first_timer_dispatched",
+        ]
+        check("the trace covers every handoff decision",
+              all(stage in stages for stage in required), str(stages))
+        check("one opaque trace id correlates every point",
+              len({point.get("trace") for point in diagnostics.points}) == 1)
+        check("sequence numbers recover order despite concurrent requests",
+              sorted(point.get("seq") for point in diagnostics.points)
+              == list(range(len(diagnostics.points))))
+        check("no spoken text or timer label leaves the page",
+              all("text" not in point and "label" not in point for point in diagnostics.points))
     page.evaluate("() => { window.__ctxTime = null; }")
+    close(page)
+
+
+def test_long_trace_reserves_final_handoff(browser, base_url: str) -> None:
+    print("\n8. A long introduction cannot consume the diagnostic handoff reserve")
+    voice = Voice()
+    voice.audio = silence(100)
+    config = Config()
+    diagnostics = Diagnostics()
+    intro = "Một. Hai. Ba. Bốn. Năm. Sáu. Bảy. Tám."
+    page = open_page(browser, base_url, voice, config, intro=intro, diagnostics=diagnostics)
+    page.click("#tm-start")
+    page.wait_for_timeout(7000)
+
+    traced = wait_until(
+        lambda: any(point.get("stage") == "first_timer_dispatched" for point in diagnostics.points),
+        timeout=15,
+    )
+    stages = [point.get("stage") for point in diagnostics.points]
+    check("the trace reaches the first timer after exhausting ordinary slots", traced, str(stages))
+    check("the bounded trace keeps all terminal decisions",
+          all(stage in stages for stage in [
+              "intro_session_finish", "intro_callback", "chain_started", "first_timer_dispatched",
+          ]),
+          str(stages[-8:]))
+    check("the complete trace stays within its 48-point ceiling",
+          len(diagnostics.points) <= 48, str(len(diagnostics.points)))
     close(page)
 
 
@@ -563,6 +639,7 @@ def main() -> int:
             test_returning_to_the_page_resumes_it(browser, args.base_url)
             test_interrupted_started_clip_falls_back_bounded(browser, args.base_url)
             test_finished_clip_with_stopped_clock_stays_azure(browser, args.base_url)
+            test_long_trace_reserves_final_handoff(browser, args.base_url)
         finally:
             browser.close()
 

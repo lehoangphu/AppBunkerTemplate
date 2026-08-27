@@ -125,6 +125,14 @@ SCENARIOS: dict[tuple[str, str], tuple[str, str, str | None]] = {
     ("POST", "/voiceassistant/clear"): ("voiceassistant", "conversation_cleared", None),
 }
 
+# Rich client-side scenarios recorded directly rather than inferred from one successful HTTP route.
+# They still live here so the catalogue and admin console can declare them before the first row
+# arrives. Timer's trace endpoint validates and records this event itself; mapping that ingestion
+# route above as well would write a second, empty row for every trace point.
+DIRECT_EVENTS: dict[str, set[str]] = {
+    "timer": {"intro_trace"},
+}
+
 _STARTED = "_telemetry_started"
 
 
@@ -169,7 +177,9 @@ def init_app(app) -> None:
 
 def declared_routes() -> dict[str, list[str]]:
     """``{slug: [event, ...]}`` for everything this module instruments — used by the checks."""
-    out: dict[str, list[str]] = {}
+    out: dict[str, list[str]] = {
+        slug: list(events) for slug, events in DIRECT_EVENTS.items()
+    }
     for slug, event, _ in SCENARIOS.values():
         out.setdefault(slug, [])
         if event not in out[slug]:

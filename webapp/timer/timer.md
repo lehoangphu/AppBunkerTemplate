@@ -45,6 +45,7 @@ browser's own voice kept as a per-utterance fallback — see
 webapp/timer/
   __init__.py                 blueprint, API registration, and the content hash for shell assets
   api.py                      the JSON endpoints and the capability flags
+  diagnostics.py              validates content-free installed-introduction trace points
   voice.py                    Azure AI Speech: SSML, the voices, the retry and the in-process cache
   share.py                    the share link for a chain, and that link as a QR code
   schema.py                   the three tables, created lazily
@@ -78,7 +79,7 @@ Verified by twelve dev-only checks, none of them in `requirements.txt`:
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, the choice surviving a reload — and that the temple cue is the **recording** (one buffer source, no oscillators) while a blocked fetch still rings the **synthesised** bell (18 oscillators) with no error | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all — plus WKWebView dropping the final Azure `ended` callback: the audible clip still advances exactly once, does not replay through the device voice, and timer 1's guidance keeps the selected Azure voice, `intro` style and speed | Playwright |
 | `webapp/tools/check_timer_speed.py` | the **reading-speed control**: both controls present and stopping at the ends of the range, the pace surviving a reload, `speed=` reaching `/api/tts` for introductions and `0` for announcements, the device voice's `rate` dropping, a mid-reading nudge NOT rewriting what the chain is saved as, and a fresh run starting at the chain's configured pace | Playwright |
-| `webapp/tools/check_timer_ios_audio.py` | the **installed iOS paths**: content-addressed CSS/JS bypassing a stale unversioned service-worker entry; the `playback` session claimed on Start; a real interruption falling back to the device voice; a healthy context staying Azure; resume on return/tap; an interrupted started clip falling back within five seconds; and an audibly finished clip advancing as Azure even when installed WebKit omits `ended` and stops its audio clock | Playwright |
+| `webapp/tools/check_timer_ios_audio.py` | the **installed iOS paths**: content-addressed CSS/JS bypassing a stale unversioned service-worker entry; the `playback` session claimed on Start; a real interruption falling back to the device voice; a healthy context staying Azure; resume on return/tap; an interrupted started clip falling back within five seconds; an audibly finished clip advancing as Azure even when installed WebKit omits `ended` and stops its audio clock; and a content-free diagnostic trace spanning Start through first-timer dispatch | Playwright |
 | `webapp/tools/check_timer_fullscreen.py` | **full-screen editing** of both introduction boxes: the overlay filling the viewport and covering the pinned chrome, what is typed being saved, Exit and Escape restoring the page, a redraw never stranding the scroll lock, the label following the language, and the safe-area insets | Playwright |
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
 | `webapp/tools/check_timer_closing.py` | the **closing words**: one box and none of the old chooser's controls, the default wording and its following the interface language, typing being kept without pressing anything, the language buttons then leaving it alone, surviving a reload, the line shown on the run head **and spoken** at the reading pace, an empty box staying empty, and an ending arranged by the **old** page being carried into the box | Chrome over the DevTools protocol |
@@ -132,6 +133,33 @@ advance sets `endsAt += next.seconds * 1000` — carried from the previous deadl
 
 On `visibilitychange` back to visible, `tick()` runs immediately and the wake lock is re-acquired
 (the system drops it when the page is hidden).
+
+### Installed introduction diagnostics
+
+The iPhone defect reproduced in standalone PWA and native WKWebView but not Safari, and neither
+Chromium nor code inspection can expose which WebKit callback disappears on the real device.
+`timer.js` therefore emits a bounded operational trace **only** when
+`navigator.standalone`/`display-mode: standalone` identifies a PWA or the native
+`timerNative` message handler identifies the shell. An ordinary browser sends nothing.
+
+One chain introduction gets an opaque random `trace`, monotonically increasing `seq`, and at most
+`INTRO_DIAGNOSTIC_MAX_EVENTS` (48) points. The first 40 slots cover run/session/chunk start, Azure
+buffer and context readiness, source start, non-running audio-context transitions, Azure completion
+or fallback reason, device fallback start/end and chunk advance. Eight slots are reserved for
+session finish/cancel, the intro callback's serial guard, skip/reset/no-engine outcomes,
+`chain_started`, and `first_timer_dispatched`, so a long healthy introduction cannot consume the
+budget immediately before its decisive handoff. Every point also carries elapsed milliseconds, the
+content-addressed asset version, runtime category, visibility, run status/serial/index and
+AudioContext state. Sequence—not database arrival order—is authoritative because the requests are
+fire-and-forget and may arrive out of order.
+
+**No content, device identifier or signed-in user key leaves the page.** Introduction text and timer
+labels are represented only by character/chunk counts. `diagnostics.py` accepts a fixed stage/reason
+vocabulary and bounded scalar fields; extra keys are discarded, and it explicitly records the row
+anonymously even when the shared session cookie identifies a signed-in user. The endpoint queues one
+`home_events` row named `timer.intro_trace` through the platform telemetry writer and never waits for
+the database. The opaque trace exists only to join one run's rows and cannot identify a device or
+survive into the next run.
 
 #### One step, one deadline — and a latch for the sound
 
@@ -1087,6 +1115,7 @@ All under `/timer`. Everything returns JSON except the page itself.
 | `GET` | `/timer` | The page (also `/timer/`, no redirect — `strict_slashes=False`). |
 | `GET` | `/timer/config` | Capabilities and the editor's ceilings. |
 | `GET` | `/timer/api/tts` | One spoken line as MP3, in the interface language. |
+| `POST` | `/timer/api/intro-diagnostics` | One validated, content-free point in an installed introduction trace. |
 | `GET` | `/timer/api/chains` | **Yours** — the signed-in user's saved chains, newest first. |
 | `GET` | `/timer/api/chains/explore` | **Explore** — every chain in the system, newest or most-used first (`?sort=`). |
 | `GET` | `/timer/api/chains/<chain_id>` | One chain by id — what a shared link resolves. No sign-in. |
@@ -1171,6 +1200,50 @@ than reaching Azure unchecked.
 A `400` from Speech itself (an unknown voice name) is retried **once** against
 `voice.FALLBACK_VOICES` for that language and never failed over, because an unknown voice is refused
 identically by every resource.
+
+### `POST /timer/api/intro-diagnostics`
+
+The standalone PWA/native client sends one JSON object per state transition:
+
+```json
+{
+  "trace": "32 lowercase hex characters",
+  "stage": "azure_complete",
+  "seq": 6,
+  "elapsedMs": 4312,
+  "runtime": "pwa",
+  "asset": "12 lowercase hex characters",
+  "visibility": "visible",
+  "runStatus": "intro",
+  "runSerial": 2,
+  "timerIndex": 0,
+  "contextState": "suspended",
+  "engine": "azure",
+  "reason": "duration_elapsed",
+  "chunkIndex": 0,
+  "chunkCount": 1,
+  "clipMs": 3500,
+  "remainingMs": -812,
+  "interrupted": false
+}
+```
+
+Only fields relevant to that stage are present. `trace`, `stage`, `seq` and `elapsedMs` are required;
+the body is capped at 4096 bytes while reading the stream, including requests without a
+`Content-Length`. `diagnostics.STAGES`, its enum sets and numeric bounds are the exact allowlist.
+Valid input returns `204` after queueing `timer.intro_trace`; an invalid content type, body, trace,
+stage, enum, required number, or oversized request returns `400 invalid_request`. The route does not
+require sign-in because the failing installed run may be anonymous, and every trace is recorded
+without identity or content.
+
+Read recent rows with production database variables loaded:
+
+```powershell
+python tools\read_timer_intro_traces.py --hours 6
+```
+
+The tool reads the already-sanitised `home_events.meta`, groups by opaque trace, and sorts by `seq`.
+It does not write or delete telemetry.
 
 ### `GET /timer/api/chains`
 
@@ -1799,6 +1872,8 @@ python tools\check_timer_favourites.py              # favourites through the dat
 python tools\check_timer_stars.py                   # the star on the page (Playwright)
 py -3.11 tools\check_timer_share.py                 # sharing + read-only (zxing-cpp, Flask, Playwright)
 python tools\check_timer_savebar.py                 # the pinned Add/Save bar (Playwright)
+python tools\check_telemetry.py                     # route validation + central telemetry contract
+python tools\read_timer_intro_traces.py --hours 6   # inspect real installed traces (read-only)
 ```
 
 `check_timer_savebar.py` is geometry, not markup, because every way "put Save beside Add and fix it
@@ -1939,6 +2014,13 @@ The same check runs one service-worker-enabled case instead of blocking the work
 requests the current content hash for both JS and CSS and never executes the stale entry. The
 speech-stub cases still block service workers because Playwright routing does not see requests the
 worker handles.
+
+Its final installed-PWA case intercepts `/timer/api/intro-diagnostics` and requires one trace to
+cover `run_start` through `first_timer_dispatched`, including the Azure completion decision and
+intro callback. It also proves every point has one opaque trace id, contiguous sequence numbers and
+no `text` or `label` key. `check_telemetry.py` independently drives the real Flask endpoint, verifies
+the elapsed value and state shape reach the queue, rejects an unknown stage, and proves an extra
+content-shaped key is not stored.
 
 Two details in it are load-bearing. Only buffers that came from `decodeAudioData` are counted as
 speech: the closing bell's strike transient is a buffer source too, and a chain short enough to

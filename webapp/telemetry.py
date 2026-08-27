@@ -236,12 +236,14 @@ def record(
     value: int | float | None = None,
     meta: dict | None = None,
     subject: str | None = None,
+    anonymous: bool = False,
 ) -> None:
     """Record one scenario. Returns immediately; never raises; may drop under pressure.
 
     ``subject`` overrides the signed-in identity — pass an app's own anonymous id (a ``listenerId``,
     say) to count unique users for an app that does not require sign-in. It is hashed exactly like
-    a Google ``sub``, so nothing identifying is stored either way.
+    a Google ``sub``, so nothing identifying is stored either way. ``anonymous`` deliberately
+    suppresses both sources for operational events that must not be linkable to a person.
     """
     global _accepted, _dropped
     try:
@@ -252,7 +254,7 @@ def record(
         row = {
             "slug": slug,
             "event": event,
-            "user_key": user_key(subject) if subject else _current_user_key(),
+            "user_key": None if anonymous else (user_key(subject) if subject else _current_user_key()),
             "value": int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None,
             "meta": _clean_meta(meta),
             "created_at": _now(),
@@ -476,6 +478,50 @@ def series(slug: str, since: datetime | None, event: str | None = None) -> list[
     except TELEMETRY_ERRORS:
         return []
     return [{"date": row[0].date().isoformat(), "events": int(row[1])} for row in rows]
+
+
+def recent_events(
+    slug: str,
+    event: str,
+    since: datetime | None = None,
+    *,
+    limit: int = 500,
+) -> list[dict]:
+    """Recent raw rows for operational diagnosis, newest first.
+
+    This is intentionally not used by the usage UI, which reports aggregates. It gives diagnostic
+    tools access to the already-sanitised scalar ``meta`` without duplicating table knowledge.
+    """
+    try:
+        ensure_schema()
+        safe_limit = max(1, min(int(limit), 2000))
+        statement = (
+            select(events.c.value, events.c.meta, events.c.created_at)
+            .where(events.c.slug == slug, events.c.event == event)
+            .order_by(events.c.created_at.desc(), events.c.id.desc())
+            .limit(safe_limit)
+        )
+        if since is not None:
+            statement = statement.where(events.c.created_at >= since)
+        with db.get_engine().connect() as conn:
+            rows = conn.execute(statement).all()
+    except TELEMETRY_ERRORS + (TypeError, ValueError):
+        return []
+
+    out = []
+    for row in rows:
+        try:
+            meta = json.loads(row.meta) if row.meta else {}
+        except (TypeError, ValueError, json.JSONDecodeError):
+            meta = {}
+        out.append(
+            {
+                "value": int(row.value) if row.value is not None else None,
+                "meta": meta if isinstance(meta, dict) else {},
+                "createdAt": row.created_at.isoformat() if row.created_at else None,
+            }
+        )
+    return out
 
 
 def purge(older_than_days: int) -> int:
