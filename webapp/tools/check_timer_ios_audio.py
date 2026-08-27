@@ -95,12 +95,18 @@ STUB = """
   // for as long as the interruption lasts, and that is reproduced exactly — a promise that never
   // settles is the thing the app must not wait on.
   window.__ctxState = null;
+  window.__ctxTime = null;
   window.__resumes = 0;
   window.__starts = 0;
   const base = Object.getOwnPropertyDescriptor(window.BaseAudioContext.prototype, "state");
   Object.defineProperty(window.AudioContext.prototype, "state", {
     configurable: true,
     get() { return window.__ctxState || base.get.call(this); },
+  });
+  const baseTime = Object.getOwnPropertyDescriptor(window.BaseAudioContext.prototype, "currentTime");
+  Object.defineProperty(window.AudioContext.prototype, "currentTime", {
+    configurable: true,
+    get() { return window.__ctxTime === null ? baseTime.get.call(this) : window.__ctxTime; },
   });
   const realResume = window.AudioContext.prototype.resume;
   window.AudioContext.prototype.resume = function () {
@@ -134,6 +140,41 @@ STUB = """
       window.__starts += 1;
     }
     return realStart.apply(this, arguments);
+  };
+
+  // The first decoded voice source can be made to lose its `ended` callback while its context is
+  // interrupted. This reproduces the WKWebView failure that used to leave the page in intro until
+  // the long generic watchdog fired.
+  window.__dropNextVoiceEnd = false;
+  window.__droppedVoiceEnds = 0;
+  const realCreateBufferSource = window.AudioContext.prototype.createBufferSource;
+  window.AudioContext.prototype.createBufferSource = function () {
+    const source = realCreateBufferSource.call(this);
+    let ended = null;
+    let drop = false;
+    Object.defineProperty(source, "onended", {
+      configurable: true,
+      get() { return ended; },
+      set(handler) { ended = handler; },
+    });
+    source.addEventListener("ended", function (event) {
+      if (drop) {
+        window.__droppedVoiceEnds += 1;
+        return;
+      }
+      if (typeof ended === "function") {
+        ended.call(source, event);
+      }
+    });
+    const start = source.start.bind(source);
+    source.start = function () {
+      if (window.__dropNextVoiceEnd && source.buffer && decoded.has(source.buffer)) {
+        drop = true;
+        window.__dropNextVoiceEnd = false;
+      }
+      return start.apply(source, arguments);
+    };
+    return source;
   };
 
   // Visibility is a getter too, so hiding the page has to be faked the same way.
@@ -204,7 +245,15 @@ class Config:
         self.done = True
 
 
-def open_page(browser, base_url: str, voice: Voice, config: Config, *, need_voice: bool = True):
+def open_page(
+    browser,
+    base_url: str,
+    voice: Voice,
+    config: Config,
+    *,
+    need_voice: bool = True,
+    intro: str = "",
+):
     # `service_workers="block"` is load-bearing, not tidiness. The app registers a root-scoped
     # service worker on `load`, so from the reload onward the page is controlled by it — and a
     # request that goes through a service worker is **not** seen by `page.route`. The stubs then
@@ -220,11 +269,11 @@ def open_page(browser, base_url: str, voice: Voice, config: Config, *, need_voic
     page.goto(base_url.rstrip("/") + "/timer", wait_until="domcontentloaded")
     page.wait_for_selector("#tm-start")
     page.evaluate(
-        """([chain]) => {
+        """([chain, intro]) => {
             localStorage.setItem("timer-chain", chain);
-            localStorage.setItem("timer-intro", "");
+            localStorage.setItem("timer-intro", intro);
         }""",
-        [CHAIN],
+        [CHAIN, intro],
     )
     config.done = False
     page.reload(wait_until="domcontentloaded")
@@ -363,6 +412,33 @@ def test_returning_to_the_page_resumes_it(browser, base_url: str) -> None:
     close(page)
 
 
+def test_interrupted_started_clip_falls_back_bounded(browser, base_url: str) -> None:
+    print("\n5. A started clip interrupted without ended falls back promptly and cannot stall")
+    intro = "Chuẩn bị bắt đầu."
+    voice = Voice()
+    config = Config()
+    page = open_page(browser, base_url, voice, config, intro=intro)
+    page.evaluate("() => { window.__dropNextVoiceEnd = true; }")
+    page.click("#tm-start")
+
+    started = wait_until(lambda: page.evaluate("() => window.__starts") >= 1, timeout=5)
+    check("the Azure introduction started", started,
+          f"{page.evaluate('() => window.__starts')} sources started")
+    if started:
+        page.evaluate("() => { window.__ctxTime = 0; window.__ctxState = 'interrupted'; }")
+
+    fell_back = wait_until(lambda: intro in spoken(page), timeout=5)
+    check("the interrupted line falls back to the device voice within five seconds",
+          fell_back, str(spoken(page)))
+    check("the chain advances instead of remaining in intro",
+          wait_until(lambda: running(page), timeout=5),
+          page.evaluate("() => document.getElementById('tm-run').className"))
+    check("the lost Azure completion was exercised",
+          page.evaluate("() => window.__droppedVoiceEnds") == 1,
+          str(page.evaluate("() => window.__droppedVoiceEnds")))
+    close(page)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
@@ -386,6 +462,7 @@ def main() -> int:
             test_healthy_context_still_uses_azure(browser, args.base_url)
             test_interrupted_context_falls_back(browser, args.base_url)
             test_returning_to_the_page_resumes_it(browser, args.base_url)
+            test_interrupted_started_clip_falls_back_bounded(browser, args.base_url)
         finally:
             browser.close()
 
@@ -399,5 +476,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-
 

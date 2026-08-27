@@ -77,6 +77,57 @@ STUB = """
 })();
 """
 
+# Safari/WKWebView can play a decoded buffer to its audible end without delivering the source's
+# ``ended`` callback. This shim drops that callback for the first decoded voice buffer only; the
+# real audio still plays, so the page has to recover from the AudioContext clock rather than by
+# replaying the line through ``speechSynthesis``.
+DROP_FIRST_AZURE_END = """
+(() => {
+  window.__droppedAzureEnds = 0;
+  const decoded = new WeakSet();
+  const realDecode = window.AudioContext.prototype.decodeAudioData;
+  window.AudioContext.prototype.decodeAudioData = function (data, success, error) {
+    const onOk = (typeof success === "function")
+      ? function (buffer) { decoded.add(buffer); success(buffer); }
+      : undefined;
+    const out = realDecode.call(this, data, onOk, error);
+    if (out && typeof out.then === "function") {
+      return out.then(function (buffer) { decoded.add(buffer); return buffer; });
+    }
+    return out;
+  };
+
+  const realCreate = window.AudioContext.prototype.createBufferSource;
+  window.AudioContext.prototype.createBufferSource = function () {
+    const source = realCreate.call(this);
+    let ended = null;
+    let drop = false;
+    Object.defineProperty(source, "onended", {
+      configurable: true,
+      get() { return ended; },
+      set(handler) { ended = handler; },
+    });
+    source.addEventListener("ended", function (event) {
+      if (drop) {
+        window.__droppedAzureEnds += 1;
+        return;
+      }
+      if (typeof ended === "function") {
+        ended.call(source, event);
+      }
+    });
+    const realStart = source.start.bind(source);
+    source.start = function () {
+      if (source.buffer && decoded.has(source.buffer) && window.__droppedAzureEnds === 0) {
+        drop = true;
+      }
+      return realStart.apply(source, arguments);
+    };
+    return source;
+  };
+})();
+"""
+
 FAILURES: list[str] = []
 
 
@@ -127,6 +178,11 @@ class Voice:
         from urllib.parse import parse_qs, urlparse
 
         return [parse_qs(urlparse(url).query).get("style", [""])[0] for url in self.requests]
+
+    def values(self, key: str) -> list[str]:
+        from urllib.parse import parse_qs, urlparse
+
+        return [parse_qs(urlparse(url).query).get(key, [""])[0] for url in self.requests]
 
 
 def open_page(browser, base_url: str, voice: Voice, *, intro: str = INTRO):
@@ -286,6 +342,82 @@ def test_announcement_only(browser, base_url: str) -> None:
     page.close()
 
 
+def test_lost_final_ended_advances_with_azure(browser, base_url: str) -> None:
+    print("\n5. A lost final Azure ended event advances once without changing voices")
+    chain_intro = "Chuẩn bị bắt đầu."
+    step_intro = "Hít vào chậm và giữ nhịp thở tự nhiên."
+    selected_voice = "vi-VN-HoaiMyNeural"
+    voice = Voice(clip_ms=500)
+    context = browser.new_context(service_workers="block")
+    page = context.new_page()
+    page.add_init_script(STUB)
+    page.add_init_script(DROP_FIRST_AZURE_END)
+    page.route("**/timer/api/tts*", voice.handle)
+    page.route("**/timer/config", _force_server_voice)
+    page.goto(base_url.rstrip("/") + "/timer", wait_until="domcontentloaded")
+    page.wait_for_selector("#tm-start")
+    page.evaluate(
+        """([intro, guidance, selected]) => {
+            localStorage.setItem("timer-lang", "vi");
+            localStorage.setItem("timer-chain", JSON.stringify([
+              {label: "Bước một", seconds: 90, intro: guidance},
+            ]));
+            localStorage.setItem("timer-intro", intro);
+            localStorage.setItem("timer-intro-speed", "1");
+            localStorage.setItem("timer-voice-vi", selected);
+        }""",
+        [chain_intro, step_intro, selected_voice],
+    )
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector("#tm-start")
+    page.evaluate(
+        """() => {
+          const run = document.getElementById("tm-run");
+          window.__runningTransitions = 0;
+          let running = run.classList.contains("is-running");
+          new MutationObserver(function () {
+            const next = run.classList.contains("is-running");
+            if (next && !running) { window.__runningTransitions += 1; }
+            running = next;
+          }).observe(run, { attributes: true, attributeFilter: ["class"] });
+        }"""
+    )
+    page.click("#tm-start")
+
+    check("the final Azure completion callback was actually dropped",
+          wait_until(lambda: page.evaluate("() => window.__droppedAzureEnds") == 1, timeout=5),
+          str(page.evaluate("() => window.__droppedAzureEnds")))
+    check("the audible completion advances without waiting for the long watchdog",
+          wait_until(lambda: running(page), timeout=6), state(page)["classes"])
+    check("the device voice did not replay the completed Azure line",
+          state(page)["spoken"] == [], str(state(page)["spoken"]))
+
+    asked_for_guidance = wait_until(lambda: step_intro in voice.texts(), timeout=6)
+    check("timer 1 guidance is still requested from Azure", asked_for_guidance,
+          str(voice.texts()))
+    if asked_for_guidance:
+        intro_requests = [
+            i for i, text in enumerate(voice.texts()) if text in (chain_intro, step_intro)
+        ]
+        check("both introductions reached Azure", len(intro_requests) == 2,
+              str([voice.texts()[i] for i in intro_requests]))
+        if len(intro_requests) == 2:
+            check("both introductions keep the selected natural voice",
+                  all(voice.values("voice")[i] == selected_voice for i in intro_requests),
+                  str([voice.values("voice")[i] for i in intro_requests]))
+            check("both introductions keep intro style and the selected speed",
+                  all(voice.styles()[i] == "intro" and voice.values("speed")[i] == "1"
+                      for i in intro_requests),
+                  str([(voice.styles()[i], voice.values("speed")[i]) for i in intro_requests]))
+    page.wait_for_timeout(1500)
+    check("the chain entered running exactly once after late callbacks settled",
+          page.evaluate("() => window.__runningTransitions") == 1,
+          str(page.evaluate("() => window.__runningTransitions")))
+    page.unroute_all(behavior="ignoreErrors")
+    page.close()
+    context.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
@@ -309,6 +441,7 @@ def main() -> int:
             test_failure_falls_back(browser, args.base_url)
             test_no_engine_at_all(browser, args.base_url)
             test_announcement_only(browser, args.base_url)
+            test_lost_final_ended_advances_with_azure(browser, args.base_url)
         finally:
             browser.close()
 

@@ -66,9 +66,9 @@ Verified by twelve dev-only checks, none of them in `requirements.txt`:
 | `webapp/tools/check_timer_name.py` | the **chain's name**: one box and no second control, it being visibly larger and bolder than the ordinary fields, the placeholder saying what it is in the current language, editing after focus, the edit reaching `localStorage` only when focus leaves, the confirmation appearing only on a real change, Enter committing, the name surviving a reload, and Save committing a pending edit before it reads it | Playwright |
 | `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all, and (§8) that neither introduction has a length limit — 5,600 characters typed, reloaded and still 5,600, with no `maxlength` on either box | Playwright |
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, the choice surviving a reload — and that the temple cue is the **recording** (one buffer source, no oscillators) while a blocked fetch still rings the **synthesised** bell (18 oscillators) with no error | Chrome over the DevTools protocol |
-| `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all | Playwright |
+| `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all — plus WKWebView dropping the final Azure `ended` callback: the audible clip still advances exactly once, does not replay through the device voice, and timer 1's guidance keeps the selected Azure voice, `intro` style and speed | Playwright |
 | `webapp/tools/check_timer_speed.py` | the **reading-speed control**: both controls present and stopping at the ends of the range, the pace surviving a reload, `speed=` reaching `/api/tts` for introductions and `0` for announcements, the device voice's `rate` dropping, a mid-reading nudge NOT rewriting what the chain is saved as, and a fresh run starting at the chain's configured pace | Playwright |
-| `webapp/tools/check_timer_ios_audio.py` | the **iOS audio session**: the `playback` session claimed on the Start gesture, a context iOS has interrupted falling back to the device voice with nothing started on it, a healthy context still using Azure, and returning to the page or tapping it resuming the session | Playwright |
+| `webapp/tools/check_timer_ios_audio.py` | the **iOS audio session**: the `playback` session claimed on the Start gesture, a context iOS has interrupted falling back to the device voice with nothing started on it, a healthy context still using Azure, returning to the page or tapping it resuming the session, and a started clip interrupted without `ended` falling back within five seconds instead of stalling the chain | Playwright |
 | `webapp/tools/check_timer_fullscreen.py` | **full-screen editing** of both introduction boxes: the overlay filling the viewport and covering the pinned chrome, what is typed being saved, Exit and Escape restoring the page, a redraw never stranding the scroll lock, the label following the language, and the safe-area insets | Playwright |
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
 | `webapp/tools/check_timer_closing.py` | the **closing words**: one box and none of the old chooser's controls, the default wording and its following the interface language, typing being kept without pressing anything, the language buttons then leaving it alone, surviving a reload, the line shown on the run head **and spoken** at the reading pace, an empty box staying empty, and an ending arranged by the **old** page being carried into the box | Chrome over the DevTools protocol |
@@ -628,6 +628,14 @@ Five details are load-bearing:
 * **The fetch is bounded** (`VOICE_FETCH_TIMEOUT_MS`, 12 s, via `AbortController`) and the per-chunk
   watchdog is given that bound on top when the server voice is in play, because its silence can be a
   request still in flight rather than an engine that died.
+* **An audible Azure clip does not depend only on `BufferSource.onended`.** WKWebView can play a
+  source to its audible end and omit that callback. `playServerVoice()` records the
+  `AudioContext.currentTime` at which the decoded buffer must finish and checks it after the
+  duration plus `VOICE_END_GRACE_MS` (750 ms). If the audio clock reached that point, the chunk
+  completes as Azure — it is never replayed through the device voice. If the clock stopped short
+  because iOS interrupted the context, that one chunk takes the device fallback. The generic
+  per-chunk watchdog performs the same clock check before it may fall back, so delayed timers cannot
+  misclassify already-finished Azure audio.
 * **The next sentence is fetched while the current one plays**, so the gap between them stays the
   breath it is meant to be rather than a round trip. Decoded audio is cached in the page
   (`VOICE_CACHE_MAX`, 60 entries, keyed by request URL) and on the server
@@ -691,6 +699,12 @@ every noise the app makes — the bells as much as the voice — goes through th
   fetched, immediately before starting the source — then falls back to the device voice if it is
   not. On iOS the device voice is on the media session rather than the muted one, so it is heard
   where a buffer would not be.
+* **Do not equate a missing `onended` with failed playback.** Once a source has started,
+  `playServerVoice()` also schedules a duration-based check against the AudioContext clock. A clock
+  that reached the decoded buffer's end is proof the Azure line completed even if WKWebView lost
+  the callback; a clock frozen before that point is an interruption and takes the bounded device
+  fallback. This distinction prevents an audibly completed chain introduction from being repeated
+  in the device voice and leaves the context ready for timer 1's selected Azure voice.
 
 That last point is the one worth keeping if the others are ever revisited. **A `BufferSource`
 started on a stopped context throws nothing, plays nothing, and never fires `onended` either**, so
@@ -856,7 +870,9 @@ or from the reading's completion callback, so there is only one path to get wron
   750 ms after a line break). One long utterance is read as a single flat breathless run; separate
   utterances give the engine a real sentence boundary to intone, and the gap is the breath a person
   takes. It is also what makes prefetching possible: the next sentence is synthesised while this one
-  plays, so the breath stays a breath rather than becoming a round trip.
+  plays, so the breath stays a breath rather than becoming a round trip. **There is no gap after the
+  final chunk**: completion calls the run handoff synchronously, because a trailing `setTimeout` is
+  not a pause between sentences and WKWebView may throttle it at exactly the intro-to-timer boundary.
 * **Chunks are capped at `INTRO_MAX_CHARS` (120).** Chrome stops speaking a single utterance after
   roughly 15 seconds and simply fires `onend` early, so long text has to be split regardless; 120
   characters at 0.78 is comfortably inside that. The cap is no longer *needed* for the Azure path —
@@ -877,8 +893,9 @@ or from the reading's completion callback, so there is only one path to get wron
 * **A wake lock is held during the reading too**, and re-acquired on `visibilitychange`, so a long
   introduction cannot be cut short by the screen sleeping.
 * **The session is cancellable.** Skip and Reset both cancel it *before* starting or stopping the
-  run, and the completion callback re-checks `run.status === "intro"`, so an abandoned reading can
-  never start a chain behind the user a few seconds later.
+  run, and each run has a monotonically increasing `serial`. The completion callback re-checks both
+  `run.status === "intro"` and the captured serial, so an abandoned reading can never start a
+  skipped, reset or replacement run behind the user a few seconds later.
 
 #### Where it is stored
 
@@ -1893,6 +1910,14 @@ iOS does while a session is interrupted, and then asserts the announcements come
 voice and that **nothing is started on the stopped context**. It also asserts the opposite — that a
 healthy context still uses Azure — because a fallback that fired when it should not would quietly
 cost every listener the good voice, and would look like a pass.
+
+It also drops the `ended` callback from a started Azure introduction and freezes the fake
+AudioContext clock before the clip's expected end. That is the distinction the production recovery
+depends on: a genuinely interrupted source must reach the device fallback and start the timer
+within five seconds, while `check_timer_voice.py` lets the clock run to the same clip's audible end
+and proves that case advances exactly once without touching the device voice. The latter then
+asserts timer 1's own guidance still requests the same selected Azure voice with `style=intro` and
+the selected `speed`.
 
 Two details in it are load-bearing. Only buffers that came from `decodeAudioData` are counted as
 speech: the closing bell's strike transient is a buffer source too, and a chain short enough to

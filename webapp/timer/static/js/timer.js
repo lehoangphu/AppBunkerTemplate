@@ -474,7 +474,9 @@
   // `cued` is whether this step's closing sound has already been played. It is a latch rather than
   // a "is the remaining time under ten seconds" test, because the display is repainted five times a
   // second and that test is true for fifty of those frames — the latch is what makes it one sound.
-  const run = { status: "idle", index: 0, endsAt: 0, remainingMs: 0, timerId: 0, cued: false };
+  const run = {
+    status: "idle", index: 0, endsAt: 0, remainingMs: 0, timerId: 0, cued: false, serial: 0,
+  };
 
 
   function uid() {
@@ -1504,6 +1506,10 @@
   // chunk. A blip then costs the rest of a reading its timbre; it can never cost it its timing.
   const VOICE_FETCH_TIMEOUT_MS = 12000;
   const VOICE_STANDDOWN_MS = 60000;
+  // WebKit can audibly finish a BufferSource without dispatching its `ended` event. Verify the
+  // AudioContext clock shortly after the decoded clip should finish, so a lost event completes the
+  // line without replaying it through the device voice.
+  const VOICE_END_GRACE_MS = 750;
   // Decoded audio, keyed by request URL. Announcements repeat on every run of a chain, so this is
   // what makes the second run speak with no network at all — the browser's own HTTP cache backs it
   // up for a week besides.
@@ -1512,6 +1518,7 @@
   let serverVoice = false;
   let serverVoiceFailedAt = 0;
   let voiceSource = null;
+  let voiceCompletionTimer = 0;
   let voiceOptions = {};
   let voiceDefaults = {};
   let selectedVoices = {};
@@ -1646,6 +1653,10 @@
   }
 
   function stopServerVoice() {
+    if (voiceCompletionTimer) {
+      window.clearTimeout(voiceCompletionTimer);
+      voiceCompletionTimer = 0;
+    }
     const source = voiceSource;
     voiceSource = null;
     if (source) {
@@ -1658,9 +1669,17 @@
    *  not be spoken at all — and `onFail` is not an error path, it is the fallback path. */
   function playServerVoice(text, style, isStale, onEnd, onFail) {
     const ctx = audioCtx;
+    const playback = {
+      context: null,
+      endsAt: 0,
+      started: false,
+      finished: function () {
+        return this.started && this.context && this.context.currentTime >= this.endsAt - 0.05;
+      },
+    };
     if (!ctx) {
       onFail();
-      return;
+      return playback;
     }
     // `onFail` hands the line to the device's own voice, so calling it twice would speak the line
     // twice. Both paths below can reach it, so it is made once-only here rather than at each.
@@ -1670,6 +1689,7 @@
         return;
       }
       failed = true;
+      stopServerVoice();
       onFail();
     }
     voiceBuffer(text, style).then(function (buffer) {
@@ -1695,14 +1715,37 @@
         const source = ctx.createBufferSource();
         source.buffer = buffer;
         source.connect(ctx.destination);
-        source.onended = function () {
-          if (voiceSource === source) {
-            voiceSource = null;
+        function complete() {
+          if (failed || isStale() || voiceSource !== source) {
+            return;
           }
+          if (voiceCompletionTimer) {
+            window.clearTimeout(voiceCompletionTimer);
+            voiceCompletionTimer = 0;
+          }
+          try { source.onended = null; } catch (_e) { /* ignore */ }
+          voiceSource = null;
           onEnd();
-        };
+        }
+        source.onended = complete;
         voiceSource = source;
+        playback.context = ctx;
+        playback.endsAt = ctx.currentTime + Math.max(0, buffer.duration || 0);
+        playback.started = true;
         source.start();
+        voiceCompletionTimer = window.setTimeout(function () {
+          voiceCompletionTimer = 0;
+          if (failed || isStale() || voiceSource !== source) {
+            return;
+          }
+          if (playback.finished()) {
+            complete();
+          } else {
+            // The context stopped before the clip's own timeline finished. The server request was
+            // healthy, so only this line falls back and the next one still tries Azure.
+            fallBack();
+          }
+        }, Math.max(0, (buffer.duration || 0) * 1000) + VOICE_END_GRACE_MS);
       });
     }).catch(function () {
       // One failure stands the server voice down; the listener keeps their chain, in the device's
@@ -1710,6 +1753,7 @@
       serverVoiceFailedAt = Date.now();
       fallBack();
     });
+    return playback;
   }
 
   function speechSynth() {
@@ -2090,6 +2134,10 @@
           return;
         }
         advanced = true;
+        if (index >= chunks.length - 1) {
+          finish();
+          return;
+        }
         session.timeouts.push(window.setTimeout(function () { speakChunk(index + 1); }, chunk.gap));
       }
 
@@ -2121,8 +2169,9 @@
       }
 
       const onServerVoice = serverVoiceReady();
+      let serverPlayback = null;
       if (onServerVoice) {
-        playServerVoice(chunk.text, chunk.style, stale, next, withDeviceVoice);
+        serverPlayback = playServerVoice(chunk.text, chunk.style, stale, next, withDeviceVoice);
         // Synthesise the next sentence while this one is still being spoken, so the gap between
         // them stays the breath it is meant to be rather than a round trip to Azure.
         prefetchVoice(chunks[index + 1]);
@@ -2141,7 +2190,10 @@
           return;
         }
         if (onServerVoice) {
-          if (fallbackStarted) {
+          if (serverPlayback && serverPlayback.finished()) {
+            stopServerVoice();
+            next();
+          } else if (fallbackStarted) {
             stopSpeech();
             next();
           } else {
@@ -3097,12 +3149,14 @@
       run.cued = false;
       run.remainingMs = 0;
       run.endsAt = 0;
+      run.serial += 1;
+      const serial = run.serial;
       // Set before speaking, never after: the callback refuses to start a chain the user has since
-      // skipped or reset by testing this, and it must not be able to see a stale "idle".
+      // skipped, reset or replaced by testing both state and identity.
       run.status = "intro";
       const reading = intro
         ? speakIntro(intro, function () {
-            if (run.status !== "intro") {
+            if (run.status !== "intro" || run.serial !== serial) {
               return;
             }
             note(introNote, "", false);
@@ -3130,6 +3184,7 @@
     stopIntro();
     stopSound();
     releaseWakeLock();
+    run.serial += 1;
     run.status = "idle";
     run.index = 0;
     run.cued = false;
