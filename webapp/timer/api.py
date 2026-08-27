@@ -25,13 +25,15 @@ except would turn "no database" into a 500 HTML page for a JSON client.
 
 from __future__ import annotations
 
+import json
+
 from flask import current_app, jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
 
 import auth
 import db
 
-from . import share, store, voice
+from . import diagnostics, share, store, voice
 
 STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 
@@ -54,6 +56,24 @@ def _can_persist() -> bool:
 
 
 def register_api(bp) -> None:
+    @bp.route("/api/intro-diagnostics", methods=["POST"])
+    def intro_diagnostics():
+        """Accept one bounded, content-free event from an installed app's introduction handoff."""
+        if request.content_length is not None and request.content_length > 4096:
+            return _error("invalid_request", "Diagnostic event is too large.", 400)
+        if not request.is_json:
+            return _error("invalid_request", "Diagnostic event is invalid.", 400)
+        raw = request.stream.read(4097)
+        if len(raw) > 4096:
+            return _error("invalid_request", "Diagnostic event is too large.", 400)
+        try:
+            payload = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return _error("invalid_request", "Diagnostic event is invalid.", 400)
+        if not diagnostics.record(payload):
+            return _error("invalid_request", "Diagnostic event is invalid.", 400)
+        return "", 204
+
     @bp.route("/config")
     def config():
         """Non-secret bootstrap: which capabilities are live, and the editor's ceilings."""

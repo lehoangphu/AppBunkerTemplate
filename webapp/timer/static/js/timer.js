@@ -9,6 +9,13 @@
   "use strict";
 
   const BASE = "/timer";
+  const ASSET_VERSION = (function () {
+    try {
+      return new URL(document.currentScript.src).searchParams.get("v") || "";
+    } catch (_e) {
+      return "";
+    }
+  })();
   const LANG_KEY = "timer-lang";
   const VOICE_KEY = "timer-voice-";
   const CHAIN_KEY = "timer-chain";
@@ -1676,7 +1683,7 @@
 
   /** Speak one line with the server voice. `onEnd` runs when it finishes, `onFail` when it could
    *  not be spoken at all — and `onFail` is not an error path, it is the fallback path. */
-  function playServerVoice(text, style, isStale, onEnd, onFail) {
+  function playServerVoice(text, style, isStale, onEnd, onFail, diagnostic, chunkIndex, chunkCount) {
     const ctx = audioCtx;
     const now = function () {
       return (window.performance && typeof window.performance.now === "function")
@@ -1692,24 +1699,41 @@
       },
     };
     if (!ctx) {
-      onFail();
+      emitIntroDiagnostic(diagnostic, "azure_fallback", {
+        engine: "azure", reason: "context_unavailable", chunkIndex: chunkIndex, chunkCount: chunkCount,
+      });
+      onFail("context_unavailable");
       return playback;
     }
     // `onFail` hands the line to the device's own voice, so calling it twice would speak the line
     // twice. Both paths below can reach it, so it is made once-only here rather than at each.
     let failed = false;
-    function fallBack() {
+    function fallBack(reason) {
       if (failed || isStale()) {
         return;
       }
       failed = true;
+      emitIntroDiagnostic(diagnostic, "azure_fallback", {
+        engine: "azure",
+        reason: reason,
+        chunkIndex: chunkIndex,
+        chunkCount: chunkCount,
+        interrupted: playback.interrupted,
+        remainingMs: playback.started ? Math.round(playback.wallEndsAt - now()) : 0,
+      });
       stopServerVoice();
-      onFail();
+      onFail(reason);
     }
     voiceBuffer(text, style).then(function (buffer) {
       if (isStale()) {
         return null;
       }
+      emitIntroDiagnostic(diagnostic, "azure_buffer_ready", {
+        engine: "azure",
+        chunkIndex: chunkIndex,
+        chunkCount: chunkCount,
+        clipMs: Math.round(Math.max(0, buffer.duration || 0) * 1000),
+      });
       // The audio is ready, but on an iPhone the context may have been interrupted since it was
       // asked for — by the screen locking, which is how this app is normally used. Check late, not
       // early: this is the last moment before a line becomes irrecoverably silent.
@@ -1717,19 +1741,29 @@
         if (isStale()) {
           return;
         }
+        const contextDetail = {
+          engine: "azure",
+          chunkIndex: chunkIndex,
+          chunkCount: chunkCount,
+          contextState: ctx.state || "unknown",
+        };
+        if (!running) {
+          contextDetail.reason = "context_not_running";
+        }
+        emitIntroDiagnostic(diagnostic, "azure_context_check", contextDetail);
         if (!running) {
           // Not a server-voice failure, so the standdown is deliberately *not* set: the device
           // speaks this line and the next one tries Azure again. On iOS the device voice is on the
           // media session rather than the muted one, so it is heard where a buffer would not be —
           // which makes this fallback the difference between a worse voice and no voice at all.
-          fallBack();
+          fallBack("context_not_running");
           return;
         }
         stopServerVoice();
         const source = ctx.createBufferSource();
         source.buffer = buffer;
         source.connect(ctx.destination);
-        function complete() {
+        function complete(reason) {
           if (failed || isStale() || voiceSource !== source) {
             return;
           }
@@ -1744,17 +1778,35 @@
           }
           try { source.onended = null; } catch (_e) { /* ignore */ }
           voiceSource = null;
-          onEnd();
+          emitIntroDiagnostic(diagnostic, "azure_complete", {
+            engine: "azure",
+            reason: reason,
+            chunkIndex: chunkIndex,
+            chunkCount: chunkCount,
+            interrupted: playback.interrupted,
+            remainingMs: Math.round(playback.wallEndsAt - now()),
+          });
+          onEnd(reason);
         }
-        source.onended = complete;
+        source.onended = function () { complete("audio_ended"); };
         voiceSource = source;
         playback.wallEndsAt = now() + Math.max(0, buffer.duration || 0) * 1000;
         playback.started = true;
         if (typeof ctx.addEventListener === "function") {
           const onStateChange = function () {
-            if (ctx.state !== "running"
-                && now() < playback.wallEndsAt - VOICE_INTERRUPTION_EARLY_MS) {
-              playback.interrupted = true;
+            if (ctx.state !== "running") {
+              const remaining = Math.round(playback.wallEndsAt - now());
+              if (remaining > VOICE_INTERRUPTION_EARLY_MS) {
+                playback.interrupted = true;
+              }
+              emitIntroDiagnostic(diagnostic, "audio_state", {
+                engine: "azure",
+                chunkIndex: chunkIndex,
+                chunkCount: chunkCount,
+                contextState: ctx.state || "unknown",
+                interrupted: playback.interrupted,
+                remainingMs: remaining,
+              });
             }
           };
           ctx.addEventListener("statechange", onStateChange);
@@ -1763,17 +1815,23 @@
           };
         }
         source.start();
+        emitIntroDiagnostic(diagnostic, "azure_started", {
+          engine: "azure",
+          chunkIndex: chunkIndex,
+          chunkCount: chunkCount,
+          clipMs: Math.round(Math.max(0, buffer.duration || 0) * 1000),
+        });
         voiceCompletionTimer = window.setTimeout(function () {
           voiceCompletionTimer = 0;
           if (failed || isStale() || voiceSource !== source) {
             return;
           }
           if (playback.finished()) {
-            complete();
+            complete("duration_elapsed");
           } else {
             // The context reported an interruption before the clip should have finished. The server
             // request was healthy, so only this line falls back and the next one still tries Azure.
-            fallBack();
+            fallBack("early_interruption");
           }
         }, Math.max(0, (buffer.duration || 0) * 1000) + VOICE_END_GRACE_MS);
       });
@@ -1781,7 +1839,7 @@
       // One failure stands the server voice down; the listener keeps their chain, in the device's
       // own voice, and the next chain tries the good one again.
       serverVoiceFailedAt = Date.now();
-      fallBack();
+      fallBack("fetch_failed");
     });
     return playback;
   }
@@ -2012,6 +2070,87 @@
   const INTRO_MIN_CEILING_MS = 45 * 1000;
 
   let introSession = null;
+  let activeIntroDiagnostic = null;
+  const INTRO_DIAGNOSTIC_MAX_EVENTS = 48;
+  const INTRO_DIAGNOSTIC_RESERVED_EVENTS = 8;
+  const INTRO_DIAGNOSTIC_TERMINAL_STAGES = new Set([
+    "intro_session_finish",
+    "intro_cancelled",
+    "intro_callback",
+    "intro_not_started",
+    "user_skip",
+    "run_reset",
+    "chain_started",
+    "first_timer_dispatched",
+  ]);
+
+  function installedRuntime() {
+    try {
+      if (window.webkit && window.webkit.messageHandlers
+          && window.webkit.messageHandlers.timerNative) {
+        return "native";
+      }
+      if (window.navigator.standalone === true
+          || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches)) {
+        return "pwa";
+      }
+    } catch (_e) {
+      /* diagnostics must never affect a run */
+    }
+    return "";
+  }
+
+  function newIntroDiagnostic() {
+    const runtime = installedRuntime();
+    if (!runtime) {
+      return null;
+    }
+    let trace = "";
+    try {
+      const bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      trace = Array.prototype.map.call(bytes, function (value) {
+        return value.toString(16).padStart(2, "0");
+      }).join("");
+    } catch (_e) {
+      trace = String(Date.now()) + String(Math.random()).replace(/\D/g, "").slice(0, 16);
+    }
+    return {
+      trace: trace.slice(0, 64),
+      runtime: runtime,
+      startedAt: window.performance.now(),
+      seq: 0,
+    };
+  }
+
+  function emitIntroDiagnostic(diagnostic, stage, detail) {
+    if (!diagnostic || diagnostic.seq >= INTRO_DIAGNOSTIC_MAX_EVENTS
+        || (!INTRO_DIAGNOSTIC_TERMINAL_STAGES.has(stage)
+            && diagnostic.seq >= INTRO_DIAGNOSTIC_MAX_EVENTS - INTRO_DIAGNOSTIC_RESERVED_EVENTS)) {
+      return;
+    }
+    const payload = Object.assign({
+      trace: diagnostic.trace,
+      runtime: diagnostic.runtime,
+      asset: ASSET_VERSION || undefined,
+      stage: stage,
+      seq: diagnostic.seq,
+      elapsedMs: Math.max(0, Math.round(window.performance.now() - diagnostic.startedAt)),
+      visibility: document.visibilityState || "unknown",
+      runStatus: run.status || "unknown",
+      runSerial: run.serial,
+      timerIndex: run.index,
+      contextState: audioCtx ? (audioCtx.state || "unknown") : "none",
+    }, detail || {});
+    diagnostic.seq += 1;
+    window.fetch(BASE + "/api/intro-diagnostics", {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(function () { /* telemetry must never affect the timer */ });
+  }
 
   function splitLongChunk(text, max) {
     const out = [];
@@ -2082,11 +2221,14 @@
    *  queued in the same tick as a cancel. Silencing the engine here would make `synth.speaking`
    *  read false, that dance never happen, and the new announcement be the one Chrome drops.
    */
-  function abandonIntro() {
+  function abandonIntro(reason) {
     const session = introSession;
     introSession = null;
     if (session) {
       session.cancelled = true;
+      emitIntroDiagnostic(session.diagnostic, "intro_cancelled", {
+        reason: reason || "reset",
+      });
       session.timeouts.forEach(function (id) { clearTimeout(id); });
       session.timeouts = [];
     }
@@ -2099,8 +2241,8 @@
 
   /** Abandon the sequencer *and* silence the engine — for pause, reset and skip, where nothing is
    *  going to be said next and the reading must simply stop. */
-  function stopIntro() {
-    abandonIntro();
+  function stopIntro(reason) {
+    abandonIntro(reason);
     stopSpeech();
   }
 
@@ -2118,23 +2260,30 @@
    *  Each chunk is spoken by the server voice when there is one and by the device otherwise, and
    *  the choice is made per chunk rather than per reading. A reading that started on Azure and
    *  loses the network finishes in the device's voice instead of stopping mid-sentence. */
-  function speakChunks(chunks, onDone) {
+  function speakChunks(chunks, onDone, diagnostic) {
     const synth = speechSynth();
     if ((!synth && !serverVoiceReady()) || !chunks || !chunks.length) {
       return false;
     }
     const done = onDone || function () {};
     const tag = SPEECH_LANG[lang] || SPEECH_LANG.vi;
-    const session = { cancelled: false, finished: false, timeouts: [] };
+    const session = {
+      cancelled: false, finished: false, timeouts: [], diagnostic: diagnostic || null,
+    };
     // A pending announcement must not arrive in the middle of the reading that superseded it.
     sayToken += 1;
     introSession = session;
+    emitIntroDiagnostic(session.diagnostic, "intro_session_start", {
+      chunkCount: chunks.length,
+      serverReady: serverVoiceReady(),
+      synthReady: !!synth,
+    });
 
     function stale() {
       return session.cancelled || session.finished;
     }
 
-    function finish() {
+    function finish(reason) {
       if (session.cancelled || session.finished) {
         return;
       }
@@ -2144,7 +2293,10 @@
       if (introSession === session) {
         introSession = null;
       }
-      done();
+      emitIntroDiagnostic(session.diagnostic, "intro_session_finish", {
+        reason: reason || "final_chunk",
+      });
+      done(reason || "final_chunk");
     }
 
     function speakChunk(index) {
@@ -2152,34 +2304,52 @@
         return;
       }
       if (index >= chunks.length) {
-        finish();
+        finish("final_chunk");
         return;
       }
       const chunk = chunks[index];
       let advanced = false;
       let fallbackStarted = false;
 
-      function next() {
+      emitIntroDiagnostic(session.diagnostic, "chunk_start", {
+        chunkIndex: index,
+        chunkCount: chunks.length,
+        chars: chunk.text.length,
+        engine: serverVoiceReady() ? "azure" : (synth ? "device" : "none"),
+      });
+
+      function next(reason) {
         if (advanced || session.cancelled || session.finished) {
           return;
         }
         advanced = true;
+        emitIntroDiagnostic(session.diagnostic, "chunk_advance", {
+          reason: reason || (index >= chunks.length - 1 ? "final_chunk" : "next_chunk"),
+          chunkIndex: index,
+          chunkCount: chunks.length,
+        });
         if (index >= chunks.length - 1) {
-          finish();
+          finish(reason || "final_chunk");
           return;
         }
         session.timeouts.push(window.setTimeout(function () { speakChunk(index + 1); }, chunk.gap));
       }
 
-      function withDeviceVoice() {
+      function withDeviceVoice(reason) {
         if (fallbackStarted) {
           stopSpeech();
-          next();
+          next("device_watchdog");
           return;
         }
         fallbackStarted = true;
         if (!synth) {
-          next();
+          emitIntroDiagnostic(session.diagnostic, "device_complete", {
+            engine: "none",
+            reason: "device_unavailable",
+            chunkIndex: index,
+            chunkCount: chunks.length,
+          });
+          next("device_unavailable");
           return;
         }
         try {
@@ -2190,23 +2360,48 @@
           if (voice) {
             u.voice = voice;
           }
-          u.onend = next;
-          u.onerror = next;
+          u.onend = function () {
+            emitIntroDiagnostic(session.diagnostic, "device_complete", {
+              engine: "device", reason: "device_ended", chunkIndex: index, chunkCount: chunks.length,
+            });
+            next("device_ended");
+          };
+          u.onerror = function () {
+            emitIntroDiagnostic(session.diagnostic, "device_complete", {
+              engine: "device", reason: "device_error", chunkIndex: index, chunkCount: chunks.length,
+            });
+            next("device_error");
+          };
           synth.speak(u);
+          emitIntroDiagnostic(session.diagnostic, "device_started", {
+            engine: "device",
+            reason: reason || "server_unavailable",
+            chunkIndex: index,
+            chunkCount: chunks.length,
+          });
         } catch (_e) {
-          next();
+          emitIntroDiagnostic(session.diagnostic, "device_complete", {
+            engine: "device",
+            reason: "device_exception",
+            chunkIndex: index,
+            chunkCount: chunks.length,
+          });
+          next("device_exception");
         }
       }
 
       const onServerVoice = serverVoiceReady();
       let serverPlayback = null;
       if (onServerVoice) {
-        serverPlayback = playServerVoice(chunk.text, chunk.style, stale, next, withDeviceVoice);
+        serverPlayback = playServerVoice(
+          chunk.text, chunk.style, stale, next, withDeviceVoice,
+          session.diagnostic, index, chunks.length
+        );
         // Synthesise the next sentence while this one is still being spoken, so the gap between
         // them stays the breath it is meant to be rather than a round trip to Azure.
         prefetchVoice(chunks[index + 1]);
       } else {
-        withDeviceVoice();
+        withDeviceVoice("server_unavailable");
       }
 
       // `onend` is not guaranteed: a tab that is throttled, an engine that drops the queue, or a
@@ -2222,17 +2417,17 @@
         if (onServerVoice) {
           if (serverPlayback && serverPlayback.finished()) {
             stopServerVoice();
-            next();
+            next("duration_elapsed");
           } else if (fallbackStarted) {
             stopSpeech();
-            next();
+            next("device_watchdog");
           } else {
             stopServerVoice();
-            withDeviceVoice();
+            withDeviceVoice("chunk_watchdog");
           }
         } else {
           stopSpeech();
-          next();
+          next("device_watchdog");
         }
       }, Math.min(75000, speakingBudgetMs(chunk.text.length) * 2.5 + allowance)));
     }
@@ -2246,7 +2441,7 @@
       }
       stopServerVoice();
       stopSpeech();
-      finish();
+      finish("reading_ceiling");
     }, Math.max(INTRO_MIN_CEILING_MS, speakingBudgetMs(total) * 3 + 20000)));
 
     // Whatever was talking is superseded, in either engine. This path is rare — nothing should be
@@ -2275,8 +2470,8 @@
   }
 
   /** The chain's own introduction: read `text` aloud, then call `onDone`. */
-  function speakIntro(text, onDone) {
-    return speakChunks(chunkIntro(text), onDone);
+  function speakIntro(text, onDone, diagnostic) {
+    return speakChunks(chunkIntro(text), onDone, diagnostic);
   }
 
   // What is said when a timer starts: its name and length, and then — slowly — the introduction
@@ -3123,17 +3318,28 @@
     syncItemStates();
   }
 
-  function beginChain() {
+  function beginChain(diagnostic, reason) {
     run.index = 0;
     run.cued = false;
     run.status = "running";
     run.endsAt = Date.now() + chain[0].seconds * 1000;
     startTicking();
     acquireWakeLock();
+    emitIntroDiagnostic(diagnostic, "chain_started", {
+      reason: reason || "intro_complete",
+      timerIndex: 0,
+    });
     // Spoken from inside the Start click when there is no introduction, which is what unlocks
     // speech on a phone; every later announcement in the chain then comes from a timer with no
     // gesture behind it. After an introduction, speech is already unlocked.
     announceStart(0);
+    emitIntroDiagnostic(diagnostic, "first_timer_dispatched", {
+      timerIndex: 0,
+      engine: serverVoiceReady() ? "azure" : (speechSynth() ? "device" : "none"),
+    });
+    if (activeIntroDiagnostic === diagnostic) {
+      activeIntroDiagnostic = null;
+    }
     // A first timer shorter than the lead time is already inside its own closing window, and
     // waiting for the next repaint to notice would put the sound up to 200 ms late.
     maybeCue();
@@ -3146,9 +3352,11 @@
     ensureAudio();
     if (run.status === "intro") {
       // Skip: stop reading and start the chain now. The introduction is a courtesy, never a gate.
-      stopIntro();
+      const diagnostic = activeIntroDiagnostic;
+      emitIntroDiagnostic(diagnostic, "user_skip", { reason: "user_skip" });
+      stopIntro("user_skip");
       note(introNote, "", false);
-      beginChain();
+      beginChain(diagnostic, "user_skip");
     } else if (run.status === "running") {
       run.remainingMs = remainingMs();
       run.status = "paused";
@@ -3181,27 +3389,42 @@
       run.endsAt = 0;
       run.serial += 1;
       const serial = run.serial;
+      const diagnostic = intro ? newIntroDiagnostic() : null;
+      activeIntroDiagnostic = diagnostic;
       // Set before speaking, never after: the callback refuses to start a chain the user has since
       // skipped, reset or replaced by testing both state and identity.
       run.status = "intro";
+      emitIntroDiagnostic(diagnostic, "run_start", {
+        chars: intro.length,
+        serverReady: serverVoiceReady(),
+        synthReady: !!speechSynth(),
+      });
       const reading = intro
-        ? speakIntro(intro, function () {
-            if (run.status !== "intro" || run.serial !== serial) {
+        ? speakIntro(intro, function (reason) {
+            const serialMatch = run.serial === serial;
+            emitIntroDiagnostic(diagnostic, "intro_callback", {
+              reason: (run.status === "intro" && serialMatch) ? (reason || "intro_complete") : "stale_callback",
+              serialMatch: serialMatch,
+            });
+            if (run.status !== "intro" || !serialMatch) {
               return;
             }
             note(introNote, "", false);
-            beginChain();
+            beginChain(diagnostic, "intro_complete");
             renderRun();
             syncItemStates();
             renderList();
-          })
+          }, diagnostic)
         : false;
       if (reading) {
         acquireWakeLock();
         note(introNote, t("intro.reading"), false);
       } else {
+        emitIntroDiagnostic(diagnostic, "intro_not_started", {
+          reason: (!speechSynth() && !serverVoiceReady()) ? "no_engine" : "server_unavailable",
+        });
         note(introNote, (intro && !speechSynth() && !serverVoiceReady()) ? t("intro.unavailable") : "", false);
-        beginChain();
+        beginChain(diagnostic, "no_engine");
       }
     }
     renderRun();
@@ -3211,7 +3434,12 @@
 
   function resetRun() {
     stopTicking();
-    stopIntro();
+    const diagnostic = activeIntroDiagnostic;
+    emitIntroDiagnostic(diagnostic, "run_reset", { reason: "reset" });
+    stopIntro("reset");
+    if (activeIntroDiagnostic === diagnostic) {
+      activeIntroDiagnostic = null;
+    }
     stopSound();
     releaseWakeLock();
     run.serial += 1;

@@ -46,6 +46,7 @@ CATALOGUE: dict[str, dict[str, tuple[str, str]]] = {
         "chain_shared": ("Chain shared", ""),
         "explore_viewed": ("Explore browsed", ""),
         "voice_generated": ("Spoken cue generated", ""),
+        "intro_trace": ("Installed introduction diagnostic", "ms"),
     },
     "fate_reader": {
         "chart_cast": ("Chart cast", ""),

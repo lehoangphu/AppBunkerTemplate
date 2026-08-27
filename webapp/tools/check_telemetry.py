@@ -19,6 +19,7 @@ The database is stubbed, so this runs anywhere with no network.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -91,6 +92,11 @@ def main() -> int:
         "an uncatalogued event still gets a readable label",
         catalogue.label_for("bookreader", "some_new_thing") == "Some new thing",
         "a missing label must never hide a real signal",
+    )
+    check(
+        "the Timer introduction trace is declared as elapsed milliseconds",
+        catalogue.unit_for("timer", "intro_trace") == "ms"
+        and "intro_trace" in declared.get("timer", []),
     )
 
     # --- Identity is one-way --------------------------------------------------------------
@@ -247,6 +253,55 @@ def main() -> int:
             any(r["event"] == "explore_viewed" for r in recorded),
             str([r["event"] for r in recorded]),
         )
+
+        captured.clear()
+        diagnostic = {
+            "trace": "0123456789abcdef0123456789abcdef",
+            "stage": "chain_started",
+            "seq": 9,
+            "elapsedMs": 3210,
+            "runtime": "pwa",
+            "asset": "0123456789ab",
+            "runStatus": "running",
+            "runSerial": 2,
+            "timerIndex": 0,
+            "contextState": "suspended",
+            "text": "must not be stored",
+        }
+        with client.session_transaction() as signed_in:
+            signed_in["user"] = {
+                "sub": "timer-diagnostic-owner",
+                "email": "owner@example.invalid",
+            }
+        response = client.post("/timer/api/intro-diagnostics", json=diagnostic)
+        telemetry.flush(timeout=2.0)
+        recorded = [row for batch in captured for row in batch]
+        row = next((item for item in recorded if item["event"] == "intro_trace"), {})
+        check("a valid installed-intro trace point is accepted", response.status_code == 204)
+        check("the trace stores elapsed milliseconds", row.get("value") == 3210, str(row))
+        check("the trace cannot be linked to a signed-in person", row.get("user_key") is None)
+        check("the trace stores state shape but never extra content",
+              '"stage":"chain_started"' in (row.get("meta") or "")
+              and "must not be stored" not in (row.get("meta") or ""))
+
+        captured.clear()
+        diagnostic["stage"] = "invented_stage"
+        response = client.post("/timer/api/intro-diagnostics", json=diagnostic)
+        telemetry.flush(timeout=2.0)
+        check("an unknown diagnostic stage is refused",
+              response.status_code == 400 and not captured, str(response.status_code))
+
+        oversized = json.dumps({**diagnostic, "stage": "chain_started", "padding": "x" * 5000})
+        response = client.open(
+            "/timer/api/intro-diagnostics",
+            method="POST",
+            data=oversized,
+            content_type="application/json",
+            environ_overrides={"CONTENT_LENGTH": "", "wsgi.input_terminated": True},
+        )
+        telemetry.flush(timeout=2.0)
+        check("a chunked body cannot bypass the diagnostic size limit",
+              response.status_code == 400 and not captured, str(response.status_code))
     finally:
         telemetry._write = real_write
         # Anything still queued from driving those routes is discarded rather than written, for the
