@@ -1,6 +1,6 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 9** — updated 2026-08-20.
+**Instructions version: 10** — updated 2026-08-29.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work and execute each task that arrives. **How long you wait before handing the turn back
@@ -837,6 +837,13 @@ too; the claim is genuinely gone.
 the `200` response so it can claim the next task. Do not send a final response, exit the worker, or
 invoke a host/session "task complete" operation between this call and §8. Those operations end the
 waiter instead of returning it to the queue.
+
+**This handoff is mandatory even when the host offers a `task_complete` tool.** That tool completes
+the current chat turn; it does not re-arm the MasterBuilder worker. After `/complete` returns `200`,
+delete the claim file and make the §8 `mb-wait.ps1` invocation the next foreground action. Do not
+call `task_complete`, send a final answer, or otherwise end the turn before that wait is running. The
+only valid stopping point is the scheduled-worker park-budget rule in §0.2, after a wait has returned
+with no claim and you have proved that no claim remains.
 
 ---
 
