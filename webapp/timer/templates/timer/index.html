@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 
-{% block title %}Timer — Prototype{% endblock %}
+{% block title %}Meditation Timers — Prototype{% endblock %}
 
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('timer.static', filename='css/timer.css', v=timer_asset_version) }}" />
+<link rel="icon" sizes="32x32" href="{{ url_for('timer.static', filename='icons/favicon-32.png') }}" />
+<link rel="icon" sizes="16x16" href="{{ url_for('timer.static', filename='icons/favicon-16.png') }}" />
 {% endblock %}
 
 {% block content %}
@@ -16,7 +18,7 @@
   </div>
 
   <section class="hero hero-sub">
-    <h1>Timer</h1>
+    <h1>Meditation Timers</h1>
     <p class="lede" data-i18n="lede">Xâu nhiều hẹn giờ lại với nhau và chạy liên tiếp — hết cái này tự
       sang cái kế tiếp.</p>
   </section>
