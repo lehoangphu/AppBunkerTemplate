@@ -451,6 +451,7 @@
   let seq = 0;
   let chain = [];
   let introTranslations = {};
+  let translationRevision = 0;
   let introRevision = 0;
   let capabilities = { persists: false, signIn: false, signedIn: false };
   let autoSaveTimer = 0;
@@ -530,6 +531,66 @@
     return t("step.default", { n: index + 1 });
   }
 
+  function cleanStepTranslations(raw) {
+    const result = {};
+    if (!raw || typeof raw !== "object") return result;
+    ["label", "intro"].forEach(function (field) {
+      if (!raw[field] || typeof raw[field] !== "object") return;
+      result[field] = {};
+      ["vi", "en"].forEach(function (key) {
+        if (typeof raw[field][key] === "string" && raw[field][key].trim()) {
+          result[field][key] = raw[field][key].trim();
+        }
+      });
+      if (!Object.keys(result[field]).length) delete result[field];
+    });
+    return result;
+  }
+
+  function rememberStepLanguage(step, language) {
+    step.translations = cleanStepTranslations(step.translations);
+    step.translations.label = step.translations.label || {};
+    step.translations.intro = step.translations.intro || {};
+    if (step.label.trim()) step.translations.label[language] = step.label.trim();
+    else delete step.translations.label[language];
+    if (step.intro.trim()) step.translations.intro[language] = step.intro.trim();
+    else delete step.translations.intro[language];
+  }
+
+  async function translateStepField(step, field, target, sourceLang, source, revision) {
+    if (!source || target === sourceLang) return;
+    const cached = step.translations && step.translations[field] && step.translations[field][target];
+    if (cached) {
+      if (revision !== translationRevision) return;
+      step[field] = cached;
+      return;
+    }
+    const res = await getJson(BASE + "/api/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify({ text: source, source: sourceLang, target: target }),
+    });
+    if (!res.ok || !res.body || typeof res.body.text !== "string" || !res.body.text.trim()
+        || revision !== translationRevision) return;
+    step.translations = cleanStepTranslations(step.translations);
+    step.translations[field] = step.translations[field] || {};
+    step.translations[field][target] = res.body.text.trim();
+    step[field] = res.body.text.trim();
+    persistChain();
+  }
+
+  async function translateStepsFor(target, sourceLang, revision) {
+    const work = [];
+    chain.forEach(function (step) {
+      rememberStepLanguage(step, sourceLang);
+      ["label", "intro"].forEach(function (field) {
+        work.push(translateStepField(step, field, target, sourceLang, step[field], revision));
+      });
+    });
+    await Promise.all(work);
+    if (revision === translationRevision && lang === target) renderList();
+  }
+
   // --- Persistence of the working chain --------------------------------------
   // The chain being edited is kept in localStorage, so closing the tab mid-build (or a phone
   // reclaiming the page while the screen is off) does not throw the layout away. It is separate
@@ -537,7 +598,10 @@
   function persistChain() {
     try {
       window.localStorage.setItem(CHAIN_KEY, JSON.stringify(chain.map(function (step) {
-        return { label: step.label, seconds: step.seconds, intro: step.intro, sound: step.sound };
+        return {
+          label: step.label, seconds: step.seconds, intro: step.intro, sound: step.sound,
+          translations: step.translations,
+        };
       })));
     } catch (_e) {
       /* storage full or unavailable: the chain simply is not restored next time */
@@ -604,12 +668,14 @@
           // answers the temple bell for it — which is exactly what those chains used to do.
           sound: soundId(step.sound),
           seconds: clampSeconds(Number(step.seconds)),
+          translations: cleanStepTranslations(step.translations),
         };
       }).filter(function (step) { return step.seconds > 0; });
       return chain.length > 0;
     } catch (_e) {
       return false;
     }
+
   }
 
   // The introduction is kept beside the chain for the same reason: it is part of what the user
@@ -2964,6 +3030,8 @@
       label.readOnly = isReadOnly();
       label.addEventListener("input", function () {
         step.label = label.value;
+        rememberStepLanguage(step, lang);
+        delete step.translations.label[lang === "vi" ? "en" : "vi"];
         persistChain();
         scheduleAutoSave();
         if (run.index === index) {
@@ -3040,6 +3108,8 @@
       introBox.readOnly = isReadOnly();
       introBox.addEventListener("input", function () {
         step.intro = introBox.value;
+        rememberStepLanguage(step, lang);
+        delete step.translations.intro[lang === "vi" ? "en" : "vi"];
         persistChain();
         prefetchEditedVoice(step.intro);
         scheduleAutoSave();
@@ -3554,6 +3624,7 @@
       intro: intro || "",
       sound: soundId(sound),
       seconds: clampSeconds(seconds === undefined ? 60 : seconds),
+      translations: {},
     };
     chain.push(step);
     resetRun();
@@ -3571,6 +3642,7 @@
         intro: typeof step.intro === "string" ? step.intro : "",
         sound: soundId(step.sound),
         seconds: clampSeconds(Number(step.seconds)),
+        translations: cleanStepTranslations(step.translations),
       };
     }).filter(function (step) { return step.seconds > 0; });
     // Loading replaces the whole chain, and the introduction is part of it — a built-in chain has
@@ -4232,6 +4304,7 @@
         return {
           label: step.label || defaultLabel(index),
           intro: step.intro || "",
+          translations: cleanStepTranslations(step.translations),
           sound: stepSound(step),
           seconds: step.seconds,
         };
@@ -4324,6 +4397,8 @@
       persistIntroTranslations();
     }
     lang = next;
+    translationRevision += 1;
+    const currentTranslationRevision = translationRevision;
     try { window.localStorage.setItem(LANG_KEY, lang); } catch (_e) { /* ignore */ }
     applyStaticI18n();
     if (introTranslations[next]) {
@@ -4335,6 +4410,7 @@
     // The chain and the two lists are built in JS, so they do not follow `data-i18n` and must be
     // redrawn.
     renderList();
+    translateStepsFor(next, previous, currentTranslationRevision);
     // Before the run head: it shows the closing line when a chain has finished, so the box has to be
     // in the new language before the head is drawn from it.
     refreshClosingDefault();

@@ -1,4 +1,4 @@
-"""Lazy chain-introduction translation through the configured Luna deployment."""
+"""Lazy Vietnamese/English text translation through the configured Luna deployment."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ def translate(text: str, source: str, target: str) -> str:
     if source not in ("vi", "en") or target not in ("vi", "en") or source == target:
         raise ValueError("Unsupported translation language.")
     instructions = (
-        f"Translate the user's introduction from {source} to {target}. "
+        f"Translate the user's timer text from {source} to {target}. "
         "Return only the translation, preserving meaning, tone, paragraph breaks, and punctuation. "
         "Do not explain or add quotation marks."
     )

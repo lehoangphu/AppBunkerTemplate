@@ -116,6 +116,7 @@ def register_api(bp) -> None:
         )
 
     @bp.route("/api/translate-intro", methods=["POST"])
+    @bp.route("/api/translate", methods=["POST"])
     def translate_intro():
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -126,7 +127,7 @@ def register_api(bp) -> None:
         if not text or not isinstance(source, str) or not isinstance(target, str):
             return _error("invalid_request", "Text, source, and target are required.", 400)
         if store.over_absolute_limit(text):
-            return _error("invalid_request", "The introduction is too long to translate.", 400)
+            return _error("invalid_request", "The text is too long to translate.", 400)
         try:
             result = translate.translate(text, source, target)
         except ValueError as exc:

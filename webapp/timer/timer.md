@@ -46,7 +46,7 @@ webapp/timer/
   __init__.py                 blueprint, API registration, and the content hash for shell assets
   api.py                      the JSON endpoints and the capability flags
   diagnostics.py              validates content-free installed-introduction trace points
-  translate.py                lazy Vietnamese/English introduction translation through Luna
+  translate.py                lazy Vietnamese/English text translation through Luna
   voice.py                    Azure AI Speech: SSML, the voices, the retry and the in-process cache
   share.py                    the share link for a chain, and that link as a QR code
   schema.py                   the three tables, created lazily
@@ -111,7 +111,9 @@ the whole run, and the server stores chains explicitly saved by the user or auto
 an edit. That is also what makes the two capabilities degrade cleanly — with no database and no
 sign-in the app still runs timers perfectly.
 
-**A chain is a flat list of steps**, `{label, seconds, intro, sound}`. Interval training (Tabata,
+**A chain is a flat list of steps**, `{label, seconds, intro, sound, translations}`. `translations`
+holds optional per-field Vietnamese/English values so switching language does not overwrite the
+author's text; the series name is separate and is never translated. Interval training (Tabata,
 HIIT, Pomodoro) is built as that flat list rather than modelled as a loop, because the flat list is
 exactly what the user edits and reorders on screen; a loop would be a second concept to explain and
 to render.
@@ -957,8 +959,9 @@ or from the reading's completion callback, so there is only one path to get wron
 `localStorage["timer-intro"]`, beside the working chain, so it is not retyped after a reload. The
 per-language cache in `localStorage["timer-intro-translations"]` stores Vietnamese and English text.
 Switching language uses a cached translation when present; otherwise it lazily calls
-`POST /timer/api/translate-intro`. Editing the source language replaces that entry and invalidates
-the opposite-language entry. Translation failure leaves the source text visible and the timer usable.
+`POST /timer/api/translate` for every timer label and instruction. Editing the source language
+replaces that entry and invalidates the opposite-language entry. Translation failure leaves the source
+text visible and the timer usable.
 
 The introduction and cache are also **part of a saved chain** (`intro` and `introTranslations` on
 `timer_chains`): a warm-up routine and a meditation want different words said before them, so the
@@ -1136,7 +1139,8 @@ All under `/timer`. Everything returns JSON except the page itself.
 | `GET` | `/timer/config` | Capabilities and the editor's ceilings. |
 | `GET` | `/timer/api/tts` | One spoken line as MP3, in the interface language. |
 | `POST` | `/timer/api/intro-diagnostics` | One validated, content-free point in an installed introduction trace. |
-| `POST` | `/timer/api/translate-intro` | Translate one introduction between `vi` and `en`, server-side and lazily. |
+| `POST` | `/timer/api/translate-intro` | Backward-compatible alias for one text translation. |
+| `POST` | `/timer/api/translate` | Translate one chain or timer text between `vi` and `en`, server-side and lazily. |
 | `GET` | `/timer/api/chains` | **Yours** — the signed-in user's saved chains, newest first. |
 | `GET` | `/timer/api/chains/explore` | **Explore** — every chain in the system, newest or most-used first (`?sort=`). |
 | `GET` | `/timer/api/chains/<chain_id>` | One chain by id — what a shared link resolves. No sign-in. |
@@ -1163,7 +1167,7 @@ All under `/timer`. Everything returns JSON except the page itself.
   "maxClosingParts": 8,       // how many such lines one may carry
   "maxClosingText": 500,      // …and how long the closing words box may be
   "voice": true,              // a Speech resource is configured — the page uses the Azure voice
-  "translation": true,        // Luna is configured for lazy introduction translation
+  "translation": true,        // Luna is configured for lazy text translation
   "voiceMaxChars": 600,       // the ceiling /timer/api/tts enforces
   "voiceOptions": {           // fixed choices for the language selector
     "vi": [{"id": "vi-VN-HoaiMyNeural", "label": {"vi": "Hoài My (nữ)", "en": "Hoài My (female)"}},
@@ -1201,13 +1205,14 @@ interface language. The editor is one text box now and never sends them, but the
 them and still stores them for every chain saved before that change, so the list stays: it is what a
 client needs to word an old ending. See [The closing words](#the-closing-words).
 
-### `POST /timer/api/translate-intro`
+### `POST /timer/api/translate`
 
 Accepts `{ "text": "...", "source": "vi|en", "target": "vi|en" }` and returns
 `200 { "text": "...", "source": "...", "target": "..." }`. Only the two supported languages and
 different source/target pairs are accepted. Empty, over-limit, malformed, or unsupported input
 returns `400`; an unconfigured or failed Luna request returns `503`. The browser calls this only on
-a language switch when the opposite-language cache is missing.
+a language switch when the opposite-language cache is missing. `/timer/api/translate-intro` is an
+identical backward-compatible alias.
 
 ### `GET /timer/api/tts`
 

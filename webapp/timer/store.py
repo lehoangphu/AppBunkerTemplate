@@ -190,6 +190,20 @@ def clean_steps(raw) -> list[dict]:
             continue
         if seconds <= 0:
             continue
+        translations = {}
+        raw_translations = item.get("translations")
+        if isinstance(raw_translations, dict):
+            for field, limit in (("label", MAX_LABEL), ("intro", None)):
+                values = raw_translations.get(field)
+                if not isinstance(values, dict):
+                    continue
+                cleaned = {
+                    language: _clean_text(value, limit)
+                    for language, value in values.items()
+                    if language in ("vi", "en") and isinstance(value, str) and value.strip()
+                }
+                if cleaned:
+                    translations[field] = cleaned
         steps.append({
             "label": _clean_text(item.get("label", ""), MAX_LABEL),
             # Not capped: a timer's introduction is the user's own words. `create_chain` refuses a
@@ -197,6 +211,7 @@ def clean_steps(raw) -> list[dict]:
             "intro": _clean_text(item.get("intro", ""), None),
             "sound": clean_sound(item.get("sound")),
             "seconds": min(seconds, MAX_SECONDS),
+            "translations": translations,
         })
     return steps
 
