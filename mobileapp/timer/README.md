@@ -1,4 +1,4 @@
-# Timer — iOS
+# Meditation Timers — iOS
 
 A thin native shell around the deployed [Timer](../../webapp/timer) web app, with the native glue a
 browser cannot provide: **Google Sign-In into the site's shared session**, and a **screen that stays
