@@ -59,6 +59,11 @@ targets:
         GIDClientID: $(GOOGLE_IOS_CLIENT_ID)
         GIDServerClientID: $(GOOGLE_WEB_CLIENT_ID)
         TimerBaseURL: $(TIMER_BASE_URL)
+    entitlements:
+      path: Timer/Timer.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(CFBundleIdentifier)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.appbunker.timer

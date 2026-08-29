@@ -72,7 +72,10 @@ open Timer.xcodeproj
 ```
 
 Xcode resolves the GoogleSignIn package on first open. Select a development team under
-Signing & Capabilities, then run.
+Signing & Capabilities, then run. The target includes the **Keychain Sharing** entitlement required by
+GoogleSignIn to persist its credential. If a previous unsigned build reported `Could not sign in.
+keychain error`, delete the app from the simulator (or erase that simulator) and run a normally signed
+build from Xcode; do not use `CODE_SIGNING_ALLOWED=NO`.
 
 > Without XcodeGen you can create an empty iOS App target in Xcode, add the `Timer/` sources, add
 > GoogleSignIn via File → Add Package Dependencies, and copy the `info.properties` block from

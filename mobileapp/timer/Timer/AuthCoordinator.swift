@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import GoogleSignIn
+import OSLog
 
 /// Native Google Sign-In, stitched into the site's existing shared Flask session.
 ///
@@ -30,6 +31,7 @@ import GoogleSignIn
 /// without making it any safer than it already is.
 final class AuthCoordinator {
 
+    private static let logger = Logger(subsystem: "org.appbunker.timer", category: "authentication")
     private unowned let webView: WKWebView
     private unowned let presenter: UIViewController
 
@@ -54,7 +56,11 @@ final class AuthCoordinator {
             if let error {
                 // A cancellation is a choice, not a fault — say nothing.
                 if !Self.isCancellation(error) {
-                    self.report("Could not sign in.", detail: error.localizedDescription)
+                    let nsError = error as NSError
+                    Self.logger.error(
+                        "Google sign-in failed: domain=\(nsError.domain, privacy: .public) code=\(nsError.code)"
+                    )
+                    self.report("Could not sign in.", detail: Self.errorDetail(error))
                 }
                 return
             }
@@ -81,7 +87,15 @@ final class AuthCoordinator {
         guard AppConfig.isSignInConfigured else { return }
         guard GIDSignIn.sharedInstance.hasPreviousSignIn() else { return }
         GIDSignIn.sharedInstance.restorePreviousSignIn { [weak self] user, error in
-            guard let self, error == nil, let user else { return }
+            guard let self, error == nil, let user else {
+                if let error {
+                    let nsError = error as NSError
+                    Self.logger.error(
+                        "Google restore failed: domain=\(nsError.domain, privacy: .public) code=\(nsError.code)"
+                    )
+                }
+                return
+            }
             // No `next`: the page the user is on stays put. This only refreshes the cookie.
             self.handOff(user: user, next: nil, announceFailure: false)
         }
@@ -218,5 +232,10 @@ final class AuthCoordinator {
         )
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         presenter.present(alert, animated: true)
+    }
+
+    private static func errorDetail(_ error: Error) -> String {
+        let nsError = error as NSError
+        return "\(error.localizedDescription) (\(nsError.domain) \(nsError.code))"
     }
 }

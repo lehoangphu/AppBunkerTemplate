@@ -3,6 +3,7 @@
 *.xcodeproj/
 *.xcworkspace/
 xcuserdata/
+Timer/Info.plist
 DerivedData/
 build/
 .build/
