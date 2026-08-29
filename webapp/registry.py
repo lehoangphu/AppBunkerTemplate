@@ -136,14 +136,14 @@ SUB_APPS: list[SubApp] = [
         owner="vy@doventures.vc",
     ),
     SubApp(
-        name="Timer",
+        name="Meditation Timers",
         description=(
             "Xâu nhiều hẹn giờ lại thành một chuỗi chạy liên tiếp — chỉnh bằng ngón tay, lưu lại "
             "theo mục đích như yoga hay ngồi thiền, rồi mở lại bất cứ lúc nào."
         ),
         url="/timer",
         tag="In development",
-        short_name="Timer",
+        short_name="Meditation Timers",
         theme_color="#0e7490",
         owner="lequocan2001@gmail.com",
     ),
