@@ -78,6 +78,27 @@ a {
   flex-direction: column;
 }
 
+.site-footer {
+  padding: 1rem 1.5rem calc(1rem + var(--safe-bottom));
+  text-align: center;
+  font-size: 0.875rem;
+}
+
+.site-footer a {
+  color: var(--muted);
+}
+
+.privacy-page {
+  width: min(100% - 2rem, var(--measure));
+  margin: 0 auto;
+  flex: 1;
+}
+
+.privacy-copy {
+  max-width: 42rem;
+  margin: 0 auto 3rem;
+}
+
 /* Masthead ---------------------------------------------------------------- */
 
 .masthead {
@@ -539,3 +560,4 @@ body.is-app .masthead-open {
     display: none;
   }
 }
+:root {

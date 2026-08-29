@@ -37,6 +37,9 @@
       <div class="auth-fixed">{% include "_auth.html" %}</div>
       {% endblock %}
       {% block content %}{% endblock %}
+      <footer class="site-footer">
+        <a href="{{ url_for('privacy') }}">Privacy policy</a>
+      </footer>
     </div>
     {% block scripts %}{% endblock %}
     <script>
