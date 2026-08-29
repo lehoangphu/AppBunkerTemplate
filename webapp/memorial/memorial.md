@@ -186,6 +186,13 @@ fires `ended`, so the whole sequence above would simply never run.
   background tab would return to a photograph nobody chose.
 - `prefers-reduced-motion` drops the drift and shortens the fade.
 
+### 4.4 Edge-to-edge responsive stage
+
+The slideshow stage is viewport-width rather than constrained by the app's reading measure. It uses a
+height of `min(68vh, 66.6667vw)`, which keeps a useful landscape height while preserving a 3:2
+maximum in portrait. Each photograph remains `object-fit: contain`, so portrait, square and
+landscape originals are all shown without cropping as the viewport changes orientation.
+
 ---
 
 ## 5. The reading — what the slideshow starts with

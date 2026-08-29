@@ -227,11 +227,12 @@
 
 .mm-stage {
   position: relative;
+  width: 100vw;
+  margin-left: calc(50% - 50vw);
   border-radius: 12px;
   overflow: hidden;
   background: var(--mm-stage);
-  aspect-ratio: 3 / 2;
-  max-height: 68vh;
+  height: min(68vh, 66.6667vw);
 }
 .mm-slides {
   position: absolute;
@@ -732,7 +733,6 @@
     gap: 0;
   }
   .mm-stage {
-    aspect-ratio: 4 / 3;
     border-radius: 8px;
   }
   .mm-token-label {
