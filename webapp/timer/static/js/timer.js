@@ -634,50 +634,50 @@
     } catch (_e) {
       /* storage full or unavailable: the intro simply is not restored next time */
     }
+  }
 
-    function persistIntroTranslations() {
-      try {
-        window.localStorage.setItem(INTRO_TRANSLATIONS_KEY, JSON.stringify(introTranslations));
-      } catch (_e) {
-        /* storage full or unavailable: translations are regenerated when needed */
-      }
+  function persistIntroTranslations() {
+    try {
+      window.localStorage.setItem(INTRO_TRANSLATIONS_KEY, JSON.stringify(introTranslations));
+    } catch (_e) {
+      /* storage full or unavailable: translations are regenerated when needed */
     }
+  }
 
-    function setIntroTranslations(raw) {
-      introTranslations = {};
-      if (raw && typeof raw === "object") {
-        ["vi", "en"].forEach(function (key) {
-          if (typeof raw[key] === "string" && raw[key].trim()) {
-            introTranslations[key] = raw[key].trim();
-          }
-        });
-      }
-      persistIntroTranslations();
-    }
-
-    async function translateIntroFor(target, sourceLang, source) {
-      if (!source || target === sourceLang || introTranslations[target]) {
-        if (introTranslations[target]) setIntro(introTranslations[target]);
-        return;
-      }
-      const requestRevision = introRevision;
-      const res = await getJson(BASE + "/api/translate-intro", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({ text: source, source: sourceLang, target: target }),
+  function setIntroTranslations(raw) {
+    introTranslations = {};
+    if (raw && typeof raw === "object") {
+      ["vi", "en"].forEach(function (key) {
+        if (typeof raw[key] === "string" && raw[key].trim()) {
+          introTranslations[key] = raw[key].trim();
+        }
       });
-      if (!res.ok || !res.body || typeof res.body.text !== "string" || !res.body.text.trim()) {
-        return;
-      }
-      introTranslations[target] = res.body.text.trim();
-      persistIntroTranslations();
-      if (introRevision !== requestRevision) {
-        return;
-      }
-      if (lang === target) {
-        setIntro(introTranslations[target]);
-        scheduleAutoSave();
-      }
+    }
+    persistIntroTranslations();
+  }
+
+  async function translateIntroFor(target, sourceLang, source) {
+    if (!source || target === sourceLang || introTranslations[target]) {
+      if (introTranslations[target]) setIntro(introTranslations[target]);
+      return;
+    }
+    const requestRevision = introRevision;
+    const res = await getJson(BASE + "/api/translate-intro", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify({ text: source, source: sourceLang, target: target }),
+    });
+    if (!res.ok || !res.body || typeof res.body.text !== "string" || !res.body.text.trim()) {
+      return;
+    }
+    introTranslations[target] = res.body.text.trim();
+    persistIntroTranslations();
+    if (introRevision !== requestRevision) {
+      return;
+    }
+    if (lang === target) {
+      setIntro(introTranslations[target]);
+      scheduleAutoSave();
     }
   }
 
