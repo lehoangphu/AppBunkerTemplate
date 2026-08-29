@@ -2,8 +2,8 @@ param(
   [Parameter(Mandatory)][string]$AgentId,
   [Parameter(Mandatory)][string]$Name,
   [Parameter(Mandatory)][string]$Model,
-  [int]$DocVersion = 9,
-  [int]$MaxSeconds = 3000,
+  [int]$DocVersion = 12,
+  [int]$MaxSeconds = 900,
   [string]$ClaimDir = ".",
   [string]$EnvFile = ".env",
   [string]$Base = "https://appbunker.org/masterbuilder",
@@ -97,6 +97,7 @@ while ($true) {
   }
   $r = $json | ConvertFrom-Json
   if ($r.warning) { Write-Host "[wait] WARNING: $($r.warning)" }
+  Test-DocVersion ([int]$r.agentDocVersion)
 
   if ($r.task) {
     $r | Add-Member -NotePropertyName claimFile -NotePropertyValue $claimFile -Force
@@ -104,7 +105,6 @@ while ($true) {
     Emit $r
   }
 
-  Test-DocVersion ([int]$r.agentDocVersion)
   if (((Get-Date) - $lastVersionCheck).TotalSeconds -ge 3600) {
     $lastVersionCheck = Get-Date
     try {

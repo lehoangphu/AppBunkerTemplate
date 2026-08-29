@@ -1,6 +1,6 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 11** — updated 2026-08-29.
+**Instructions version: 12** — updated 2026-08-29.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work and execute each task that arrives. **How long you wait before handing the turn back
@@ -866,7 +866,7 @@ Run `mb-wait.ps1` again **as the immediate next foreground action**. Do not wait
 message or start a timer first:
 
 ```powershell
-pwsh -File mb-wait.ps1 -AgentId <agentId> -Name "<name>" -Model "<model>" -DocVersion <n>
+pwsh -File mb-wait.ps1 -AgentId <agentId> -Name "<name>" -Model "<model>" -DocVersion <n> -ScheduledWorker
 ```
 
 The wait command intentionally exits when it claims a task so the CLI can hand that task to you.
@@ -880,6 +880,13 @@ you do not act on is exactly the offline state the budget was added to prevent.
 If the host has a separate operation that marks the chat/session complete and terminates the current
 turn, do not use it as the queue completion signal. The queue completion signal is only the HTTP
 `POST /api/tasks/{taskId}/complete`; the worker lifecycle continues through this wait command.
+
+If the host cannot keep the current turn alive long enough to launch the next wait, the scheduler must
+start a fresh worker run immediately. That run must use the same registered `agentId` and let
+`mb-wait.ps1` recover any claim file before claiming new work. A queue response with
+`stalled: true` (or `claimable > 0` and `waiting: 0`) is an actionable outage: launch a replacement
+waiter rather than waiting for the 30-minute stale lease. A final response or host completion
+operation is never a substitute for that replacement.
 
 **In interactive mode there is no session deadline and no maximum number of tasks. You stop when the
 human stops you.** In **scheduled-worker** mode you stop when your park budget is spent (§0.2) — and
