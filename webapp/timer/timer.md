@@ -46,6 +46,7 @@ webapp/timer/
   __init__.py                 blueprint, API registration, and the content hash for shell assets
   api.py                      the JSON endpoints and the capability flags
   diagnostics.py              validates content-free installed-introduction trace points
+  translate.py                lazy Vietnamese/English introduction translation through Luna
   voice.py                    Azure AI Speech: SSML, the voices, the retry and the in-process cache
   share.py                    the share link for a chain, and that link as a QR code
   schema.py                   the three tables, created lazily
@@ -953,11 +954,16 @@ or from the reading's completion callback, so there is only one path to get wron
 
 #### Where it is stored
 
-`localStorage["timer-intro"]`, beside the working chain, so it is not retyped after a reload. It is
-also **part of a saved chain** (`intro` on `timer_chains`): a warm-up routine and a meditation want
-different words said before them, so the introduction belongs to the chain rather than to the user.
-Loading a chain from Yours or Explore replaces the introduction along with the steps — a chain saved
-without one clears it.
+`localStorage["timer-intro"]`, beside the working chain, so it is not retyped after a reload. The
+per-language cache in `localStorage["timer-intro-translations"]` stores Vietnamese and English text.
+Switching language uses a cached translation when present; otherwise it lazily calls
+`POST /timer/api/translate-intro`. Editing the source language replaces that entry and invalidates
+the opposite-language entry. Translation failure leaves the source text visible and the timer usable.
+
+The introduction and cache are also **part of a saved chain** (`intro` and `introTranslations` on
+`timer_chains`): a warm-up routine and a meditation want different words said before them, so the
+introduction belongs to the chain rather than to the user. Loading a chain replaces both with the
+steps; a chain saved without one clears them.
 
 If the browser can reach neither Azure nor a `speechSynthesis` engine, the chain starts immediately
 and the page says why (*"Trình duyệt này không đọc được văn bản, nên chuỗi sẽ chạy ngay."*). A
@@ -1130,6 +1136,7 @@ All under `/timer`. Everything returns JSON except the page itself.
 | `GET` | `/timer/config` | Capabilities and the editor's ceilings. |
 | `GET` | `/timer/api/tts` | One spoken line as MP3, in the interface language. |
 | `POST` | `/timer/api/intro-diagnostics` | One validated, content-free point in an installed introduction trace. |
+| `POST` | `/timer/api/translate-intro` | Translate one introduction between `vi` and `en`, server-side and lazily. |
 | `GET` | `/timer/api/chains` | **Yours** — the signed-in user's saved chains, newest first. |
 | `GET` | `/timer/api/chains/explore` | **Explore** — every chain in the system, newest or most-used first (`?sort=`). |
 | `GET` | `/timer/api/chains/<chain_id>` | One chain by id — what a shared link resolves. No sign-in. |
@@ -1156,6 +1163,7 @@ All under `/timer`. Everything returns JSON except the page itself.
   "maxClosingParts": 8,       // how many such lines one may carry
   "maxClosingText": 500,      // …and how long the closing words box may be
   "voice": true,              // a Speech resource is configured — the page uses the Azure voice
+  "translation": true,        // Luna is configured for lazy introduction translation
   "voiceMaxChars": 600,       // the ceiling /timer/api/tts enforces
   "voiceOptions": {           // fixed choices for the language selector
     "vi": [{"id": "vi-VN-HoaiMyNeural", "label": {"vi": "Hoài My (nữ)", "en": "Hoài My (female)"}},
@@ -1192,6 +1200,14 @@ unchanged.
 interface language. The editor is one text box now and never sends them, but the server still accepts
 them and still stores them for every chain saved before that change, so the list stays: it is what a
 client needs to word an old ending. See [The closing words](#the-closing-words).
+
+### `POST /timer/api/translate-intro`
+
+Accepts `{ "text": "...", "source": "vi|en", "target": "vi|en" }` and returns
+`200 { "text": "...", "source": "...", "target": "..." }`. Only the two supported languages and
+different source/target pairs are accepted. Empty, over-limit, malformed, or unsupported input
+returns `400`; an unconfigured or failed Luna request returns `503`. The browser calls this only on
+a language switch when the opposite-language cache is missing.
 
 ### `GET /timer/api/tts`
 
@@ -1261,7 +1277,7 @@ It does not write or delete telemetry.
 
 ### `GET /timer/api/chains`
 
-`200 { "chains": [ {id, name, purpose, intro, closing, steps, owner, loads, mine, starred,
+`200 { "chains": [ {id, name, purpose, intro, introTranslations, closing, steps, owner, loads, mine, starred,
 createdAt, updatedAt} ], "favourites": [ {…same shape…} ], "canSave": bool }`.
 
 `closing` is the closing words as a list of parts — `[{"id": "custom", "text": "…"}]` from the box,
@@ -1498,7 +1514,8 @@ orphaned count would resurrect itself if a chain id were ever reused.
 Three tables, all prefixed with the app name like every app's:
 
 **`timer_chains`** — `chain_id` (PK), `owner_email` (indexed), `name`, `purpose`, `intro` (the
-spoken introduction, `''` when there is none), `closing` (the closing words as JSON text — one
+spoken introduction, `''` when there is none), `intro_translations` (JSON text containing cached
+`vi`/`en` text), `closing` (the closing words as JSON text — one
 `custom` part from the box, or the arranged lines of a chain saved by the older page; `''` on a row
 written before the feature existed), `steps` (JSON text), `created_at`, `updated_at`
 (indexed).
@@ -1569,8 +1586,9 @@ on `intro` and returned early, which was correct while there was exactly one add
 silently wrong the moment there were two: a database that already had `intro` — which is every
 deployed one — would never have been offered `closing`, and the failure would have landed on the
 first read of a chain rather than at deploy time. `_migrate` now walks a map of added columns and
-adds whichever are missing — `intro`, `closing` and, since the reading-speed control, `intro_speed`
-(`INTEGER NOT NULL DEFAULT 0`). A chain saved before that column existed reads back at step 0, which
+adds whichever are missing — `intro`, `closing`, `intro_speed` (`INTEGER NOT NULL DEFAULT 0`) and
+`intro_translations` (`TEXT NOT NULL DEFAULT '{}'`). A chain saved before those columns existed reads
+back at step 0 and with no translation cache, which
 is the pace the app has always read at, so nothing sounds different until somebody changes it.
 
 Ceilings enforced in `store.py` (and mirrored in the client): **60** steps, **86399** seconds per
@@ -1613,6 +1631,7 @@ sign-in through `webapp/auth.py`.
 | Web Audio | — | No closing sound, **and no Azure voice** — playback and the closing sound share one `AudioContext`, so the page falls back to the device's own `speechSynthesis` for everything spoken. Nothing else changes: the sound is played inside the timer, so the chain's timing does not depend on it, and the run head still marks the last ten seconds with `is-closing`. The picker still works and still saves the choice. |
 | `static/audio/temple-bell.mp3` | — | Offline before the service worker kept it, a fetch still in flight when the cue fires, a browser that will not decode mp3, or the file simply removed: the **synthesised** temple voice rings in its place. Nothing on screen changes, nothing is logged as an error, and the cue is still ten seconds long ending on the finish. Every other sound is unaffected because none of them is a file. |
 | Azure Speech | `voice` | Announcements, both introductions and the closing words are read by the **device's own voice** instead, exactly as the app sounded before. Nothing on screen changes and nothing is lost but the timbre. One failed request falls back for that utterance and the next line retries Azure; two consecutive playback failures stand it down for 60 s. |
+| Luna translation | `translation` | Language switching still works, but a missing opposite-language introduction remains in the source wording until translation is configured or available. Cached translations continue to work. |
 | Web Speech | — | Nothing to fall back *to*. With Azure working, no difference at all. With **both** gone there is no spoken announcement, **neither introduction** and no spoken ending — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, both introductions are still saved and still shown on screen, and **the closing words are still shown on the run head**. |
 | A natural device voice | — | Only reachable once Azure is already unavailable: whatever voice the engine has for the language is used, and both introductions and the closing words are still read, still slowly, just in a flatter voice. |
 | Screen Wake Lock | — | The screen may sleep during a run or a reading; the deadline-based clock is still correct when it wakes. |

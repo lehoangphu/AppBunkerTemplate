@@ -20,6 +20,7 @@
   const VOICE_KEY = "timer-voice-";
   const CHAIN_KEY = "timer-chain";
   const INTRO_KEY = "timer-intro";
+  const INTRO_TRANSLATIONS_KEY = "timer-intro-translations";
   const CLOSING_KEY = "timer-closing";
   const SPEED_KEY = "timer-intro-speed";
   const NAME_KEY = "timer-name";
@@ -449,6 +450,8 @@
   const CUE_MS = CUE_SECONDS * 1000;
   let seq = 0;
   let chain = [];
+  let introTranslations = {};
+  let introRevision = 0;
   let capabilities = { persists: false, signIn: false, signedIn: false };
   let autoSaveTimer = 0;
   let autoSaveInFlight = false;
@@ -631,6 +634,51 @@
     } catch (_e) {
       /* storage full or unavailable: the intro simply is not restored next time */
     }
+
+    function persistIntroTranslations() {
+      try {
+        window.localStorage.setItem(INTRO_TRANSLATIONS_KEY, JSON.stringify(introTranslations));
+      } catch (_e) {
+        /* storage full or unavailable: translations are regenerated when needed */
+      }
+    }
+
+    function setIntroTranslations(raw) {
+      introTranslations = {};
+      if (raw && typeof raw === "object") {
+        ["vi", "en"].forEach(function (key) {
+          if (typeof raw[key] === "string" && raw[key].trim()) {
+            introTranslations[key] = raw[key].trim();
+          }
+        });
+      }
+      persistIntroTranslations();
+    }
+
+    async function translateIntroFor(target, sourceLang, source) {
+      if (!source || target === sourceLang || introTranslations[target]) {
+        if (introTranslations[target]) setIntro(introTranslations[target]);
+        return;
+      }
+      const requestRevision = introRevision;
+      const res = await getJson(BASE + "/api/translate-intro", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({ text: source, source: sourceLang, target: target }),
+      });
+      if (!res.ok || !res.body || typeof res.body.text !== "string" || !res.body.text.trim()) {
+        return;
+      }
+      introTranslations[target] = res.body.text.trim();
+      persistIntroTranslations();
+      if (introRevision !== requestRevision) {
+        return;
+      }
+      if (lang === target) {
+        setIntro(introTranslations[target]);
+        scheduleAutoSave();
+      }
+    }
   }
 
   function prefetchEditedVoice(text) {
@@ -648,6 +696,12 @@
       }
     } catch (_e) {
       /* private mode: an empty introduction is fine */
+    }
+    try {
+      const rawTranslations = window.localStorage.getItem(INTRO_TRANSLATIONS_KEY);
+      setIntroTranslations(rawTranslations ? JSON.parse(rawTranslations) : {});
+    } catch (_e) {
+      introTranslations = {};
     }
   }
 
@@ -3508,7 +3562,8 @@
     return step;
   }
 
-  function loadSteps(steps, intro, closing) {
+  function loadSteps(steps, intro, closing, translations) {
+    introRevision += 1;
     chain = (steps || []).map(function (step) {
       return {
         id: uid(),
@@ -3521,6 +3576,7 @@
     // Loading replaces the whole chain, and the introduction is part of it — a built-in chain has
     // none, so it clears, exactly as its steps replace whatever was being edited.
     setIntro(typeof intro === "string" ? intro : "");
+    setIntroTranslations(translations || (intro ? { [lang]: intro } : {}));
     // The closing words are part of the chain too, so loading one adopts its ending. A chain saved
     // before they existed carries none, and `cleanClosing` answers the default for it rather than
     // silently leaving the previous chain's ending attached to somebody else's session.
@@ -3624,7 +3680,7 @@
   }
 
   function openChain(item, isCopy, countLoad) {
-    loadSteps(item.steps, item.intro, item.closing);
+    loadSteps(item.steps, item.intro, item.closing, item.introTranslations);
     // The pace travels with the chain, like its introduction: a chain saved before this existed
     // has no `introSpeed` at all, and `clampSpeed` answers 0 — the app's own pace, which is
     // exactly how such a chain has always been read.
@@ -4197,6 +4253,7 @@
         name: name,
         purpose: loadedPurpose,
         intro: introText(),
+        introTranslations: introTranslations,
         // Sent as one line of the user's own words. An empty box is sent as an empty list — the
         // server reads that as "say nothing", and only a *missing* key as "this client has no
         // closing words".
@@ -4260,9 +4317,20 @@
     if (next !== "en" && next !== "vi") {
       return;
     }
+    const previous = lang;
+    const previousText = introText();
+    if (previousText) {
+      introTranslations[previous] = previousText;
+      persistIntroTranslations();
+    }
     lang = next;
     try { window.localStorage.setItem(LANG_KEY, lang); } catch (_e) { /* ignore */ }
     applyStaticI18n();
+    if (introTranslations[next]) {
+      setIntro(introTranslations[next]);
+    } else {
+      translateIntroFor(next, previous, previousText);
+    }
     reflectLangButtons();
     // The chain and the two lists are built in JS, so they do not follow `data-i18n` and must be
     // redrawn.
@@ -4307,6 +4375,10 @@
     addStep();
   });
   introEl.addEventListener("input", function () {
+    introRevision += 1;
+    introTranslations[lang] = introText();
+    delete introTranslations[lang === "vi" ? "en" : "vi"];
+    persistIntroTranslations();
     persistIntro();
     prefetchEditedVoice(introEl.value);
     scheduleAutoSave();

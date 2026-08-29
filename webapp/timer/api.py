@@ -33,7 +33,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import auth
 import db
 
-from . import diagnostics, share, store, voice
+from . import diagnostics, share, store, translate, voice
 
 STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 
@@ -105,6 +105,7 @@ def register_api(bp) -> None:
             voiceResources=voice.resources_status(),
             voiceOptions=voice.voice_options(),
             voiceDefaults={lang: voice.voice_for(lang) for lang in voice.LOCALES},
+            translation=translate.is_enabled(),
             # The reading-speed steps the +/− control moves through, and what each one is shown as.
             # Published rather than hard-coded in the client for the reason every other ceiling here
             # is: the server is what actually honours them, so a client that invented its own would
@@ -113,6 +114,26 @@ def register_api(bp) -> None:
                            for step, factor in sorted(voice.SPEEDS.items())],
             defaultReadingSpeed=voice.DEFAULT_SPEED,
         )
+
+    @bp.route("/api/translate-intro", methods=["POST"])
+    def translate_intro():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object is required.", 400)
+        text = store.clean_intro(data.get("text"))
+        source = data.get("source")
+        target = data.get("target")
+        if not text or not isinstance(source, str) or not isinstance(target, str):
+            return _error("invalid_request", "Text, source, and target are required.", 400)
+        if store.over_absolute_limit(text):
+            return _error("invalid_request", "The introduction is too long to translate.", 400)
+        try:
+            result = translate.translate(text, source, target)
+        except ValueError as exc:
+            return _error("invalid_request", str(exc), 400)
+        except (RuntimeError, OSError, translate.llm.LLMError):
+            return _error("unavailable", "Translation is unavailable right now.", 503)
+        return jsonify(text=result, source=source, target=target)
 
     @bp.route("/api/tts")
     def tts():
@@ -313,6 +334,7 @@ def register_api(bp) -> None:
         purpose = (data.get("purpose") or "").strip()[: store.MAX_NAME] if isinstance(data.get("purpose"), str) else ""
         # The spoken introduction is optional: a chain with nothing to say simply starts.
         intro = store.clean_intro(data.get("intro"))
+        intro_translations = data.get("introTranslations")
         # The closing words are optional too, and their *absence* is not the same as an empty list:
         # a client that predates them gets the line the app always showed, while a client that sends
         # `[]` has been told to say nothing at the end. `clean_closing` draws that distinction.
@@ -345,7 +367,9 @@ def register_api(bp) -> None:
                 )
 
         try:
-            chain = store.save_chain(owner, name, purpose, steps, intro, closing, intro_speed)
+            chain = store.save_chain(
+                owner, name, purpose, steps, intro, closing, intro_speed, intro_translations
+            )
         except STORE_ERRORS:
             return _error("unavailable", "The chain could not be saved right now.", 503)
         return jsonify(chain=chain), 201

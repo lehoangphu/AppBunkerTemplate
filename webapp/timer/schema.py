@@ -58,6 +58,7 @@ chains = Table(
     # Spoken aloud before the first countdown starts. It belongs to the chain rather than to the
     # user, because a warm-up routine and a meditation want different words said before them.
     Column("intro", Text, nullable=False, default="", server_default=""),
+    Column("intro_translations", Text, nullable=False, default="{}", server_default="{}"),
     # The closing words, JSON-serialised: the phrases the user chose, in the order they arranged
     # them — [{"id": "done"}, {"id": "custom", "text": "Hẹn gặp lại"}]. Ids rather than sentences,
     # so the line reads in the language of whoever opens the chain; see :data:`store.CLOSING_PHRASES`.
@@ -133,6 +134,7 @@ def _migrate(engine) -> None:
     """
     added = {
         "intro": "TEXT NOT NULL DEFAULT ''",
+        "intro_translations": "TEXT NOT NULL DEFAULT '{}'",
         "closing": "TEXT NOT NULL DEFAULT ''",
         "intro_speed": "INTEGER NOT NULL DEFAULT 0",
     }

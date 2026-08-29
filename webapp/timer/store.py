@@ -254,11 +254,21 @@ def _row_to_chain(row, viewer: str = "") -> dict:
         steps = json.loads(row.steps)
     except (TypeError, ValueError):
         steps = []
+    try:
+        intro_translations = json.loads(getattr(row, "intro_translations", "{}") or "{}")
+    except (TypeError, ValueError):
+        intro_translations = {}
+    if not isinstance(intro_translations, dict):
+        intro_translations = {}
     return {
         "id": row.chain_id,
         "name": row.name,
         "purpose": row.purpose,
         "intro": row.intro or "",
+        "introTranslations": {
+            key: value for key, value in intro_translations.items()
+            if key in ("vi", "en") and isinstance(value, str)
+        },
         # A row written before the reading speed was configurable has no column at all — `getattr`
         # answers 0, which is the app's own pace, so such a chain reads exactly as it always did.
         "introSpeed": clean_speed(getattr(row, "intro_speed", 0)),
@@ -507,6 +517,7 @@ def save_chain(
     intro: str = "",
     closing: list[dict] | None = None,
     intro_speed: int = 0,
+    intro_translations: dict | None = None,
 ) -> dict:
     """Insert the chain, or update the owner's existing chain of the same name."""
     schema.ensure_schema()
@@ -514,6 +525,11 @@ def save_chain(
     payload = json.dumps(steps, ensure_ascii=False)
     parts = clean_closing(closing)
     closing_payload = json.dumps(parts, ensure_ascii=False)
+    translations = {
+        key: value.strip() for key, value in (intro_translations or {}).items()
+        if key in ("vi", "en") and isinstance(value, str) and value.strip()
+    }
+    translations_payload = json.dumps(translations, ensure_ascii=False)
     loads = 0
     with db.get_engine().begin() as connection:
         existing = connection.execute(
@@ -529,6 +545,7 @@ def save_chain(
                 .values(
                     purpose=purpose,
                     intro=intro,
+                    intro_translations=translations_payload,
                     closing=closing_payload,
                     intro_speed=intro_speed,
                     steps=payload,
@@ -556,6 +573,7 @@ def save_chain(
                     name=name,
                     purpose=purpose,
                     intro=intro,
+                    intro_translations=translations_payload,
                     closing=closing_payload,
                     intro_speed=intro_speed,
                     steps=payload,
@@ -568,6 +586,7 @@ def save_chain(
         "name": name,
         "purpose": purpose,
         "intro": intro,
+        "introTranslations": translations,
         "introSpeed": intro_speed,
         "closing": parts,
         "steps": steps,
