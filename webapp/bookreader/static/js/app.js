@@ -877,6 +877,11 @@ function setDiscussionState(text, mode = "") {
   else delete el.dot.dataset.mode;
 }
 
+function revealDiscussion() {
+  // Align the panel's bottom so the Resume listening action is visible on small screens.
+  el.discussion.scrollIntoView({ behavior: "smooth", block: "end" });
+}
+
 function addTurn(role, text, { pending = false, error = false } = {}) {
   el.turnsEmpty.hidden = true;
   const turn = document.createElement("div");
@@ -1048,9 +1053,11 @@ async function startDiscussion() {
   state.discussing = true;
   state.liveTurn = null;
   el.discussion.hidden = false;
+  revealDiscussion();
   el.discuss.disabled = true;
   setDiscussionState(t("live.connecting"), "busy");
   await loadDiscussion();
+  revealDiscussion();
 
   // Every await below is a window in which "Resume listening" or "← Library" can be pressed. Each
   // one re-checks, and hands whatever it just acquired to `stopDiscussion` — otherwise a microphone

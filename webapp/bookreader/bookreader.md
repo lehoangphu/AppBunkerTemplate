@@ -27,7 +27,8 @@ scratch.
 6. **Discuss with AI.** At any point the listener can switch to discussion mode: narration pauses, the
    microphone opens and stays open, and they hold a **full-duplex spoken conversation** about the
    book — the reply is spoken back as it is generated, and talking over it cuts it off. Switching
-   back off resumes narration exactly where it stopped.
+   back off resumes narration exactly where it stopped. Opening the panel scrolls it into view with the
+   **Resume listening** action visible.
 7. **Read it, not just hear it.** A **Reader mode** button opens the book full screen, paginated like
    an ebook: swipe or tap the edges of the screen to turn pages, adjust the text size, and press ✕ to
    leave. It shares the narrator's position **to the sentence**, so it opens on the sentence being
