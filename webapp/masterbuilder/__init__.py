@@ -103,7 +103,9 @@ def docs_named(name):
     if name.endswith(".md"):
         if name not in _DOCS or _read_doc(name) is None:
             abort(404)
-        return send_from_directory(_DOCS_DIR, name, mimetype="text/markdown")
+        response = send_from_directory(_DOCS_DIR, name, mimetype="text/markdown")
+        response.headers["Cache-Control"] = "no-store"
+        return response
     return _render_doc(f"{name}.md")
 
 

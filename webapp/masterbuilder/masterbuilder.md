@@ -766,8 +766,9 @@ can read the contract without cloning the repo:
 | `docs/agent.md` | `GET /masterbuilder/docs/agent` | `GET /masterbuilder/docs/agent.md` | **The operating prompt** a worker session is started with |
 
 `agent.md` is fetched by URL at the start of every agent run, so its raw path is load-bearing —
-do not rename it. `_DOCS` in `__init__.py` is the allowlist: a name not in it is a `404`, which is
-what keeps `/docs/<name>` from becoming a file-read primitive.
+do not rename it. Raw Markdown responses are sent with `Cache-Control: no-store`, so a worker never
+receives a stale operating contract after a deployment. `_DOCS` in `__init__.py` is the allowlist:
+a name not in it is a `404`, which is what keeps `/docs/<name>` from becoming a file-read primitive.
 
 Rendering is server-side via the `Markdown` library (`fenced_code`, `tables`, `toc`, `sane_lists`),
 template `templates/masterbuilder/docs.html`, which also renders the cross-links between the two
