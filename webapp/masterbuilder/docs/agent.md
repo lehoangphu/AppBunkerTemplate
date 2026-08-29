@@ -1,6 +1,6 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 12** — updated 2026-08-29.
+**Instructions version: 13** — updated 2026-08-29.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work and execute each task that arrives. **How long you wait before handing the turn back
@@ -660,22 +660,25 @@ not complete it. Someone else may already own it.
 
 ## 5. Ship the change
 
-**Shipping is not complete when the branch is pushed. Every task must land on `main`.** Follow this
-exact sequence:
+**Shipping is not complete when the branch is pushed. Every completed task must be merged to
+`main` and deployed before the task may be reported complete.** Follow this exact sequence:
 
 1. Commit the change on the session branch and push that branch to the remote.
 2. Open a pull request targeting `main`.
 3. Wait for required CI checks to finish and resolve any failures.
 4. Merge the pull request into `main` using the repository's normal GitHub flow. Do not stop after
    opening the PR or pushing the worker branch.
-5. Pull or fetch `main`, confirm the merged commit contains the task change, and confirm the deploy
-   finished. Verify the change is actually live before you call the task done — `/health` returning
-   200 and the app's own route responding is the minimum.
+5. Confirm the deployment workflow for that merged `main` commit completed successfully. If the
+   merge does not trigger deployment automatically, trigger the repository's deployment workflow
+   yourself; do not assume that a green merge means the app is live.
+6. Pull or fetch `main`, confirm the merged commit contains the task change, and verify the change
+   is actually live before you call the task done — `/health` returning 200 and the app's own route
+   responding is the minimum.
 
 If the repository has branch protection, use the GitHub PR merge operation rather than pushing
-directly to `main`. A task report must include the PR number, merge commit (or squash commit), CI
-result, and live-route verification. If merging or deployment is blocked, do not claim the task is
-shipped; report the exact blocker instead.
+directly to `main`. A task report must include the PR number, merge commit (or squash commit),
+deployment workflow and result, and live-route verification. If merging or deployment is blocked,
+do not claim the task is shipped or complete; report the exact blocker instead.
 
 Update the app's `webapp/<app>/<app>.md` in the same change when behaviour changed, and mirror it
 to the machine-wide docs folder, exactly as `AGENTS.md` requires.
