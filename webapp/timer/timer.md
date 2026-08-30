@@ -23,6 +23,12 @@ Built for the phone: the run controls stick to the top, the **add timer** button
 bottom of the screen, and the whole interface is bilingual (Vietnamese by default, English on a
 toggle).
 
+Signed-in users also get a red **Tạo mới / Add new** button beside Explore. It starts a fresh editable
+draft with one 60-second timer, clears the prior name, purpose, introduction, translations, closing
+words and borrowed-chain read-only marker, and never writes over the previous saved chain. If Google
+sign-in is configured but the visitor is signed out, pressing it opens the shared sign-in flow and
+returns to Timer; when sign-in is not configured, the button is hidden.
+
 **There are two introductions and they are different things.** The *chain's* is typed once above
 the list and read before anything runs, and the first countdown waits for it. A *timer's* is typed
 on that timer's own card and read as that timer starts, while it counts down.

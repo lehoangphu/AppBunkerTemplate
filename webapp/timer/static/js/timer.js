@@ -86,6 +86,7 @@
       "btn.fullscreenAria": "Mở toàn màn hình để soạn thảo",
       "btn.exitFullscreenAria": "Thoát toàn màn hình",
       "btn.add": "＋ Thêm hẹn giờ",
+      "btn.new": "＋ Tạo mới",
       "btn.save": "Lưu chuỗi",
       "btn.load": "Sử dụng",
       "btn.delete": "Xoá",
@@ -210,6 +211,7 @@
       "btn.fullscreenAria": "Expand to full screen for editing",
       "btn.exitFullscreenAria": "Exit full screen",
       "btn.add": "＋ Add timer",
+      "btn.new": "＋ Add new",
       "btn.save": "Save chain",
       "btn.load": "Load",
       "btn.delete": "Delete",
@@ -382,6 +384,7 @@
   const saveBtn = document.getElementById("tm-save");
   const saveNote = document.getElementById("tm-save-note");
   const exploreEl = document.getElementById("tm-explore");
+  const newChainBtn = document.getElementById("tm-new-chain");
   const savedEl = document.getElementById("tm-saved");
   const savedNote = document.getElementById("tm-saved-note");
   const favEl = document.getElementById("tm-fav");
@@ -3658,6 +3661,32 @@
     persistChain();
   }
 
+  function newChain() {
+    if (!capabilities.signIn) {
+      return;
+    }
+    if (!capabilities.signedIn) {
+      window.top.location.href = "/auth/login?next=" + encodeURIComponent("/timer");
+      return;
+    }
+    if (autoSaveTimer) {
+      window.clearTimeout(autoSaveTimer);
+      autoSaveTimer = 0;
+    }
+    autoSaveDirty = false;
+    loadedPurpose = "";
+    setSource(null);
+    loadSteps([{ seconds: 60 }], "", [], {});
+    setName("");
+    chainSpeed = 0;
+    runSpeed = 0;
+    persistChainSpeed();
+    renderSpeed();
+    showTab("chain");
+    note(saveNote, "", false);
+    saveName.focus();
+  }
+
   // --- Yours and Explore -----------------------------------------------------
   function card(title, meta, actions) {
     const li = document.createElement("li");
@@ -4145,6 +4174,7 @@
         signIn: !!body.signIn,
         signedIn: !!body.signedIn,
       };
+      newChainBtn.hidden = !capabilities.signIn;
       // The server voice is a capability like any other: false here and the page speaks with the
       // device's own voice, exactly as it did before Azure was wired in.
       serverVoice = !!body.voice;
@@ -4450,6 +4480,7 @@
     }
     addStep();
   });
+  newChainBtn.addEventListener("click", newChain);
   introEl.addEventListener("input", function () {
     introRevision += 1;
     introTranslations[lang] = introText();

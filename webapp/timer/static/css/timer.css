@@ -178,6 +178,16 @@
   flex: 1 1 auto;
 }
 
+.tm-btn-new {
+  margin: 0 0 0.35rem auto;
+  padding: 0.35rem 0.75rem;
+  min-height: 38px;
+  background: #c62828;
+  border-color: #c62828;
+  color: #fff;
+  font-weight: 600;
+}
+
 .tm-btn-icon {
   min-height: 36px;
   padding: 0.25rem 0.6rem;
