@@ -456,6 +456,8 @@
   let introTranslations = {};
   let translationRevision = 0;
   let introRevision = 0;
+  const TRANSLATION_DEBOUNCE_MS = 500;
+  let introTranslationTimer = 0;
   let capabilities = { persists: false, signIn: false, signedIn: false };
   let autoSaveTimer = 0;
   let autoSaveInFlight = false;
@@ -560,12 +562,12 @@
     else delete step.translations.intro[language];
   }
 
-  async function translateStepField(step, field, target, sourceLang, source, revision) {
+  async function translateStepField(step, field, target, sourceLang, source, revision, apply) {
     if (!source || target === sourceLang) return;
     const cached = step.translations && step.translations[field] && step.translations[field][target];
     if (cached) {
       if (revision !== translationRevision) return;
-      step[field] = cached;
+      if (apply !== false) step[field] = cached;
       return;
     }
     const res = await getJson(BASE + "/api/translate", {
@@ -578,8 +580,29 @@
     step.translations = cleanStepTranslations(step.translations);
     step.translations[field] = step.translations[field] || {};
     step.translations[field][target] = res.body.text.trim();
-    step[field] = res.body.text.trim();
+    if (apply !== false) step[field] = res.body.text.trim();
     persistChain();
+  }
+
+  function scheduleStepCounterpartTranslation(step, field) {
+    if (step.translationTimers && step.translationTimers[field]) {
+      window.clearTimeout(step.translationTimers[field]);
+    }
+    const source = (step[field] || "").trim();
+    const sourceLang = lang;
+    const target = sourceLang === "vi" ? "en" : "vi";
+    const revision = ++translationRevision;
+    if (!source) {
+      return;
+    }
+    step.translationTimers = step.translationTimers || {};
+    step.translationTimers[field] = window.setTimeout(function () {
+      delete step.translationTimers[field];
+      translateStepField(step, field, target, sourceLang, source, revision, false)
+        .then(function () {
+          if (revision === translationRevision) scheduleAutoSave();
+        });
+    }, TRANSLATION_DEBOUNCE_MS);
   }
 
   async function translateStepsFor(target, sourceLang, revision) {
@@ -725,7 +748,7 @@
     persistIntroTranslations();
   }
 
-  async function translateIntroFor(target, sourceLang, source) {
+  async function translateIntroFor(target, sourceLang, source, saveAfter) {
     if (!source || target === sourceLang || introTranslations[target]) {
       if (introTranslations[target]) setIntro(introTranslations[target]);
       return;
@@ -739,11 +762,12 @@
     if (!res.ok || !res.body || typeof res.body.text !== "string" || !res.body.text.trim()) {
       return;
     }
-    introTranslations[target] = res.body.text.trim();
-    persistIntroTranslations();
     if (introRevision !== requestRevision) {
       return;
     }
+    introTranslations[target] = res.body.text.trim();
+    persistIntroTranslations();
+    if (saveAfter) scheduleAutoSave();
     if (lang === target) {
       setIntro(introTranslations[target]);
       scheduleAutoSave();
@@ -3035,6 +3059,7 @@
         step.label = label.value;
         rememberStepLanguage(step, lang);
         delete step.translations.label[lang === "vi" ? "en" : "vi"];
+        scheduleStepCounterpartTranslation(step, "label");
         persistChain();
         scheduleAutoSave();
         if (run.index === index) {
@@ -3113,6 +3138,7 @@
         step.intro = introBox.value;
         rememberStepLanguage(step, lang);
         delete step.translations.intro[lang === "vi" ? "en" : "vi"];
+        scheduleStepCounterpartTranslation(step, "intro");
         persistChain();
         prefetchEditedVoice(step.intro);
         scheduleAutoSave();
@@ -4532,6 +4558,18 @@
     introRevision += 1;
     introTranslations[lang] = introText();
     delete introTranslations[lang === "vi" ? "en" : "vi"];
+    if (introTranslationTimer) {
+      window.clearTimeout(introTranslationTimer);
+    }
+    const source = introText();
+    const sourceLang = lang;
+    const target = sourceLang === "vi" ? "en" : "vi";
+    if (source) {
+      introTranslationTimer = window.setTimeout(function () {
+        introTranslationTimer = 0;
+        translateIntroFor(target, sourceLang, source, true);
+      }, TRANSLATION_DEBOUNCE_MS);
+    }
     persistIntroTranslations();
     persistIntro();
     prefetchEditedVoice(introEl.value);
