@@ -965,9 +965,11 @@ or from the reading's completion callback, so there is only one path to get wron
 `localStorage["timer-intro"]`, beside the working chain, so it is not retyped after a reload. The
 per-language cache in `localStorage["timer-intro-translations"]` stores Vietnamese and English text.
 Switching language uses a cached translation when present; otherwise it lazily calls
-`POST /timer/api/translate` for every timer label and instruction. Editing the source language
-replaces that entry and invalidates the opposite-language entry. Translation failure leaves the source
-text visible and the timer usable.
+`POST /timer/api/translate` for every timer label and instruction. On initial load, the saved
+translation cache identifies the chain's source language and missing fields are translated into the
+selected language before the restored chain is displayed. Editing the source language replaces that
+entry and invalidates the opposite-language entry. Translation failure leaves the source text visible
+and the timer usable.
 
 The introduction and cache are also **part of a saved chain** (`intro` and `introTranslations` on
 `timer_chains`): a warm-up routine and a meditation want different words said before them, so the

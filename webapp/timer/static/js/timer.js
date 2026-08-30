@@ -3636,6 +3636,52 @@
     return step;
   }
 
+  function translationSource(values, current) {
+    if (!values || typeof values !== "object") {
+      return null;
+    }
+    for (const key of ["vi", "en"]) {
+      if (typeof values[key] === "string" && values[key].trim() === current.trim()) {
+        return key;
+      }
+    }
+    const keys = ["vi", "en"].filter(function (key) {
+      return typeof values[key] === "string" && values[key].trim();
+    });
+    return keys.length === 1 ? keys[0] : null;
+  }
+
+  async function translateRestoredContent() {
+    const revision = ++translationRevision;
+    const introSource = translationSource(introTranslations, introText());
+    if (introTranslations[lang]) {
+      setIntro(introTranslations[lang]);
+    } else if (introSource && introSource !== lang) {
+      await translateIntroFor(lang, introSource, introTranslations[introSource]);
+    }
+    const work = [];
+    chain.forEach(function (step) {
+      ["label", "intro"].forEach(function (field) {
+        const values = step.translations && step.translations[field];
+        if (values && typeof values[lang] === "string" && values[lang].trim()) {
+          step[field] = values[lang].trim();
+          return;
+        }
+        const sourceLang = translationSource(values, step[field]);
+        if (!sourceLang || sourceLang === lang) {
+          return;
+        }
+        const source = values[sourceLang];
+        work.push(translateStepField(step, field, lang, sourceLang, source, revision));
+      });
+    });
+    await Promise.all(work);
+    if (revision === translationRevision) {
+      renderList();
+      persistChain();
+    }
+  }
+
   function loadSteps(steps, intro, closing, translations) {
     introRevision += 1;
     chain = (steps || []).map(function (step) {
@@ -3659,6 +3705,7 @@
     resetRun();
     renderList();
     persistChain();
+    translateRestoredContent();
   }
 
   function newChain() {
@@ -4619,6 +4666,7 @@
   // built knowing whether the chain may be edited, not corrected afterwards.
   applyReadOnly();
   renderRun();
+  translateRestoredContent();
   loadConfig().then(function () {
     loadSavedChains();
     loadExploreChains();
