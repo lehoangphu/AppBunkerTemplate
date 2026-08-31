@@ -72,6 +72,7 @@ const el = {
   reader: $("br-reader"),
   back: $("br-back"),
   title: $("br-title"),
+  readerShare: $("br-reader-share"),
   author: $("br-author"),
   readerVis: $("br-reader-vis"),
   barFill: $("br-bar-fill"),
@@ -92,6 +93,16 @@ const el = {
   expand: $("br-expand"),
 
   uilang: $("br-uilang"),
+
+  shareOverlay: $("br-share-overlay"),
+  shareClose: $("br-share-close"),
+  shareTitle: $("br-share-title"),
+  shareHint: $("br-share-hint"),
+  shareQr: $("br-share-qr"),
+  sharePrivate: $("br-share-private"),
+  shareUrl: $("br-share-url"),
+  shareCopy: $("br-share-copy"),
+  shareStatus: $("br-share-status"),
 
   rm: $("br-rm"),
   rmTop: $("br-rm-top"),
@@ -148,6 +159,8 @@ const state = {
   discussing: false,
   wasPlaying: false,
   saveTimer: null,
+  share: null,
+  shareFocus: null,
   statusKind: "ready",
   statusMessage: "",
 };
@@ -292,11 +305,127 @@ function bookCard(book) {
   button.addEventListener("click", () => openBook(book.id));
   item.append(button);
 
+  const shareButton = document.createElement("button");
+  shareButton.type = "button";
+  shareButton.className = "br-share br-card-share";
+  shareButton.textContent = t("share.button");
+  shareButton.setAttribute("aria-label", tf("share.aria", { title: book.title }));
+  shareButton.addEventListener("click", () => openShare(book, shareButton));
+  item.append(shareButton);
+
   // Only your own books carry the badge and the control — on someone else's public book the state
   // is not yours to see or change, and saying "Public" on a shelf titled "Public books" is noise.
   if (book.mine) item.append(visibilityRow(book, () => loadLibrary()));
 
   return item;
+}
+
+/* Sharing ------------------------------------------------------------------ */
+
+function renderShare() {
+  const current = state.share;
+  if (!current) return;
+  const data = current.data;
+  el.shareTitle.textContent = tf("share.title", { title: current.book.title });
+  el.shareClose.setAttribute("aria-label", t("share.close"));
+  el.shareHint.textContent = data ? t("share.hint") : t("share.loading");
+  el.sharePrivate.hidden = !data || data.public;
+  el.sharePrivate.textContent = t("share.private");
+  el.shareQr.hidden = !data;
+  el.shareUrl.hidden = !data;
+  el.shareCopy.disabled = !data;
+  el.shareCopy.textContent = t("share.copy");
+  if (data) {
+    el.shareQr.src = data.qr;
+    el.shareUrl.value = data.url;
+  } else {
+    el.shareQr.removeAttribute("src");
+    el.shareUrl.value = "";
+  }
+}
+
+async function openShare(book, source) {
+  state.share = { book, data: null };
+  state.shareFocus = source || document.activeElement;
+  el.shareStatus.textContent = "";
+  renderShare();
+  el.shareOverlay.hidden = false;
+  document.body.classList.add("br-share-open");
+  el.shareClose.focus();
+
+  try {
+    const data = await getJson(`${BASE}/books/${book.id}/share`);
+    if (!state.share || state.share.book.id !== book.id) return;
+    state.share.data = data;
+    renderShare();
+  } catch (error) {
+    if (!state.share || state.share.book.id !== book.id) return;
+    el.shareHint.textContent = error.message;
+  }
+}
+
+function closeShare() {
+  if (el.shareOverlay.hidden) return;
+  const restore = state.shareFocus;
+  state.share = null;
+  state.shareFocus = null;
+  el.shareOverlay.hidden = true;
+  document.body.classList.remove("br-share-open");
+  if (restore && restore.isConnected) restore.focus();
+}
+
+function trapShareFocus(event) {
+  if (event.key !== "Tab" || el.shareOverlay.hidden) return false;
+  const focusable = [...el.shareOverlay.querySelectorAll(
+    "button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex='-1'])",
+  )].filter((node) => !node.hidden && node.getClientRects().length);
+  if (!focusable.length) return false;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+  return true;
+}
+
+async function copyShareLink() {
+  if (!state.share?.data) return;
+  const link = state.share.data.url;
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(link);
+    copied = true;
+  } catch {
+    const fallback = document.createElement("textarea");
+    fallback.value = link;
+    fallback.setAttribute("readonly", "");
+    fallback.style.position = "fixed";
+    fallback.style.opacity = "0";
+    document.body.append(fallback);
+    fallback.select();
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+    fallback.remove();
+  }
+  el.shareStatus.textContent = t(copied ? "share.copied" : "share.copyFailed");
+  if (!copied) {
+    el.shareUrl.focus();
+    el.shareUrl.select();
+  }
+}
+
+function setBookUrl(bookId) {
+  const url = new URL(window.location.href);
+  if (bookId) url.searchParams.set("book", bookId);
+  else url.searchParams.delete("book");
+  history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
 /** How far through this book you are, or null if you have never opened it.
@@ -782,6 +911,7 @@ async function openBook(bookId) {
   el.author.hidden = !data.book.author;
   renderReaderVisibility();
   showReader(true);
+  setBookUrl(data.book.id);
 
   closeContents();
   el.contents.hidden = state.chapters.length === 0;
@@ -824,6 +954,7 @@ function closeBook() {
   state.window = { start: 0, blocks: [] };
   closeContents();
   showReader(false);
+  setBookUrl("");
   el.readerVis.hidden = true;
   el.readerVis.replaceChildren();
   loadLibrary();
@@ -1259,6 +1390,7 @@ function switchUiLang(lang) {
   // Everything built in JavaScript, redrawn from state.
   renderNotes();
   loadLibrary();
+  if (state.share) renderShare();
   if (state.book) {
     el.contents.textContent = state.generatedOutline ? t("btn.outline") : t("btn.contents");
     renderChapters();
@@ -1305,6 +1437,14 @@ function bind() {
   });
 
   el.back.addEventListener("click", closeBook);
+  el.readerShare.addEventListener("click", () => {
+    if (state.book) openShare(state.book, el.readerShare);
+  });
+  el.shareClose.addEventListener("click", closeShare);
+  el.shareCopy.addEventListener("click", copyShareLink);
+  el.shareOverlay.addEventListener("click", (event) => {
+    if (event.target === el.shareOverlay) closeShare();
+  });
   el.play.addEventListener("click", () => narrator.toggle());
   el.rmPlay.addEventListener("click", () => narrator.toggle());
   el.prev.addEventListener("click", () => narrator.seek(prevChapterStart()));
@@ -1368,6 +1508,11 @@ function bind() {
   // than of the overlay's `hidden` attribute: the flag is what reader mode actually acts on, and a
   // template that forgot the attribute would otherwise silently break play/pause instead.
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !el.shareOverlay.hidden) {
+      closeShare();
+      return;
+    }
+    if (trapShareFocus(event)) return;
     if (readerMode.open) return;
     if (event.key === "Escape" && !el.toc.hidden) {
       closeContents();
@@ -1407,6 +1552,8 @@ async function init() {
     applyConfig({ narration: false, discussion: false, duplex: false, persists: false, voices: [] });
   }
   await loadLibrary();
+  const requestedBook = new URLSearchParams(window.location.search).get("book");
+  if (requestedBook) await openBook(requestedBook);
 }
 
 init();

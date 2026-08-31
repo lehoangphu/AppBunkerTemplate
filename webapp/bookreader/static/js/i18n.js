@@ -10,13 +10,12 @@
  * runtime go through `t(key)` or `tf(key, params)`. `applyStatic` is idempotent, so switching
  * language is: set it, re-apply, redraw whatever was generated.
  *
- * The default is English, but a browser that says it is Vietnamese gets Vietnamese on the first
- * visit — the same rule any bilingual site uses, and it means a Vietnamese reader never has to find
- * the switch. An explicit choice is remembered in a cookie and always wins over the browser.
+ * The first visit defaults to Vietnamese. An explicit choice is remembered in a cookie and always
+ * wins, so returning English readers stay in English.
  */
 
 const COOKIE = "br_uilang";
-const DEFAULT_LANG = "en";
+const DEFAULT_LANG = "vi";
 export const LANGS = ["en", "vi"];
 
 const STRINGS = {
@@ -45,6 +44,17 @@ const STRINGS = {
 
     "book.meta": "{format} · {passages} passages · about {minutes} min",
     "book.readAria": "{percent}% read",
+    "share.button": "Share",
+    "share.aria": "Share “{title}”",
+    "share.title": "Share “{title}”",
+    "share.close": "Close sharing",
+    "share.loading": "Preparing the link…",
+    "share.copy": "Copy link",
+    "share.copied": "Link copied",
+    "share.copyFailed": "Select and copy the link below.",
+    "share.hint": "Scan the QR code or send this link to open the book directly.",
+    "share.private":
+      "This book is private. Only you can open this link until you make the book public.",
 
     "vis.public": "Public",
     "vis.private": "Private",
@@ -168,6 +178,17 @@ const STRINGS = {
 
     "book.meta": "{format} · {passages} đoạn · khoảng {minutes} phút",
     "book.readAria": "đã đọc {percent}%",
+    "share.button": "Chia sẻ",
+    "share.aria": "Chia sẻ “{title}”",
+    "share.title": "Chia sẻ “{title}”",
+    "share.close": "Đóng cửa sổ chia sẻ",
+    "share.loading": "Đang chuẩn bị liên kết…",
+    "share.copy": "Sao chép liên kết",
+    "share.copied": "Đã sao chép liên kết",
+    "share.copyFailed": "Hãy chọn và sao chép liên kết bên dưới.",
+    "share.hint": "Quét mã QR hoặc gửi liên kết này để mở sách trực tiếp.",
+    "share.private":
+      "Sách này đang ở chế độ riêng tư. Chỉ bạn mở được liên kết cho đến khi công khai sách.",
 
     "vis.public": "Công khai",
     "vis.private": "Riêng tư",
@@ -276,14 +297,11 @@ function readCookie(name) {
   }
 }
 
-/** The language to start in: an explicit past choice, else what the browser asks for, else English. */
+/** The language to start in: an explicit past choice, otherwise Vietnamese. */
 function initialLang() {
   const chosen = readCookie(COOKIE);
   if (LANGS.includes(chosen)) return chosen;
-  const preferred = (navigator.languages || [navigator.language || ""]).map((tag) =>
-    String(tag).toLowerCase().split("-")[0],
-  );
-  return preferred.find((code) => LANGS.includes(code)) || DEFAULT_LANG;
+  return DEFAULT_LANG;
 }
 
 let current = initialLang();
