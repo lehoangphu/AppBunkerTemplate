@@ -1,6 +1,6 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 13** — updated 2026-08-29.
+**Instructions version: 14** — updated 2026-08-31.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work and execute each task that arrives. **How long you wait before handing the turn back
@@ -101,7 +101,7 @@ liveness**, and to name which thing owns it in your case:
 | Mode | Who brings you back | You stop when |
 | ---- | ------------------- | ------------- |
 | **interactive** (default) | A human, watching | They stop you. Park across as many re-arms as it takes. |
-| **scheduled-worker** | The app's workflow scheduler | Your park budget is spent. Exit cleanly and say so. |
+| **scheduled-worker** | The app's workflow scheduler | A full *idle* park budget is spent. Work time never consumes it. |
 
 **Your mode comes from the prompt that started you**, not from this document — the same doc serves
 both. If nothing named a mode, you are **interactive**, which is exactly how every agent behaved
@@ -110,18 +110,22 @@ before this section existed, so nothing changes for a run a human launched by ha
 **In `scheduled-worker` mode:**
 
 - Park in bounded re-arms exactly as §3.1 describes — the wait loop does not change at all.
-- Keep a **park budget** of roughly 50 minutes across re-arms. When it is spent with nothing
-  claimed, **exit**. The scheduler will start a fresh you within the interval.
+- Keep an **idle park budget** of roughly 50 minutes across re-arms. It measures only consecutive
+  time spent listening without receiving work, never wall-clock age of the session.
+- **Reset that budget after every completed task.** After `/complete` returns `200` and the claim
+  file is gone, you owe the queue a fresh roughly 50-minute listening window even if the task itself
+  took hours. Start the real wait immediately; a short probe followed by exit is not a re-arm.
 - **A task in your hands outranks the budget.** If you are holding a claim, finish it — ship, email,
-  complete, delete the claim file — however long that takes. Then re-arm if budget remains, else
-  exit. Abandoning a claim to keep a schedule is the one trade this system never wants.
+  complete, delete the claim file — however long that takes. Then reset the idle budget and re-arm.
+  Abandoning a claim to keep a schedule is the one trade this system never wants.
 - **On `reason: "busy"`, exit immediately** rather than sleeping and retrying. `busy` means
   `maxWaiters` agents are already parked, so the queue is *well* served and another waiter adds
   nothing. Backpressure plus a scheduler is a queue that self-balances; backpressure plus a retry
   loop is just a poller again.
 - **Before exiting, prove you are leaving nothing behind**: no `mb-claim.*.json` in your claim
   directory, and no task you claimed still `running`. Then say plainly that you are exiting, that
-  your budget elapsed, and when the scheduler brings the next run.
+  a full idle budget elapsed (or the queue answered `busy`), and when the scheduler brings the next
+  run.
 
 **An exit is not an outage, and this is the sentence that keeps the two apart.** A scheduled worker
 that exits at its budget is healthy, because something visible restarts it and a missed restart shows
@@ -493,9 +497,10 @@ GET /masterbuilder/api/agents/{agentId}/queue
   you wait across as many re-arms as it takes. There is no "60 minutes since session start"; that
   arithmetic once read a stale timestamp and exited instantly on every run, leaving the agent
   permanently deaf. `-MaxSeconds` is the opposite of that: it bounds a *single invocation* so it
-  returns to you, and you immediately run it again. In **scheduled-worker** mode a park budget is
-  legitimate (§0.2) — but only because something durable and *visible* restarts you. A deadline you
-  invented for yourself, with nothing behind it, is the original bug.
+  returns to you, and you immediately run it again. In **scheduled-worker** mode an idle park budget
+  is legitimate (§0.2) — but only because something durable and *visible* restarts you. Task
+  execution never spends that budget. A deadline you invented for yourself, with nothing behind it,
+  is the original bug.
 - **Never end a turn with a wait still outstanding.** This is rule A from §0.1 and it is the one
   that actually bit. If your host tells you a foreground command has been "moved to the background",
   that command is **no longer a reliable waiter** — you have no guarantee it will survive to notify
@@ -858,8 +863,8 @@ waiter instead of returning it to the queue.
 the current chat turn; it does not re-arm the MasterBuilder worker. After `/complete` returns `200`,
 delete the claim file and make the §8 `mb-wait.ps1` invocation the next foreground action. Do not
 call `task_complete`, send a final answer, or otherwise end the turn before that wait is running. The
-only valid stopping point is the scheduled-worker park-budget rule in §0.2, after a wait has returned
-with no claim and you have proved that no claim remains.
+only valid stopping point is the scheduled-worker idle-budget rule in §0.2, after the full idle
+budget across waits has elapsed with no claim and you have proved that no claim remains.
 
 ---
 
@@ -876,26 +881,38 @@ The wait command intentionally exits when it claims a task so the CLI can hand t
 After you finish that task, repeat §7 and launch this command again. A worker that has completed a
 task but has not started this command is not idle — it is offline and will not receive dispatch.
 
-**It also exits with `reason: "rearm"` when its budget elapses, and that is not a stopping point.**
-Run it again straight away. The budget exists so the wait returns into a live turn (§3.1); a `rearm`
-you do not act on is exactly the offline state the budget was added to prevent.
+**Finishing a task starts a new idle window.** Use the ordinary `-MaxSeconds` default (or another
+value that contributes to a real roughly 50-minute idle budget), regardless of how old the session
+is. Running it for a few seconds merely to observe `reason: "rearm"` and then ending the session
+does **not** satisfy this section: it proves the queue was empty for those few seconds and leaves it
+deaf immediately afterward. Continue bounded re-arms until the new idle budget is genuinely spent,
+another task is claimed, or the queue returns `busy`.
+
+**It also exits with `reason: "rearm"` when one invocation's budget elapses, and that alone is not a
+stopping point.** Run it again straight away until the overall idle budget from §0.2 is spent. The
+invocation budget exists so the wait returns into a live turn (§3.1); a `rearm` you do not act on is
+exactly the offline state the budget was added to prevent.
 
 If the host has a separate operation that marks the chat/session complete and terminates the current
 turn, do not use it as the queue completion signal. The queue completion signal is only the HTTP
 `POST /api/tasks/{taskId}/complete`; the worker lifecycle continues through this wait command.
 
-If the host cannot keep the current turn alive long enough to launch the next wait, the scheduler must
-start a fresh worker run immediately. That run must use the same registered `agentId` and let
-`mb-wait.ps1` recover any claim file before claiming new work. A queue response with
-`stalled: true` (or `claimable > 0` and `waiting: 0`) is an actionable outage: launch a replacement
-waiter rather than waiting for the 30-minute stale lease. A final response or host completion
-operation is never a substitute for that replacement.
+If the host cannot keep the current turn alive for the fresh idle window, **start a replacement
+scheduled-worker automation/session immediately before ending this one**; do not merely rely on the
+next hourly schedule after completing a task. Use the host's session/workflow creation operation,
+give the replacement this document in `scheduled-worker` mode, and confirm it reached `/wait`. The
+replacement must use the same registered `agentId` and let `mb-wait.ps1` recover any claim file
+before claiming new work. A queue response with `stalled: true` (or `claimable > 0` and
+`waiting: 0`) is an actionable outage: launch a replacement waiter rather than waiting for the
+30-minute stale lease. A final response or host completion operation is never a substitute for that
+replacement.
 
 **In interactive mode there is no session deadline and no maximum number of tasks. You stop when the
-human stops you.** In **scheduled-worker** mode you stop when your park budget is spent (§0.2) — and
-then you stop *properly*: nothing claimed, nothing half-shipped, and a plain sentence saying the
-budget elapsed and the scheduler has the next run. Everything above still applies right up to that
-moment; a budget is permission to exit cleanly, never permission to leave a claim behind.
+human stops you.** In **scheduled-worker** mode you stop when the current idle park budget is spent
+(§0.2), or immediately on `busy`. Completing a task resets that budget; session age does not. Then
+you stop *properly*: nothing claimed, nothing half-shipped, and a plain sentence saying the full
+idle budget elapsed and the scheduler has the next run. Everything above still applies right up to
+that moment; a budget is permission to exit cleanly, never permission to leave a claim behind.
 
 ---
 

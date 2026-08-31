@@ -1,4 +1,4 @@
-"""Fail if ``docs/agent.md`` changed without its version being bumped.
+"""Guard the version and scheduled-worker re-arm contract in ``docs/agent.md``.
 
 A running agent only learns that its instructions moved because the number at the top of the
 document changed (see agent.md §3.4 and §11). An edit that forgets the bump therefore ships
@@ -13,7 +13,11 @@ body change.
 Usage:
     python webapp\\masterbuilder\\tools\\check_agent_doc_version.py [--against <git-ref>]
 
-Exit codes: 0 = fine (or nothing to compare), 1 = version not bumped.
+The lifecycle assertions protect the failure mode where a worker completes a long task, spends only
+a token few seconds waiting, and exits with nobody listening. The document must preserve both ways
+to stay live: a fresh idle budget in the current session, or an immediately verified replacement.
+
+Exit codes: 0 = fine (or nothing to compare), 1 = version/contract failure.
 """
 
 from __future__ import annotations
@@ -26,6 +30,11 @@ from pathlib import Path
 
 DOC_REPO_PATH = "webapp/masterbuilder/docs/agent.md"
 VERSION_RE = re.compile(r"^\*\*Instructions version:\s*(\d+)\*\*", re.MULTILINE)
+REQUIRED_CONTRACT = {
+    "fresh post-task idle budget": "Reset that budget after every completed task.",
+    "short probes do not re-arm": "a short probe followed by exit is not a re-arm",
+    "replacement worker fallback": "start a replacement scheduled-worker automation/session immediately",
+}
 
 
 def parse_version(text: str) -> int:
@@ -68,6 +77,12 @@ def main() -> int:
     current_version = parse_version(current)
     if current_version <= 0:
         print("FAIL  agent.md carries no parseable '**Instructions version: N**' line.")
+        return 1
+
+    normalised = " ".join(current.split())
+    missing = [label for label, text in REQUIRED_CONTRACT.items() if text not in normalised]
+    if missing:
+        print("FAIL  agent.md is missing scheduled-worker lifecycle contract: " + ", ".join(missing))
         return 1
 
     previous = committed(args.against)

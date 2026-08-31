@@ -737,7 +737,7 @@ webapp/masterbuilder/
   docs/api.md                        # agent-facing API reference, published at /masterbuilder/docs
   docs/agent.md                      # the agent operating prompt (versioned), published at /masterbuilder/docs/agent.md
   agentdoc.py                        # reads docs/*.md and parses agent.md's "Instructions version: N" (cached on mtime)
-  tools/check_agent_doc_version.py   # dev-only guard: fails if agent.md changed without a version bump
+  tools/check_agent_doc_version.py   # dev-only guard: version bump + post-task re-arm contract
   static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay + language toggle (.mb-lang) + Stat cards/bars/segmented control
   static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), selectable board tables + bulk actions + windowed pager + live refresh, agent directory refresh, Stat tab fetch + render
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech browser SDK (window.SpeechSDK) for "Talk to edit" — avoids a flaky CDN import
@@ -1519,10 +1519,11 @@ Four decisions make it usable rather than noisy:
 
 - **Grouped by model, never by `agent_id`.** Every run registers a fresh id, so per-id tracking
   would report every past run as a corpse. The model is the thing that is supposed to stay served.
-- **Three hours, because a healthy gap is about ten minutes.** A scheduled worker exits at its
-  ~50-minute park budget and the scheduler restarts it within the hour. The threshold has to clear
-  that comfortably or the alarm is worthless; it still catches a stopped schedule on its third
-  missed tick.
+- **Three hours, because a healthy idle gap is about ten minutes.** A scheduled worker exits after
+  a ~50-minute *idle* park budget and the scheduler restarts it within the hour. Completing a task
+  resets that idle budget, so task execution time never creates a deliberate listening gap. The
+  threshold has to clear the normal scheduled handoff comfortably or the alarm is worthless; it
+  still catches a stopped schedule on its third missed tick.
 - **Seven-day retention.** Without an upper bound every model ever trialled is reported dead
   forever, and an alarm that lists permanent history gets muted.
 - **No `agent_id` in the payload.** Ids embed the worker's machine name and this rides the
@@ -1608,7 +1609,7 @@ vocabulary to cooperate with it:
 | Mode | Who owns liveness | Stops when |
 | ---- | ----------------- | ---------- |
 | `interactive` (default) | A human | They say so — unchanged v2 behaviour |
-| `scheduled-worker` | The app's workflow scheduler | The park budget (~50 min) is spent |
+| `scheduled-worker` | The app's workflow scheduler | A full idle park budget (~50 min) is spent |
 
 The mode is named in the **workflow prompt**, one line, never restated — so `agent.md` stays the one
 source of truth and there is no second copy to drift. A run whose prompt names no mode is
@@ -1619,6 +1620,11 @@ The scheduling shape matters as much as the schedule:
 - **Each agent parks across most of its interval**, so dispatch stays 0–16 ms *while parked* — the
   schedule does not become the latency. It only bounds the gap between one session exiting and the
   next starting.
+- **A completed task resets the idle budget.** The worker immediately starts a fresh roughly
+  50-minute listening window, regardless of how long implementation, review and deployment took.
+  Work time is not park time, and a seconds-long empty-queue probe is not a listening handoff. If
+  the current host turn cannot sustain that window, it starts and verifies a replacement
+  scheduled-worker session before exiting rather than waiting for the next hourly tick.
 - **The five workflows are staggered around the hour**, one per model, so their parked windows
   overlap and every `readyModel` has a live agent. That is also what keeps `unservedModels` empty,
   which is what keeps the stall banner honest.
@@ -1653,11 +1659,12 @@ held shut by hours-old manual sessions still parked under the v2 "wait indefinit
 whose previous run had completed, fired (`trigger: "schedule"`, a fresh worktree session, 0 ms after
 its slot). The other four had to be told to wind down before their schedules could take effect.
 
-So the park budget in `agent.md` §0.2 is a **hard requirement, not tidiness**, and v4 of that
-document says so in those words. It is also why the mode had to reach every workflow prompt in the
-same pass: one agent left on the old contract is one workflow permanently dark, and — because a
-parked worker still heartbeats and still looks perfectly healthy on the dashboard — dark in the
-quietest way this system has.
+So the idle park budget in `agent.md` §0.2 is a **hard requirement, not tidiness**, and v14 makes
+both edges explicit: a worker cannot park forever and suppress its own schedule, but it also cannot
+count task execution as listening and exit immediately after completion. It is also why the mode
+had to reach every workflow prompt in the same pass: one agent left on the old contract is one
+workflow permanently dark, and — because a parked worker still heartbeats and still looks perfectly
+healthy on the dashboard — dark in the quietest way this system has.
 
 > **`ready = 0` does not mean a worker is idle**, and confusing the two nearly cost a task during
 > this very migration. A claimed task **leaves the ready queue** the moment it is claimed, so a
