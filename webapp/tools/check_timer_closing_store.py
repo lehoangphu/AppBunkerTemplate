@@ -75,6 +75,19 @@ def main() -> int:
         [{"id": "custom", "text": "Hẹn gặp lại."}],
     )
     check(
+        "a custom line keeps its translation cache",
+        store.clean_closing([{
+            "id": "custom",
+            "text": "  Hẹn gặp lại.  ",
+            "translations": {"vi": "  Hẹn gặp lại.  ", "en": "  See you.  ", "fr": "À bientôt."},
+        }]),
+        [{
+            "id": "custom",
+            "text": "Hẹn gặp lại.",
+            "translations": {"vi": "Hẹn gặp lại.", "en": "See you."},
+        }],
+    )
+    check(
         "an empty custom line is dropped",
         store.clean_closing([{"id": "custom", "text": "   "}, {"id": "done"}]),
         [{"id": "done"}],
@@ -87,6 +100,15 @@ def main() -> int:
     check(
         "custom text is capped",
         len(store.clean_closing([{"id": "custom", "text": "x" * 900}])[0]["text"]),
+        store.MAX_CLOSING_TEXT,
+    )
+    check(
+        "custom translations are capped",
+        len(store.clean_closing([{
+            "id": "custom",
+            "text": "x",
+            "translations": {"en": "y" * 900},
+        }])[0]["translations"]["en"]),
         store.MAX_CLOSING_TEXT,
     )
     check(
@@ -107,7 +129,11 @@ def main() -> int:
     steps = [{"label": "One", "intro": "", "sound": "temple", "seconds": 60}]
     arranged = [
         {"id": "seeYou"},
-        {"id": "custom", "text": "Cảm ơn bạn."},
+        {
+            "id": "custom",
+            "text": "Cảm ơn bạn.",
+            "translations": {"vi": "Cảm ơn bạn.", "en": "Thank you."},
+        },
         {"id": "done"},
     ]
     try:

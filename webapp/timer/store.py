@@ -237,11 +237,14 @@ def clean_closing(raw) -> list[dict]:
     The client sends the chosen phrases **in the order the user arranged them**, so the order of
     this list is the whole of the arrangement and is preserved exactly.
 
-    Each item is ``{"id": <phrase id>}``, or ``{"id": "custom", "text": "…"}`` for words the user
-    typed. An id this deployment does not know is **dropped**, not defaulted: unlike a sound, there
-    is no phrase that is obviously the right substitute, and saying the wrong thing at the end of
-    somebody's session is worse than saying one thing fewer. A ``custom`` entry with no text is
-    dropped for the same reason — an empty phrase would render as a stray separator.
+    Each item is ``{"id": <phrase id>}``, or
+    ``{"id": "custom", "text": "…", "translations": {"vi": "…", "en": "…"}}`` for words the
+    user typed. The translation cache is nested in the custom part so old phrase ids remain
+    language-neutral and no database migration is needed. An id this deployment does not know is
+    **dropped**, not defaulted: unlike a sound, there is no phrase that is obviously the right
+    substitute, and saying the wrong thing at the end of somebody's session is worse than saying
+    one thing fewer. A ``custom`` entry with no text is dropped for the same reason — an empty
+    phrase would render as a stray separator.
 
     ``None``/absent (a client that predates this, or a chain saved before it) returns
     :data:`DEFAULT_CLOSING`, which is the single line the app used to show. Returning ``[]`` there
@@ -263,7 +266,15 @@ def clean_closing(raw) -> list[dict]:
         if phrase_id == CUSTOM_PHRASE:
             text = _clean_text(item.get("text"), MAX_CLOSING_TEXT)
             if text:
-                parts.append({"id": CUSTOM_PHRASE, "text": text})
+                translations = {
+                    key: _clean_text(value, MAX_CLOSING_TEXT)
+                    for key, value in (item.get("translations") or {}).items()
+                    if key in ("vi", "en") and isinstance(value, str) and value.strip()
+                } if isinstance(item.get("translations"), dict) else {}
+                part = {"id": CUSTOM_PHRASE, "text": text}
+                if translations:
+                    part["translations"] = translations
+                parts.append(part)
             continue
         if phrase_id in CLOSING_PHRASES:
             parts.append({"id": phrase_id})

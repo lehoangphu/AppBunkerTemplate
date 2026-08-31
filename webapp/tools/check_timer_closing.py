@@ -63,6 +63,7 @@ WELL_DONE_EN = "Well done."
 DEFAULT_VI = DONE_VI + SEPARATOR + WELL_DONE_VI
 DEFAULT_EN = DONE_EN + SEPARATOR + WELL_DONE_EN
 TYPED = "Cảm ơn bạn đã tập cùng tôi. Hẹn gặp lại."
+TYPED_EN = "Thank you for practicing with me. See you again."
 # What a browser copy written by the *old* page looks like: chosen ids, arranged, with one line of
 # the user's own words on the end.
 LEGACY = [{"id": "done"}, {"id": "seeYou"}, {"id": "custom", "text": "Cảm ơn bạn."}]
@@ -97,6 +98,12 @@ PRELUDE = """
   const realFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
     const url = (typeof input === "string") ? input : (input && input.url) || "";
+    if (url.indexOf("/timer/api/translate") !== -1) {
+      const body = JSON.parse((init && init.body) || "{}");
+      const text = body.text === %s ? %s : body.text;
+      return Promise.resolve(new Response(JSON.stringify({ text: text }),
+        { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
     if (url.indexOf("/timer/config") === -1) {
       return realFetch(input, init);
     }
@@ -144,7 +151,11 @@ PRELUDE = """
   window.__errors = [];
   window.addEventListener("error", (e) => window.__errors.push(String(e.message)));
 })();
-""" % json.dumps(json.dumps(SEED_CHAIN, ensure_ascii=False))
+""" % (
+    json.dumps(json.dumps(SEED_CHAIN, ensure_ascii=False)),
+    json.dumps(TYPED, ensure_ascii=False),
+    json.dumps(TYPED_EN, ensure_ascii=False),
+)
 
 STATE_JS = """
 (() => {
@@ -300,15 +311,23 @@ async def run(cdp):
     check("what was typed reached localStorage", TYPED in (state["stored"] or ""),
           (state["stored"] or "")[:200])
     check("stored as one line of the user's own words",
-          json.loads(state["stored"]) == [{"id": "custom", "text": TYPED}],
+          json.loads(state["stored"]) == [{
+              "id": "custom",
+              "text": TYPED,
+              "translations": {"vi": TYPED},
+          }],
           (state["stored"] or "")[:200])
 
-    print("\n5. Once typed, the language buttons leave it alone")
+    print("\n5. Once typed, the language buttons translate it and retain both versions")
     await cdp.js("document.querySelector('.tm-lang-btn[data-lang=\"en\"]').click()")
-    await asyncio.sleep(0.3)
+    await asyncio.sleep(0.6)
     state = await cdp.state()
-    check("the user's words are not rewritten", state["value"] == TYPED,
+    check("the user's words are translated", state["value"] == TYPED_EN,
           json.dumps(state["value"], ensure_ascii=False))
+    stored = json.loads(state["stored"])
+    check("both languages are cached",
+          stored[0].get("translations") == {"vi": TYPED, "en": TYPED_EN},
+          json.dumps(stored, ensure_ascii=False))
     await cdp.js("document.querySelector('.tm-lang-btn[data-lang=\"vi\"]').click()")
     await asyncio.sleep(0.3)
 

@@ -88,10 +88,10 @@ Verified by dev-only checks, none of them in `requirements.txt`:
 | `webapp/tools/check_timer_speed.py` | the **reading-speed control**: both controls present and stopping at the ends of the range, the pace surviving a reload, `speed=` reaching `/api/tts` for introductions and `0` for announcements, the device voice's `rate` dropping, a mid-reading nudge NOT rewriting what the chain is saved as, and a fresh run starting at the chain's configured pace | Playwright |
 | `webapp/tools/check_timer_ios_audio.py` | the **installed iOS paths**: content-addressed CSS/JS bypassing a stale unversioned service-worker entry; the `playback` session claimed on Start; a real interruption falling back to the device voice; a healthy context staying Azure; resume on return/tap; an interrupted started clip falling back within five seconds; an audibly finished clip advancing as Azure even when installed WebKit omits `ended` and stops its audio clock; and a content-free diagnostic trace spanning Start through first-timer dispatch | Playwright |
 | `webapp/tools/check_timer_fullscreen.py` | **full-screen editing** of both introduction boxes: the overlay filling the viewport and covering the pinned chrome, what is typed being saved, Exit and Escape restoring the page, a redraw never stranding the scroll lock, the label following the language, and the safe-area insets | Playwright |
-| `webapp/tools/check_timer_translation.py` | loading Vietnamese-authored text while English is selected: the chain introduction, timer labels and timer introductions all translate, both when the saved chain carries `language: "vi"` and when a legacy row returns `language: null` with a mixture of empty and Vietnamese-only translation caches | Playwright |
+| `webapp/tools/check_timer_translation.py` | loading Vietnamese-authored text while English is selected: the chain introduction, timer labels, timer introductions **and custom closing words** all translate, both when the saved chain carries `language: "vi"` and when a legacy row returns `language: null` with a mixture of empty and Vietnamese-only translation caches; a pending translation debounce from the previous chain cannot relabel the loaded closing | Playwright |
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
-| `webapp/tools/check_timer_closing.py` | the **closing words**: one box and none of the old chooser's controls, the default wording and its following the interface language, typing being kept without pressing anything, the language buttons then leaving it alone, surviving a reload, the line shown on the run head **and spoken** at the reading pace, an empty box staying empty, and an ending arranged by the **old** page being carried into the box | Chrome over the DevTools protocol |
-| `webapp/tools/check_timer_closing_store.py` | the closing words **through the database**: absent vs empty, an unknown id dropped rather than defaulted, the order surviving, the ceilings, and the `closing` column being added to an already-deployed table | `store.py` and a real database |
+| `webapp/tools/check_timer_closing.py` | the **closing words**: one box and none of the old chooser's controls, the default wording following the interface language, typed Vietnamese translating to English with both variants cached, surviving a reload, the line shown on the run head **and spoken** at the reading pace, an empty box staying empty, and an ending arranged by the **old** page being carried into the box | Chrome over the DevTools protocol |
+| `webapp/tools/check_timer_closing_store.py` | the closing words **through the database**: absent vs empty, an unknown id dropped rather than defaulted, custom `{vi,en}` caches cleaned and retained, the order and ceilings surviving, and the `closing` column being added to an already-deployed table | `store.py` and a real database |
 | `webapp/tools/check_timer_favourites.py` | **favourites through the database**: a star being per reader and not leaking between them, a signed-out visitor still getting Explore, your own chain kept out of your own favourites, starring twice storing one star, un-starring what was never starred not being an error, starring a chain that does not exist, and a deleted chain taking everybody's stars with it | `store.py` and a real database |
 | `webapp/tools/check_timer_stars.py` | the **star on the page**: where it is offered, starring not asking, un-starring asking **and a dismissed confirm sending nothing**, confirming clearing it from both lists at once, the empty state naming where the star is, and no stars at all when signed out | Playwright |
 | `webapp/tools/check_timer_share.py` | **sharing, and read-only**: the QR code decoded back to exactly the link it is shown with, its quiet zone and the three finder patterns, the page and the server agreeing on the `?chain=` parameter, a chain read by id, a 404 for one that has gone, Explore not being shadowed by the new route — then in a real browser: a shared link opening read-only with the banner, every box read-only and drawn as text, the dials, Add and Save gone, typing changing nothing, "make a copy" restoring all of it, the QR dialog drawing an image the browser really decoded, and Escape closing it | `zxing-cpp` + the Flask test client + Playwright |
@@ -966,7 +966,7 @@ or from the reading's completion callback, so there is only one path to get wron
 `localStorage["timer-intro"]`, beside the working chain, so it is not retyped after a reload. The
 per-language cache in `localStorage["timer-intro-translations"]` stores Vietnamese and English text.
 Switching language uses a cached translation when present; otherwise it lazily calls
-`POST /timer/api/translate` for every timer label and instruction. On initial load, the saved
+`POST /timer/api/translate` for every timer label, instruction and custom closing part. On initial load, the saved
 translation cache identifies a field's source language; when that cache is absent, the saved chain's
 `language` identifies the primary wording instead. Missing fields are translated into the selected
 language before the restored chain is displayed. Rows written before `language` existed default to
@@ -1004,10 +1004,11 @@ empty-state note. Seven controls to say one sentence — and anyone who wanted t
 type them into a box that was already sitting there, which made the chooser a detour around the
 answer. The owner asked for the box and nothing else, so the box is all that is left.
 
-**The wire format did not change with it.** A chain still stores a *list of parts*:
+**The outer wire format did not change with it.** A chain still stores a *list of parts*:
 
-* `{"id": "custom", "text": "…"}` — what the box writes, always exactly one of them, or none;
-* `{"id": "seeYou"}` — a ready-made line, which only a chain saved by the older page carries.
+* `{"id": "custom", "text": "…", "translations": {"vi": "…", "en": "…"}}` — authored words,
+  with either or both cached language variants; a legacy custom part may have only `id` and `text`;
+* `{"id": "seeYou"}` — a ready-made line, carried by older chains and by an untouched default.
 
 That is what lets this ship without a migration, without a second column, and without a window
 during a rollout where two versions of the page disagree about what a chain means.
@@ -1015,14 +1016,30 @@ during a rollout where two versions of the page disagree about what a chain mean
 **Reading an old ending is a real path, not a courtesy.** `partsToText` flattens the stored parts —
 resolving each id through the page's string table — and joins them with a **space** into the box.
 `check_timer_closing.py` §11 drives exactly that, from a `localStorage` copy written in the old
-shape. It is a **one-way door for a given chain**: ids follow the interface language and typed words
-cannot, so once an old ending has been loaded into the box and saved, it is frozen into the language
-it was flattened in. That is the price of a box someone can type in, and it is the trade that was
-asked for.
+shape. The structured parts stay in client state while the box is unedited, so phrase ids continue
+to follow the interface language and custom parts use their selected-language cache. The first edit
+intentionally collapses the displayed sentence into one custom part: from that point it is authored
+text and follows the same automatic translation rules as an introduction.
 
 `store.CLOSING_PHRASES` therefore still exists and is still accepted, `clean_closing` still drops an
 unknown id rather than substituting one, and `/timer/config` still publishes the list. Nothing writes
-ids any more.
+new chooser arrangements, but an untouched default retains its ids so it remains localisable.
+
+#### Custom words translate with the rest of a restored chain
+
+On chain load, each custom part is matched against its nested `translations` cache. If there is no
+cache — the shape used by every older custom ending — the chain's authored `language` identifies the
+source. A missing or null legacy language means Vietnamese, exactly as it does for the introduction
+and timer fields. If the selected language is missing, the page calls `POST /timer/api/translate`,
+keeps the source visible while it waits, stores the result beside it, then redraws the box and run
+head. Ready-made phrase ids use the local string table and never spend a model call.
+
+Typing replaces the part with the current-language text, invalidates the old opposite variant and
+debounces regeneration of that variant by 500 ms. A revision token prevents an older response from
+overwriting newer typing or a later language switch. A failed translation leaves the source words
+visible and cached; switching language or reloading can retry later. Both variants travel inside
+`closing`, so reopening the chain does not repeatedly translate the same ending and an older client
+can still display the top-level `text`.
 
 #### The default is wording the app wrote, so it follows the language — until it doesn't
 
@@ -1037,9 +1054,10 @@ always ended on, plus the one that makes a session feel finished rather than mer
   into whichever language happened to be on screen the first time the page was opened — and it would
   then never move again, because a stored value is by definition the user's.
 
-The first keystroke sets it false for good, and from that moment the language buttons leave the text
-alone. Loading a chain sets it from what the chain carries: absent (a chain saved before the closing
-words existed) is the default, an explicit list — including an empty one — is not.
+The first keystroke sets it false for good, and from that moment the text is treated as authored
+content: language buttons select or generate its cached counterpart rather than replacing it with
+the app default. Loading a chain sets it from what the chain carries: absent (a chain saved before
+the closing words existed) is the default, an explicit list — including an empty one — is not.
 
 #### Absent and empty are different, on both sides
 
@@ -1543,8 +1561,9 @@ Three tables, all prefixed with the app name like every app's:
 spoken introduction, `''` when there is none), `intro_translations` (JSON text containing cached
 `vi`/`en` text), `language` (`vi` or `en`, the primary authored-text language; legacy default `vi`),
 `closing` (the closing words as JSON text — one
-`custom` part from the box, or the arranged lines of a chain saved by the older page; `''` on a row
-written before the feature existed), `steps` (JSON text), `created_at`, `updated_at`
+`custom` part from the box with an optional nested `{vi,en}` translation cache, or the phrase ids
+of an untouched default/chain saved by the older page; `''` on a row written before the feature
+existed), `steps` (JSON text), `created_at`, `updated_at`
 (indexed).
 
 **`timer_chain_loads`** — `id` (PK), `chain_id` (indexed), `loaded_at`. **One row per load of a
@@ -1617,8 +1636,9 @@ adds whichever are missing — `intro`, `closing`, `intro_speed` (`INTEGER NOT N
 `intro_translations` (`TEXT NOT NULL DEFAULT '{}'`) and `language`
 (`VARCHAR(2) NOT NULL DEFAULT 'vi'`). A chain saved before those columns existed reads back at step 0,
 with no translation cache, and as Vietnamese-authored. Those are the pace and source language the app
-originally used, so old chains can now regenerate English text without changing how they read in
-Vietnamese.
+originally used, so old chains can now regenerate English introduction, timer and custom closing
+text without changing how they read in Vietnamese. Closing translations need no column migration:
+they are optional keys inside the existing `closing` JSON.
 
 Ceilings enforced in `store.py` (and mirrored in the client): **60** steps, **86399** seconds per
 step, 120-character names, 80-character labels, and **8** closing lines of which any typed one is
@@ -1628,7 +1648,8 @@ timer's are stored exactly as typed; the only bound is `MAX_TEXT_ABSOLUTE` (100,
 `store.clean_steps` drops anything unusable — a non-integer duration, zero or negative
 seconds, a non-object — normalises the closing sound with `clean_sound`, and a chain that ends up
 with no steps is rejected as a client bug rather than stored. `store.clean_closing` drops an
-unknown phrase id and an empty custom line for the same reason.
+unknown phrase id and an empty custom line for the same reason, preserves only `vi`/`en` custom
+translation keys, and applies the same 500-character ceiling to each cached variant.
 
 ---
 

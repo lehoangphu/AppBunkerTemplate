@@ -456,8 +456,10 @@
   let introTranslations = {};
   let translationRevision = 0;
   let introRevision = 0;
+  let closingRevision = 0;
   const TRANSLATION_DEBOUNCE_MS = 500;
   let introTranslationTimer = 0;
+  let closingTranslationTimer = 0;
   let capabilities = { persists: false, signIn: false, signedIn: false };
   let autoSaveTimer = 0;
   let autoSaveInFlight = false;
@@ -983,10 +985,9 @@
   // anyway, so the picker was a detour around the box it sat next to.
   //
   // **The wire format did not change**: the box is sent as a single `custom` part, and a chain saved
-  // by the old page — a list of phrase ids — is flattened into the box when it is loaded. That is
-  // what lets this ship without a migration, and what keeps a half-rolled-out deployment agreeing
-  // with itself. It is a one-way door for a given chain: ids follow the interface language and
-  // typed words cannot, which is the price of the box and exactly what was asked for.
+  // by the old page can still carry phrase ids. Custom parts may additionally carry a nested
+  // `{vi, en}` translation cache. Keeping that cache on the part means phrase ids continue to
+  // localise from the string table and existing database rows need no migration.
   //
   // Kept beside the chain in localStorage, and saved with the chain in the database. Both, on
   // purpose: the browser copy is the answer to "I set this up and closed the tab", and the chain
@@ -997,12 +998,17 @@
   // **not** persisted — writing it would freeze the default into whichever language happened to be
   // on screen the first time the page was opened. The first keystroke ends that for good.
   let closingDefaulted = true;
+  let closingState = [];
 
   function phraseText(part) {
     if (!part) {
       return "";
     }
     if (part.id === CUSTOM_PHRASE) {
+      if (part.translations && typeof part.translations[lang] === "string"
+          && part.translations[lang].trim()) {
+        return part.translations[lang].trim();
+      }
       return (part.text || "").trim();
     }
     return CLOSING_PHRASES.indexOf(part.id) === -1 ? "" : t("closing.phrase." + part.id);
@@ -1028,7 +1034,17 @@
       if (part.id === CUSTOM_PHRASE) {
         const text = typeof part.text === "string" ? part.text.trim().slice(0, MAX_CLOSING_TEXT) : "";
         if (text) {
-          parts.push({ id: CUSTOM_PHRASE, text: text });
+          const translations = {};
+          if (part.translations && typeof part.translations === "object") {
+            ["vi", "en"].forEach(function (key) {
+              if (typeof part.translations[key] === "string" && part.translations[key].trim()) {
+                translations[key] = part.translations[key].trim().slice(0, MAX_CLOSING_TEXT);
+              }
+            });
+          }
+          const cleaned = { id: CUSTOM_PHRASE, text: text };
+          if (Object.keys(translations).length) cleaned.translations = translations;
+          parts.push(cleaned);
         }
         return;
       }
@@ -1062,7 +1078,20 @@
    *  and only a *missing* key as "this client has no closing words". */
   function closingParts() {
     const text = closingText();
-    return text ? [{ id: CUSTOM_PHRASE, text: text }] : [];
+    if (!text) return [];
+    if (closingDefaulted) {
+      return closingState.map(function (part) { return { id: part.id }; });
+    }
+    return closingState.map(function (part) {
+      if (part.id !== CUSTOM_PHRASE) return { id: part.id };
+      const translations = Object.assign({}, part.translations || {});
+      const current = translations[lang] || part.text;
+      return {
+        id: CUSTOM_PHRASE,
+        text: current,
+        translations: translations,
+      };
+    });
   }
 
   function persistClosing() {
@@ -1081,8 +1110,16 @@
   /** Put a chain's closing words in the box. `raw` absent means "this chain predates them", which
    *  answers the default rather than silently leaving the previous chain's ending attached. */
   function setClosing(raw) {
+    if (closingTranslationTimer) {
+      window.clearTimeout(closingTranslationTimer);
+      closingTranslationTimer = 0;
+    }
+    closingRevision += 1;
     closingDefaulted = !Array.isArray(raw);
-    closingTextEl.value = closingDefaulted ? defaultClosingText() : partsToText(cleanClosing(raw));
+    closingState = closingDefaulted
+      ? DEFAULT_CLOSING.map(function (id) { return { id: id }; })
+      : cleanClosing(raw);
+    closingTextEl.value = partsToText(closingState);
     persistClosing();
     renderRun();
   }
@@ -1098,7 +1135,8 @@
       // Never set, or set by a page that had nothing of the user's to keep: the default stands, and
       // stays in step with the language buttons.
       closingDefaulted = true;
-      closingTextEl.value = defaultClosingText();
+      closingState = DEFAULT_CLOSING.map(function (id) { return { id: id }; });
+      closingTextEl.value = partsToText(closingState);
       return;
     }
     try {
@@ -1106,26 +1144,72 @@
       // a single custom part. Both flatten the same way, so an upgrade keeps the user's ending.
       // An empty array read back must survive as an empty box — that is a choice someone made.
       closingDefaulted = false;
-      closingTextEl.value = partsToText(cleanClosing(JSON.parse(raw)));
+      closingState = cleanClosing(JSON.parse(raw));
+      closingTextEl.value = partsToText(closingState);
     } catch (_e) {
       closingDefaulted = true;
-      closingTextEl.value = defaultClosingText();
+      closingState = DEFAULT_CLOSING.map(function (id) { return { id: id }; });
+      closingTextEl.value = partsToText(closingState);
     }
   }
 
-  /** The language changed. Only wording we wrote follows it — anything typed is the user's. */
-  function refreshClosingDefault() {
-    if (closingDefaulted) {
-      closingTextEl.value = defaultClosingText();
-    }
+  function renderClosingLanguage() {
+    closingTextEl.value = partsToText(closingState);
+  }
+
+  async function translateClosingFor(target, fallbackSource, revision, saveAfter) {
+    if (closingRevision !== revision) return;
+    const work = [];
+    closingState.forEach(function (part) {
+      if (part.id !== CUSTOM_PHRASE || !part.text) return;
+      part.translations = part.translations || {};
+      let sourceLang = translationSource(part.translations, part.text);
+      if (!sourceLang) {
+        sourceLang = fallbackSource === "en" ? "en" : "vi";
+        part.translations[sourceLang] = part.text;
+      }
+      if (part.translations[target] || sourceLang === target) return;
+      const source = part.translations[sourceLang] || part.text;
+      work.push(getJson(BASE + "/api/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({ text: source, source: sourceLang, target: target }),
+      }).then(function (res) {
+        if (closingRevision !== revision || !res.ok || !res.body
+            || typeof res.body.text !== "string" || !res.body.text.trim()) return;
+        part.translations[target] = res.body.text.trim().slice(0, MAX_CLOSING_TEXT);
+      }));
+    });
+    renderClosingLanguage();
+    await Promise.all(work);
+    if (closingRevision !== revision) return;
+    renderClosingLanguage();
+    persistClosing();
+    if (saveAfter) scheduleAutoSave();
+    renderRun();
   }
 
   function closingChanged() {
     // The first keystroke makes the box the user's, whatever it happens to say at that moment.
     closingDefaulted = false;
+    closingRevision += 1;
+    const revision = closingRevision;
+    const text = closingText();
+    closingState = text
+      ? [{ id: CUSTOM_PHRASE, text: text, translations: { [lang]: text } }]
+      : [];
     persistClosing();
     prefetchEditedVoice(closingTextEl.value);
     scheduleAutoSave();
+    if (closingTranslationTimer) window.clearTimeout(closingTranslationTimer);
+    if (text) {
+      const sourceLang = lang;
+      const target = sourceLang === "vi" ? "en" : "vi";
+      closingTranslationTimer = window.setTimeout(function () {
+        closingTranslationTimer = 0;
+        translateClosingFor(target, sourceLang, revision, true);
+      }, TRANSLATION_DEBOUNCE_MS);
+    }
     // The run head shows the closing line when a chain has finished, so editing it while looking at
     // a finished run must be visible immediately — otherwise the box appears not to work.
     renderRun();
@@ -3717,6 +3801,7 @@
         work.push(translateStepField(step, field, lang, sourceLang, source, revision));
       });
     });
+    work.push(translateClosingFor(lang, fallbackSource, closingRevision, true));
     await Promise.all(work);
     if (revision === translationRevision) {
       renderList();
@@ -4519,7 +4604,9 @@
     }
     lang = next;
     translationRevision += 1;
+    closingRevision += 1;
     const currentTranslationRevision = translationRevision;
+    const currentClosingRevision = closingRevision;
     try { window.localStorage.setItem(LANG_KEY, lang); } catch (_e) { /* ignore */ }
     applyStaticI18n();
     if (introTranslations[next]) {
@@ -4532,9 +4619,10 @@
     // redrawn.
     renderList();
     translateStepsFor(next, previous, currentTranslationRevision);
-    // Before the run head: it shows the closing line when a chain has finished, so the box has to be
-    // in the new language before the head is drawn from it.
-    refreshClosingDefault();
+    // Phrase ids localise synchronously. Authored text uses its cache immediately and fills a
+    // missing counterpart asynchronously, leaving the source visible if translation is unavailable.
+    renderClosingLanguage();
+    translateClosingFor(next, previous, currentClosingRevision, true);
     renderRun();
     renderFilter();
     renderExplore();

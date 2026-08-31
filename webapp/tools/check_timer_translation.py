@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 
 from playwright.sync_api import sync_playwright
 
@@ -23,7 +24,7 @@ CHAIN = {
     "intro": "Hãy ngồi thoải mái.",
     "introTranslations": {},
     "language": "vi",
-    "closing": [],
+    "closing": [{"id": "custom", "text": "Cảm ơn bạn đã thực hành."}],
     "introSpeed": 0,
     "steps": [{
         "label": "Hít thở",
@@ -44,6 +45,7 @@ TRANSLATIONS = {
     "Hãy ngồi thoải mái.": "Sit comfortably.",
     "Hít thở": "Breathe",
     "Hít vào thật chậm.": "Breathe in slowly.",
+    "Cảm ơn bạn đã thực hành.": "Thank you for practicing.",
 }
 
 
@@ -86,6 +88,10 @@ def run_case(browser, base_url: str, *, legacy: bool) -> bool:
     def translate(route) -> None:
         body = route.request.post_data_json
         requests.append(body)
+        # Let an edit's debounce expire while a legacy chain is being restored. The stale callback
+        # must not label the newly loaded Vietnamese closing as English or suppress its translation.
+        if legacy and body["text"] == CHAIN["intro"]:
+            time.sleep(0.7)
         route.fulfill(json={"text": TRANSLATIONS[body["text"]]})
 
     page.route("**/timer/api/translate-intro", translate)
@@ -93,11 +99,18 @@ def run_case(browser, base_url: str, *, legacy: bool) -> bool:
     page.goto(base_url.rstrip("/") + "/timer", wait_until="domcontentloaded")
     page.click("#tm-tab-explore")
     page.wait_for_selector("#tm-explore .tm-card")
+    if legacy:
+        page.evaluate("""() => {
+          const box = document.querySelector("#tm-closing-text");
+          box.value = "An English edit that belongs to the previous chain.";
+          box.dispatchEvent(new Event("input", { bubbles: true }));
+        }""")
     page.click("#tm-explore .tm-card button:text-is('Load')")
     page.wait_for_function(
         """() => document.querySelector("#tm-intro").value === "Sit comfortably."
           && document.querySelector(".tm-item-label").value === "Breathe"
           && document.querySelector(".tm-item-intro-box").value === "Breathe in slowly."
+          && document.querySelector("#tm-closing-text").value === "Thank you for practicing."
         """
     )
 
@@ -106,6 +119,7 @@ def run_case(browser, base_url: str, *, legacy: bool) -> bool:
       intro: document.querySelector("#tm-intro").value,
       label: document.querySelector(".tm-item-label").value,
       stepIntro: document.querySelector(".tm-item-intro-box").value,
+      closing: document.querySelector("#tm-closing-text").value,
     })""")
     expected_requests = {
         (text, "vi", "en") for text in TRANSLATIONS
@@ -120,6 +134,7 @@ def run_case(browser, base_url: str, *, legacy: bool) -> bool:
         "intro": "Sit comfortably.",
         "label": "Breathe",
         "stepIntro": "Breathe in slowly.",
+        "closing": "Thank you for practicing.",
     }, str(values))
     ok &= check(f"{label}: Vietnamese was sent as the source",
                 actual_requests == expected_requests, str(requests))
