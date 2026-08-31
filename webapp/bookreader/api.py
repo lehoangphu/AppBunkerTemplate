@@ -30,7 +30,7 @@ import auth
 import db
 
 from . import blocks as blocking
-from . import access, extract, language, realtime, store, tts
+from . import access, extract, language, realtime, share, store, tts
 from .schema import VISIBILITIES
 
 # get_engine() raises RuntimeError when no connection string is set, which is an ordinary state.
@@ -430,6 +430,25 @@ def register_api(bp) -> None:
             generatedOutline=bool(toc) and all(chapter["generated"] for chapter in toc),
             voices=list(tts.voices_for(book_language)),
             defaultVoice=tts.default_voice_for(book_language),
+        )
+
+    @bp.route("/books/<book_id>/share")
+    def share_book(book_id: str):
+        """The book's canonical deep link and the same link as a QR code."""
+        try:
+            book = store.get_book(book_id, **_access())
+        except STORE_ERRORS:
+            return jsonify(error="The library is unavailable."), 503
+        if book is None:
+            return jsonify(error="That book was not found."), 404
+
+        url = share.share_url(book_id)
+        return jsonify(
+            bookId=book_id,
+            title=book["title"],
+            public=book.get("visibility") == store.PUBLIC,
+            url=url,
+            qr=share.qr_data_uri(url),
         )
 
     @bp.route("/books/<book_id>/blocks")

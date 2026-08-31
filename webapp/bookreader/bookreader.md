@@ -23,7 +23,8 @@ scratch.
 5. **Share, deliberately.** A book belongs to whoever uploaded it and starts **private** — only they
    can see it, read it, hear it or discuss it. One click publishes it, and one click takes it back.
    The library therefore has two shelves: **Your books**, and the **public books** other people have
-   chosen to share.
+   chosen to share. Every card and open-book title also has a **Share** action: it opens a centered,
+   blurred popup with a QR code and copyable canonical link.
 6. **Discuss with AI.** At any point the listener can switch to discussion mode: narration pauses, the
    microphone opens and stays open, and they hold a **full-duplex spoken conversation** about the
    book — the reply is spoken back as it is generated, and talking over it cuts it off. Switching
@@ -36,7 +37,8 @@ scratch.
    a passage that spans two of them.
 8. **In English or Vietnamese.** A book is narrated in **its own** language — detected from its text,
    with native voices — and the interface itself switches between English and Vietnamese from an
-   `EN|VI` control in the top-right corner.
+   `EN|VI` control in the top-right corner. A first visit starts in Vietnamese; an explicit saved
+   choice remains authoritative.
 
 ---
 
@@ -52,6 +54,7 @@ webapp/bookreader/
   blocks.py                       text -> narration blocks on sentence boundaries, per chapter;
                                   also recovers a contents list from already-split text
   language.py                     what language a book is in, from its own text — no dependencies
+  share.py                        canonical deep links + server-rendered SVG QR codes
   tts.py                          Azure Speech REST synthesis + the voice list, per language
   realtime.py                     one-shot discussion over Azure OpenAI GPT-realtime (fallback)
   stream.py                       the full-duplex WebSocket bridge (the path in use)
@@ -418,12 +421,12 @@ as the Translator for Vietnamese app's, deliberately.
   missing only from the Vietnamese dictionary shows English rather than `shelf.count`. That makes an
   untranslated string invisible, which is why the test suite compares the English and Vietnamese
   answers for all ~51 keys and requires them to differ.
-- `LANGS` is `["en", "vi"]`; anything else, from a cookie or from `navigator.languages`, is ignored.
+- `LANGS` is `["en", "vi"]`; anything else from a cookie is ignored.
 - `countLabel()` exists because English pluralises and Vietnamese does not: `1 book` / `2 books`
   against `1 cuốn sách` / `2 cuốn sách`.
 
-The choice lives in the `br_uilang` cookie for a year. With no cookie the language comes from
-`navigator.languages`, so a Vietnamese browser gets Vietnamese on the first visit; otherwise English.
+The choice lives in the `br_uilang` cookie for a year. With no valid cookie the first visit is
+Vietnamese, independent of browser locale. A valid saved English or Vietnamese choice is preserved.
 
 **Switching redraws, it does not reload.** A reload would throw away the open book, the scroll
 position and the player state in order to change some labels. `switchUiLang()` re-runs `applyStatic`,
@@ -798,6 +801,7 @@ All under `/bookreader`.
 | POST | `/books/<id>/visibility` | publish a book or take it private again (owner only) |
 | POST | `/upload` | multipart file → extract, chapter, block, store |
 | GET | `/books/<id>` | metadata, chapters, and this listener's saved position |
+| GET | `/books/<id>/share` | canonical deep link and QR code for an accessible book |
 | GET | `/books/<id>/blocks` | a window of block text |
 | GET | `/books/<id>/audio/<idx>` | narration audio for one block |
 | GET/POST | `/books/<id>/progress` | read / save the listener's block index |
@@ -1033,6 +1037,27 @@ flag column.
 The contents ride along with the book rather than getting their own request: the reader always wants
 both, and a table of contents is a handful of rows. A database failure while reading them degrades
 to `chapters: []` rather than failing the book — losing chapter navigation must not lose the book.
+
+### `GET /books/<id>/share`
+
+No parameters. The route applies the same owner/public visibility rule as opening a book: `404` for
+an unknown book or a private book the caller does not own, and `503` when the database is
+unreachable. `200` returns:
+
+```json
+{
+  "bookId": "book-uuid",
+  "title": "The Book",
+  "public": true,
+  "url": "https://appbunker.org/bookreader?book=book-uuid",
+  "qr": "data:image/svg+xml;base64,..."
+}
+```
+
+`url` is built from the current origin and the canonical `book` query parameter; the SVG QR encodes
+that exact string, with black modules on white and a four-module quiet zone. An owner may generate a
+link while a book is private, but recipients continue to get `404` until it is published. The popup
+says so rather than implying that copying the link changes visibility.
 
 ### `GET /books/<id>/blocks`
 
@@ -1830,6 +1855,23 @@ overlap it. Both live in one flex row.
 library, the notes, and, if a book is open, the contents, the text, the position line, the
 visibility control, the status label and both play buttons. A reload would have been three lines
 shorter and would have thrown away the open book, the scroll position and the player state.
+
+### Sharing popup and deep links
+
+Each library card positions a Share button in its title area without nesting buttons; the reader
+header carries the same action beside the open title. It fetches `GET /books/<id>/share` only when
+opened. The fixed overlay centers the popup, dims and blurs everything behind it, accounts for safe
+areas, locks body scrolling, and closes on its close button, backdrop click, or `Escape`. Focus moves
+into the popup, `Tab`/`Shift+Tab` remain inside it, and close restores the triggering control.
+
+Copy prefers `navigator.clipboard.writeText`; an off-screen textarea plus `execCommand("copy")`
+supports older/insecure contexts. If both fail, the visible 16px URL input is focused and selected so
+manual copying remains possible.
+
+Opening a book writes `?book=<id>` with `history.replaceState`; returning to the library removes it.
+Startup reads that parameter after configuration and the library are ready, then opens the same book.
+This keeps the QR/link destination canonical without forcing a page reload or leaving stale history
+entries.
 
 ### The text pane is short by design
 

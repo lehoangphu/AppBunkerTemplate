@@ -88,7 +88,11 @@
   <!-- Reader -------------------------------------------------------------- -->
   <section class="br-reader" id="br-reader" hidden>
     <header class="br-reader-head">
-      <h2 id="br-title">…</h2>
+      <div class="br-reader-title-row">
+        <h2 id="br-title">…</h2>
+        <button class="br-share br-reader-share" id="br-reader-share" type="button"
+                data-i18n="share.button">Share</button>
+      </div>
       <p class="br-author" id="br-author"></p>
       <!-- Who can see this book, for its owner. Filled in by the same control the library card
            uses, so the two can never drift apart. -->
@@ -199,6 +203,25 @@
     <p id="br-disabled-text"></p>
   </section>
 </main>
+
+<!-- Sharing stays outside the page flow and uses an ordinary fixed overlay rather than <dialog>,
+     which remains reliable when Book Reader runs inside the launcher's iframe. -->
+<div class="br-share-overlay" id="br-share-overlay" hidden>
+  <section class="br-share-card" role="dialog" aria-modal="true" aria-labelledby="br-share-title">
+    <button class="br-share-close" id="br-share-close" type="button"
+            data-i18n-aria="share.close" aria-label="Close sharing">×</button>
+    <h2 id="br-share-title"></h2>
+    <p class="br-share-hint" id="br-share-hint" data-i18n="share.loading">Preparing the link…</p>
+    <img class="br-share-qr" id="br-share-qr" alt="" hidden />
+    <p class="br-share-private" id="br-share-private" data-i18n="share.private" hidden>
+      This book is private. Only you can open this link until you make the book public.
+    </p>
+    <input class="br-share-url" id="br-share-url" type="text" readonly hidden />
+    <button class="br-share-copy" id="br-share-copy" type="button"
+            data-i18n="share.copy" disabled>Copy link</button>
+    <p class="br-share-status" id="br-share-status" role="status" aria-live="polite"></p>
+  </section>
+</div>
 
 <!-- Reader mode: the book, full screen, a page at a time ----------------------
      Outside <main> because it covers the whole viewport rather than sitting in the page flow, and
