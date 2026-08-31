@@ -8,6 +8,7 @@
   let activeNodes = [];
   let playingButton = null;
   let releaseTimer = 0;
+  let visualTimer = 0;
 
   function audioContext() {
     if (!context) {
@@ -26,6 +27,7 @@
 
   function stopActive() {
     window.clearTimeout(releaseTimer);
+    window.clearTimeout(visualTimer);
     activeNodes.forEach((node) => {
       try {
         node.stop();
@@ -41,17 +43,18 @@
     activeNodes = [];
     if (playingButton) {
       playingButton.removeAttribute("data-playing");
+      playingButton.removeAttribute("data-shattering");
       playingButton.setAttribute("aria-pressed", "false");
       playingButton = null;
     }
   }
 
-  function envelope(ctx, start, duration, peak) {
+  function envelope(ctx, start, duration, peak, destination = ctx.destination, attack = 0.015) {
     const gain = remember(ctx.createGain());
     gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(peak, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(peak, start + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-    gain.connect(ctx.destination);
+    gain.connect(destination);
     return gain;
   }
 
@@ -81,6 +84,27 @@
     return source;
   }
 
+  function stereo(ctx, source, pan, destination) {
+    if (!ctx.createStereoPanner) {
+      source.connect(destination);
+      return;
+    }
+    const panner = remember(ctx.createStereoPanner());
+    panner.pan.value = pan;
+    source.connect(panner);
+    panner.connect(destination);
+  }
+
+  function noiseImpact(ctx, destination, start, duration, peak, filterType, frequency, pan = 0) {
+    const gain = envelope(ctx, start, duration, peak, destination, 0.003);
+    const filter = remember(ctx.createBiquadFilter());
+    filter.type = filterType;
+    filter.frequency.value = frequency;
+    filter.Q.value = filterType === "bandpass" ? 1.8 : 0.7;
+    stereo(ctx, filter, pan, gain);
+    noise(ctx, filter, start, duration);
+  }
+
   function playFart(ctx) {
     const start = ctx.currentTime;
     const output = envelope(ctx, start, 0.85, 0.7);
@@ -105,29 +129,62 @@
 
   function playBreaking(ctx) {
     const start = ctx.currentTime;
-    const output = envelope(ctx, start, 0.72, 0.58);
-    const highpass = remember(ctx.createBiquadFilter());
-    highpass.type = "highpass";
-    highpass.frequency.value = 1900;
-    highpass.connect(output);
-    noise(ctx, highpass, start, 0.72);
+    const compressor = remember(ctx.createDynamicsCompressor());
+    compressor.threshold.value = -16;
+    compressor.knee.value = 8;
+    compressor.ratio.value = 7;
+    compressor.attack.value = 0.002;
+    compressor.release.value = 0.16;
+    compressor.connect(ctx.destination);
 
-    [1320, 1780, 2390, 3120, 4010].forEach((frequency, index) => {
-      const shardGain = remember(ctx.createGain());
-      shardGain.gain.setValueAtTime(0.16, start + index * 0.025);
-      shardGain.gain.exponentialRampToValueAtTime(0.0001, start + 0.3 + index * 0.045);
-      shardGain.connect(ctx.destination);
+    // A pane first takes a dull frame impact, then tears, rings, and scatters across the floor.
+    noiseImpact(ctx, compressor, start, 0.1, 0.72, "bandpass", 620);
+    const thud = envelope(ctx, start, 0.13, 0.32, compressor, 0.002);
+    oscillator(ctx, thud, "sine", start, 0.13, 185, 68);
+    noiseImpact(ctx, compressor, start + 0.018, 0.34, 0.52, "highpass", 1850, -0.08);
+
+    const shardFrequencies = [1760, 2240, 2830, 3470, 4210, 4980, 5860, 6840, 7920];
+    shardFrequencies.forEach((baseFrequency, index) => {
+      const offset = 0.025 + index * 0.018 + Math.random() * 0.045;
+      const duration = 0.18 + Math.random() * 0.34;
+      const shardGain = envelope(
+        ctx,
+        start + offset,
+        duration,
+        0.07 + Math.random() * 0.08,
+        compressor,
+        0.002
+      );
+      const resonator = remember(ctx.createBiquadFilter());
+      resonator.type = "bandpass";
+      resonator.frequency.value = baseFrequency * (0.94 + Math.random() * 0.12);
+      resonator.Q.value = 7 + Math.random() * 8;
+      stereo(ctx, resonator, -0.9 + Math.random() * 1.8, shardGain);
       oscillator(
         ctx,
-        shardGain,
-        "triangle",
-        start + index * 0.025,
-        0.3 + index * 0.02,
-        frequency,
-        frequency * 0.72
+        resonator,
+        index % 3 === 0 ? "triangle" : "sine",
+        start + offset,
+        duration,
+        baseFrequency,
+        baseFrequency * (0.78 + Math.random() * 0.12)
       );
     });
-    return 760;
+
+    [0.29, 0.38, 0.5, 0.62, 0.76, 0.91, 1.08].forEach((offset, index) => {
+      const jitter = Math.random() * 0.045;
+      noiseImpact(
+        ctx,
+        compressor,
+        start + offset + jitter,
+        0.035 + Math.random() * 0.055,
+        0.18 - index * 0.016,
+        "highpass",
+        2300 + Math.random() * 2600,
+        -0.95 + Math.random() * 1.9
+      );
+    });
+    return 1320;
   }
 
   function playHorn(ctx) {
@@ -172,6 +229,11 @@
     playingButton = button;
     button.dataset.playing = "true";
     button.setAttribute("aria-pressed", "true");
+    if (sound === "break") {
+      void button.offsetWidth;
+      button.dataset.shattering = "true";
+      visualTimer = window.setTimeout(() => button.removeAttribute("data-shattering"), 1050);
+    }
     const name = button.querySelector(".ps-name").textContent;
     status.textContent = `Playing ${name}.`;
     releaseTimer = window.setTimeout(() => {
