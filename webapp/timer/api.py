@@ -336,6 +336,7 @@ def register_api(bp) -> None:
         # The spoken introduction is optional: a chain with nothing to say simply starts.
         intro = store.clean_intro(data.get("intro"))
         intro_translations = data.get("introTranslations")
+        language = store.clean_language(data.get("language"))
         # The closing words are optional too, and their *absence* is not the same as an empty list:
         # a client that predates them gets the line the app always showed, while a client that sends
         # `[]` has been told to say nothing at the end. `clean_closing` draws that distinction.
@@ -369,7 +370,15 @@ def register_api(bp) -> None:
 
         try:
             chain = store.save_chain(
-                owner, name, purpose, steps, intro, closing, intro_speed, intro_translations
+                owner=owner,
+                name=name,
+                purpose=purpose,
+                steps=steps,
+                intro=intro,
+                closing=closing,
+                intro_speed=intro_speed,
+                intro_translations=intro_translations,
+                language=language,
             )
         except STORE_ERRORS:
             return _error("unavailable", "The chain could not be saved right now.", 503)

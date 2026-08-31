@@ -59,6 +59,9 @@ chains = Table(
     # user, because a warm-up routine and a meditation want different words said before them.
     Column("intro", Text, nullable=False, default="", server_default=""),
     Column("intro_translations", Text, nullable=False, default="{}", server_default="{}"),
+    # The language of the primary text stored in `intro` and each step. Cached translations remain
+    # per-field; this tells an older or partially translated chain which side to regenerate from.
+    Column("language", String(2), nullable=False, default="vi", server_default="vi"),
     # The closing words, JSON-serialised: the phrases the user chose, in the order they arranged
     # them — [{"id": "done"}, {"id": "custom", "text": "Hẹn gặp lại"}]. Ids rather than sentences,
     # so the line reads in the language of whoever opens the chain; see :data:`store.CLOSING_PHRASES`.
@@ -135,6 +138,9 @@ def _migrate(engine) -> None:
     added = {
         "intro": "TEXT NOT NULL DEFAULT ''",
         "intro_translations": "TEXT NOT NULL DEFAULT '{}'",
+        # Timer was Vietnamese-only before translation metadata existed, so `vi` is the truthful
+        # backward-compatible source for rows that predate this column.
+        "language": "VARCHAR(2) NOT NULL DEFAULT 'vi'",
         "closing": "TEXT NOT NULL DEFAULT ''",
         "intro_speed": "INTEGER NOT NULL DEFAULT 0",
     }

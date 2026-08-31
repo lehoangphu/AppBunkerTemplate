@@ -576,7 +576,8 @@
       body: JSON.stringify({ text: source, source: sourceLang, target: target }),
     });
     if (!res.ok || !res.body || typeof res.body.text !== "string" || !res.body.text.trim()
-        || revision !== translationRevision) return;
+        || revision !== translationRevision
+        || (apply === false && (step[field] || "").trim() !== source)) return;
     step.translations = cleanStepTranslations(step.translations);
     step.translations[field] = step.translations[field] || {};
     step.translations[field][target] = res.body.text.trim();
@@ -591,7 +592,9 @@
     const source = (step[field] || "").trim();
     const sourceLang = lang;
     const target = sourceLang === "vi" ? "en" : "vi";
-    const revision = ++translationRevision;
+    // Editing one field must not invalidate translations already queued for the other fields.
+    // Language switches still advance the shared revision and cancel work for the old language.
+    const revision = translationRevision;
     if (!source) {
       return;
     }
@@ -3677,9 +3680,15 @@
     return keys.length === 1 ? keys[0] : null;
   }
 
-  async function translateRestoredContent() {
+  async function translateRestoredContent(sourceLanguage) {
     const revision = ++translationRevision;
-    const introSource = translationSource(introTranslations, introText());
+    const fallbackSource = sourceLanguage === "en" ? "en" : "vi";
+    let introSource = translationSource(introTranslations, introText());
+    if (!introSource && introText()) {
+      introSource = fallbackSource;
+      introTranslations[introSource] = introText();
+      persistIntroTranslations();
+    }
     if (introTranslations[lang]) {
       setIntro(introTranslations[lang]);
     } else if (introSource && introSource !== lang) {
@@ -3688,16 +3697,23 @@
     const work = [];
     chain.forEach(function (step) {
       ["label", "intro"].forEach(function (field) {
-        const values = step.translations && step.translations[field];
+        let values = step.translations && step.translations[field];
         if (values && typeof values[lang] === "string" && values[lang].trim()) {
           step[field] = values[lang].trim();
           return;
         }
-        const sourceLang = translationSource(values, step[field]);
+        let sourceLang = translationSource(values, step[field]);
+        if (!sourceLang && (step[field] || "").trim()) {
+          sourceLang = fallbackSource;
+          step.translations = cleanStepTranslations(step.translations);
+          step.translations[field] = step.translations[field] || {};
+          step.translations[field][sourceLang] = step[field].trim();
+          values = step.translations[field];
+        }
         if (!sourceLang || sourceLang === lang) {
           return;
         }
-        const source = values[sourceLang];
+        const source = values[sourceLang] || step[field];
         work.push(translateStepField(step, field, lang, sourceLang, source, revision));
       });
     });
@@ -3708,7 +3724,7 @@
     }
   }
 
-  function loadSteps(steps, intro, closing, translations) {
+  function loadSteps(steps, intro, closing, translations, sourceLanguage) {
     introRevision += 1;
     chain = (steps || []).map(function (step) {
       return {
@@ -3723,7 +3739,7 @@
     // Loading replaces the whole chain, and the introduction is part of it — a built-in chain has
     // none, so it clears, exactly as its steps replace whatever was being edited.
     setIntro(typeof intro === "string" ? intro : "");
-    setIntroTranslations(translations || (intro ? { [lang]: intro } : {}));
+    setIntroTranslations(translations);
     // The closing words are part of the chain too, so loading one adopts its ending. A chain saved
     // before they existed carries none, and `cleanClosing` answers the default for it rather than
     // silently leaving the previous chain's ending attached to somebody else's session.
@@ -3731,7 +3747,7 @@
     resetRun();
     renderList();
     persistChain();
-    translateRestoredContent();
+    translateRestoredContent(sourceLanguage);
   }
 
   function newChain() {
@@ -3749,7 +3765,7 @@
     autoSaveDirty = false;
     loadedPurpose = "";
     setSource(null);
-    loadSteps([{ seconds: 60 }], "", [], {});
+    loadSteps([{ seconds: 60 }], "", [], {}, lang);
     setName("");
     chainSpeed = 0;
     runSpeed = 0;
@@ -3854,7 +3870,7 @@
   }
 
   function openChain(item, isCopy, countLoad) {
-    loadSteps(item.steps, item.intro, item.closing, item.introTranslations);
+    loadSteps(item.steps, item.intro, item.closing, item.introTranslations, item.language);
     // The pace travels with the chain, like its introduction: a chain saved before this existed
     // has no `introSpeed` at all, and `clampSpeed` answers 0 — the app's own pace, which is
     // exactly how such a chain has always been read.
@@ -4401,6 +4417,7 @@
       }
       return;
     }
+    chain.forEach(function (step) { rememberStepLanguage(step, lang); });
     const steps = chain
       .filter(function (step) { return step.seconds > 0; })
       .map(function (step, index) {
@@ -4430,6 +4447,7 @@
         purpose: loadedPurpose,
         intro: introText(),
         introTranslations: introTranslations,
+        language: lang,
         // Sent as one line of the user's own words. An empty box is sent as an empty list — the
         // server reads that as "say nothing", and only a *missing* key as "this client has no
         // closing words".

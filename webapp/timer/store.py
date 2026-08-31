@@ -107,6 +107,12 @@ def clean_sort(raw) -> str:
     return DEFAULT_SORT
 
 
+def clean_language(raw) -> str:
+    """Return a supported authored-text language, defaulting legacy data to Vietnamese."""
+    language = raw.strip().lower() if isinstance(raw, str) else ""
+    return language if language in ("vi", "en") else "vi"
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -284,6 +290,7 @@ def _row_to_chain(row, viewer: str = "") -> dict:
             key: value for key, value in intro_translations.items()
             if key in ("vi", "en") and isinstance(value, str)
         },
+        "language": clean_language(getattr(row, "language", "vi")),
         # A row written before the reading speed was configurable has no column at all — `getattr`
         # answers 0, which is the app's own pace, so such a chain reads exactly as it always did.
         "introSpeed": clean_speed(getattr(row, "intro_speed", 0)),
@@ -533,6 +540,7 @@ def save_chain(
     closing: list[dict] | None = None,
     intro_speed: int = 0,
     intro_translations: dict | None = None,
+    language: str = "vi",
 ) -> dict:
     """Insert the chain, or update the owner's existing chain of the same name."""
     schema.ensure_schema()
@@ -561,6 +569,7 @@ def save_chain(
                     purpose=purpose,
                     intro=intro,
                     intro_translations=translations_payload,
+                    language=clean_language(language),
                     closing=closing_payload,
                     intro_speed=intro_speed,
                     steps=payload,
@@ -589,6 +598,7 @@ def save_chain(
                     purpose=purpose,
                     intro=intro,
                     intro_translations=translations_payload,
+                    language=clean_language(language),
                     closing=closing_payload,
                     intro_speed=intro_speed,
                     steps=payload,
@@ -602,6 +612,7 @@ def save_chain(
         "purpose": purpose,
         "intro": intro,
         "introTranslations": translations,
+        "language": clean_language(language),
         "introSpeed": intro_speed,
         "closing": parts,
         "steps": steps,
