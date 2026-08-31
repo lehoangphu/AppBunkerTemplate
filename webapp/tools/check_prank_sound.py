@@ -27,6 +27,7 @@ def main() -> None:
     require(html.count('class="ps-sound"') == 4, "page must expose four square sound buttons")
     for sound in ("fart", "break", "horn", "knock"):
         require(f'data-sound="{sound}"' in html, f"missing {sound} sound button")
+    require(html.count('class="ps-shard"') == 8, "breaking glass must render eight visual shards")
     require("prank_sound.js" in html and "prank_sound.css" in html, "page assets are not wired")
     require('data-theme", theme' in html, "Clawpilot theme detection is missing")
 
@@ -51,6 +52,11 @@ def main() -> None:
     for function_name in ("playFart", "playBreaking", "playHorn", "playKnock"):
         require(f"function {function_name}" in script, f"missing {function_name} synthesizer")
     require("createOscillator" in script and "createBufferSource" in script, "sounds are not generated")
+    require("createDynamicsCompressor" in script, "breaking glass needs controlled layered dynamics")
+    require("createStereoPanner" in script, "breaking shards need stereo placement")
+    require("shardFrequencies" in script and "noiseImpact" in script, "glass layers are incomplete")
+    require("void button.offsetWidth" in script, "rapid replay must restart the shatter animation")
+    require('button.dataset.shattering = "true"' in script, "visual shatter cue is not triggered")
 
     print("Prank Sound check passed: route, tiles, registry, manifest, health, and synthesis.")
 

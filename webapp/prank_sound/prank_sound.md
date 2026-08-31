@@ -16,7 +16,7 @@ The root page opens directly on a two-column grid of square buttons:
 | Button | Synthesized effect |
 | --- | --- |
 | Fart | A low sawtooth rumble with a fast wobble, falling pitch, and closing low-pass filter |
-| Breaking | A high-passed noise burst plus five short descending triangle-wave "shards" |
+| Breaking | A frame impact, pane tear, nine randomized stereo resonances, and seven fading floor impacts |
 | Air horn | Layered sawtooth and square tones with a short attack and decay |
 | Door knock | Two low filtered-noise impacts, each reinforced by a falling sine tone |
 
@@ -25,6 +25,10 @@ and announces the sound through an ARIA live region. Playback starts from the pr
 the user gesture browsers require before creating or resuming a Web Audio context. The buttons are
 native `<button>` elements, so keyboard activation and focus behavior work without custom event
 handling.
+
+The Breaking tile also flashes a radial crack and eight small shard shapes while its audio plays.
+This is a decorative cue (`aria-hidden`) rather than a second control. It is contained inside the
+tile, cannot intercept a press, and becomes a static short-lived crack for reduced-motion users.
 
 The page follows the Clawpilot light/dark palette. Its first script reads the optional
 `scoutTheme=light|dark` query parameter, otherwise follows the operating-system preference, and
@@ -63,9 +67,21 @@ provides `GET /prank_sound/manifest.webmanifest`; it is derived from the registr
 ## 4. Audio architecture
 
 `prank_sound.js` lazily creates one `AudioContext` on the first press and reuses it. Every effect is
-assembled locally from oscillators, gain envelopes, biquad filters, and generated white-noise
-buffers. There are no audio files, network requests, third-party libraries, copyrighted recordings,
-or service credentials.
+assembled locally from oscillators, gain envelopes, biquad filters, generated white-noise buffers,
+stereo panners, and a dynamics compressor. There are no audio files, network requests, third-party
+libraries, copyrighted recordings, or service credentials.
+
+Breaking glass is deliberately staged rather than rendered as one noise burst:
+
+1. a 100 ms band-passed impact and falling sine provide the weight of the object striking the pane;
+2. an overlapping high-passed tear supplies the initial crack;
+3. nine high-Q resonances use slightly randomized timing, pitch, decay, and stereo position so
+   repeated presses do not sound like the same electronic chord;
+4. seven short, progressively quieter high-frequency impacts model shards reaching the floor; and
+5. a compressor catches the overlapping transients without flattening the other three effects.
+
+`createStereoPanner` is optional in older browsers; the `stereo()` helper connects the same layers
+in mono when it is absent, so realism degrades without losing playback.
 
 The script keeps the nodes created for the current effect. Before another effect starts, it attempts
 to stop and disconnect those nodes, clears the old release timer, and resets the old button state.
@@ -77,7 +93,8 @@ The app extends the shared bare `base.html`, so it works both directly and insid
 iframe without adding its own masthead. App-specific classes use the `ps-` prefix. The grid remains
 two columns on phones; each tile uses `aspect-ratio: 1` and shorter supporting text is hidden below
 32 rem so the primary labels stay legible. Inputs are not used. Focus rings are explicit, tap
-targets are large, and reduced-motion users do not receive the press transition.
+targets are large, and reduced-motion users receive neither the press transition nor flying-shard
+animation.
 
 The CSS defines the complete Clawpilot token set and uses only `var(--cp-*)` values for component
 colors. The app theme/PWA color is `#b11f4b`.
@@ -104,7 +121,8 @@ node --check prank_sound\static\js\prank_sound.js
 ```
 
 The Python check covers both slash forms, all four buttons, launcher ownership, manifest identity and
-icon paths, `/health`, and the presence of all four synthesis functions.
+icon paths, `/health`, all four synthesis functions, and the glass effect's visual shards, stereo
+placement, layered impacts, and dynamics control.
 
 ## 8. Known gaps
 
