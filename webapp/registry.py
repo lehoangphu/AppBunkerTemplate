@@ -159,4 +159,13 @@ SUB_APPS: list[SubApp] = [
         theme_color="#8b6fae",
         owner="lehoangphu@gmail.com",
     ),
+    SubApp(
+        name="Prank Sound",
+        description="Pick a sound tile and play a quick prank effect straight from your phone.",
+        url="/prank_sound",
+        tag="In development",
+        short_name="Prank Sound",
+        theme_color="#b11f4b",
+        owner="patrick.lebao@gmail.com",
+    ),
 ]

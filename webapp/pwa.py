@@ -51,6 +51,7 @@ INITIALS: dict[str, str] = {
     "fate_reader": "FR",
     "timer": "TM",
     "memorial": "MR",
+    "prank_sound": "PS",
     SITE_SLUG: "P",
 }
 

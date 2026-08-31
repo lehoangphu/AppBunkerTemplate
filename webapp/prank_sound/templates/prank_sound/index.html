@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+
+{% block title %}Prank Sound{% endblock %}
+
+{% block head %}
+<script>
+  (() => {
+    const param = new URLSearchParams(window.location.search).get("scoutTheme");
+    const theme =
+      param || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", theme);
+  })();
+</script>
+<link rel="stylesheet" href="{{ url_for('prank_sound.static', filename='css/prank_sound.css') }}" />
+{% endblock %}
+
+{% block content %}
+<main class="ps-app">
+  <header class="ps-intro">
+    <p class="ps-kicker">Pocket soundboard</p>
+    <h1>Pick a prank sound</h1>
+    <p class="ps-lede">Tap a square to play it. Choose your moment wisely.</p>
+  </header>
+
+  <section class="ps-grid" aria-label="Prank sounds">
+    <button class="ps-sound" type="button" data-sound="fart" aria-label="Play fart sound">
+      <span class="ps-symbol" aria-hidden="true">PFFT</span>
+      <span class="ps-name">Fart</span>
+      <span class="ps-hint">A rude little rumble</span>
+    </button>
+    <button class="ps-sound" type="button" data-sound="break" aria-label="Play breaking glass sound">
+      <span class="ps-symbol" aria-hidden="true">CRASH</span>
+      <span class="ps-name">Breaking</span>
+      <span class="ps-hint">Glass hits the floor</span>
+    </button>
+    <button class="ps-sound" type="button" data-sound="horn" aria-label="Play air horn sound">
+      <span class="ps-symbol" aria-hidden="true">HONK</span>
+      <span class="ps-name">Air horn</span>
+      <span class="ps-hint">Impossible to ignore</span>
+    </button>
+    <button class="ps-sound" type="button" data-sound="knock" aria-label="Play door knock sound">
+      <span class="ps-symbol" aria-hidden="true">KNOCK</span>
+      <span class="ps-name">Door knock</span>
+      <span class="ps-hint">Someone is outside</span>
+    </button>
+  </section>
+
+  <p class="ps-status" id="ps-status" role="status" aria-live="polite">
+    Ready when you are.
+  </p>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('prank_sound.static', filename='js/prank_sound.js') }}"></script>
+{% endblock %}

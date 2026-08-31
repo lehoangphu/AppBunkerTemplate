@@ -23,6 +23,7 @@ from legalrally import bp as legalrally_bp
 from masterbuilder import bp as masterbuilder_bp
 from meetingapp import bp as meetingapp_bp
 from memorial import bp as memorial_bp
+from prank_sound import bp as prank_sound_bp
 from registry import SUB_APPS
 from timer import bp as timer_bp
 from translatordemo import bp as translatordemo_bp
@@ -70,6 +71,7 @@ app.register_blueprint(anle_bp)
 app.register_blueprint(fate_reader_bp)
 app.register_blueprint(timer_bp)
 app.register_blueprint(memorial_bp)
+app.register_blueprint(prank_sound_bp)
 
 # The admin console. Deliberately not a registry app: it must not appear on the launcher, must not
 # be framed, and must not count itself as an app open. See webapp/admin/__init__.py.
