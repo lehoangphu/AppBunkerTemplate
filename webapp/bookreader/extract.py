@@ -1,6 +1,6 @@
 """Turn an uploaded book file into plain text.
 
-Three formats, three very different problems:
+Five formats, five very different problems:
 
 * **TXT** — only needs decoding, defensively, because "plain text" arrives in every encoding.
 * **EPUB** — a ZIP of XHTML. The standard library covers it: read ``META-INF/container.xml`` to find
@@ -8,6 +8,10 @@ Three formats, three very different problems:
   tags. No dependency is needed, and adding one would not make it more correct.
 * **PDF** — needs ``pypdf``. A PDF has no notion of paragraphs, so extracted lines are re-joined
   (see :func:`_reflow`) or every line break would become a narration pause.
+* **DOCX** — a ZIP of bounded Open XML parts. Paragraph styles preserve headings and therefore
+  chapters without loading embedded media.
+* **DOC** — an OLE compound file. ``olefile`` opens its streams, then the Word piece table maps the
+  document's character ranges onto bytes in the ``WordDocument`` stream.
 
 Extraction never raises for a merely disappointing file: a scanned PDF with no text layer returns an
 empty string, and the API turns that into a clear ``422`` rather than storing a silent, empty book.
@@ -19,15 +23,23 @@ import html
 import io
 import posixpath
 import re
+import struct
 import unicodedata
 import zipfile
+import zlib
 from xml.etree import ElementTree
+
+import olefile
 
 TEXT_EXTENSIONS = {".txt", ".text", ".md", ".markdown"}
 EPUB_EXTENSIONS = {".epub"}
 PDF_EXTENSIONS = {".pdf"}
+DOCX_EXTENSIONS = {".docx"}
+DOC_EXTENSIONS = {".doc"}
 
-SUPPORTED_EXTENSIONS = TEXT_EXTENSIONS | EPUB_EXTENSIONS | PDF_EXTENSIONS
+SUPPORTED_EXTENSIONS = (
+    TEXT_EXTENSIONS | EPUB_EXTENSIONS | PDF_EXTENSIONS | DOCX_EXTENSIONS | DOC_EXTENSIONS
+)
 
 # Tags whose content is markup, not prose — dropped wholesale before stripping the rest.
 _DROP_TAGS = re.compile(r"(?is)<(script|style|head)\b.*?</\1\s*>")
@@ -47,6 +59,7 @@ _CONTAINER_NS = "{urn:oasis:names:tc:opendocument:xmlns:container}"
 # book's markup is single-digit megabytes, and an OPF package document is a few kilobytes.
 MAX_EPUB_MARKUP_BYTES = 32 * 1024 * 1024
 MAX_EPUB_OPF_BYTES = 4 * 1024 * 1024
+MAX_EPUB_CONTAINER_BYTES = 1 * 1024 * 1024
 # The navigation document (EPUB 3 nav or EPUB 2 toc.ncx) is read under the same reasoning as the OPF:
 # a real table of contents is kilobytes, so anything approaching this is an attack, not a book.
 MAX_EPUB_NAV_BYTES = 4 * 1024 * 1024
@@ -55,6 +68,8 @@ MAX_EPUB_NAV_BYTES = 4 * 1024 * 1024
 # `*.ncx` in a crafted archive is an unbounded amount of work for a 32 MB upload.
 MAX_EPUB_NAV_DOCS = 2
 MAX_EPUB_NAV_TOTAL_BYTES = 8 * 1024 * 1024
+MAX_EPUB_ZIP_ENTRIES = 4_096
+MAX_EPUB_DIRECTORY_BYTES = 4 * 1024 * 1024
 
 # A chapter title longer than this is not a title — it is a paragraph that happened to match, which
 # some producers do emit. Truncated rather than dropped so the entry still points somewhere useful.
@@ -63,10 +78,116 @@ MAX_CHAPTER_TITLE = 120
 # by the file size either. Above this a book is truncated rather than refused, because unlike a zip
 # bomb an enormous PDF is usually just an enormous PDF.
 MAX_PDF_TEXT_CHARS = 8_000_000
+# DOCX text and style XML are compressed just like EPUB markup. Reading only these parts avoids
+# inflating embedded images, while the ceilings prevent either XML member becoming a zip bomb.
+MAX_DOCX_DOCUMENT_BYTES = 32 * 1024 * 1024
+MAX_DOCX_METADATA_BYTES = 1 * 1024 * 1024
+MAX_DOCX_STYLES_BYTES = 4 * 1024 * 1024
+MAX_DOCX_DOCUMENT_NODES = 200_000
+MAX_DOCX_METADATA_NODES = 10_000
+MAX_DOCX_STYLES_NODES = 50_000
+MAX_DOCX_ZIP_ENTRIES = 256
+MAX_DOCX_DIRECTORY_BYTES = 1 * 1024 * 1024
+MAX_SNIFF_ZIP_ENTRIES = 4_096
+MAX_SNIFF_DIRECTORY_BYTES = 4 * 1024 * 1024
+MAX_DOC_TEXT_CHARS = 8_000_000
+MAX_DOC_PIECES = 100_000
+
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_W_STRICT_NS = "{http://purl.oclc.org/ooxml/wordprocessingml/main}"
+_W_NAMESPACES = (_W_NS, _W_STRICT_NS)
+_MC_NS = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+_ZIP_EOCD_SIGNATURE = b"PK\x05\x06"
+_ZIP_DIRECTORY_SIGNATURE = b"PK\x01\x02"
+_DOC_LID_CODEPAGES = {
+    0x0404: "big5",
+    0x0804: "gbk",
+    0x0C04: "big5",
+    0x1004: "gbk",
+    0x1404: "big5",
+    0x0C1A: "cp1251",
+    0x082C: "cp1251",
+}
+_DOC_PRIMARY_CODEPAGES = {
+    0x01: "cp1256",
+    0x02: "cp1251",
+    0x04: "gbk",
+    0x05: "cp1250",
+    0x08: "cp1253",
+    0x0D: "cp1255",
+    0x0E: "cp1250",
+    0x11: "cp932",
+    0x12: "cp949",
+    0x15: "cp1250",
+    0x18: "cp1250",
+    0x19: "cp1251",
+    0x1A: "cp1250",
+    0x1B: "cp1250",
+    0x1C: "cp1250",
+    0x1E: "cp874",
+    0x1F: "cp1254",
+    0x20: "cp1256",
+    0x22: "cp1251",
+    0x23: "cp1251",
+    0x24: "cp1250",
+    0x25: "cp1257",
+    0x26: "cp1257",
+    0x27: "cp1257",
+    0x29: "cp1256",
+    0x2A: "cp1258",
+    0x2C: "cp1254",
+    0x2F: "cp1251",
+    0x3F: "cp1251",
+}
 
 
 class ExtractError(RuntimeError):
     """Raised when a file cannot be read at all, as opposed to merely holding no text."""
+
+
+def _guard_zip_directory(
+    raw: bytes,
+    *,
+    max_entries: int,
+    max_directory_bytes: int,
+) -> None:
+    # ZipFile materialises the whole central directory before a member can be bounded.
+    search_start = max(0, len(raw) - 65_535 - 22)
+    offset = raw.rfind(_ZIP_EOCD_SIGNATURE, search_start)
+    if offset < 0 or offset + 22 > len(raw):
+        raise ExtractError("That ZIP file has an invalid directory.")
+    disk, directory_disk, disk_entries, entries, size, directory_offset, comment_size = (
+        struct.unpack_from("<HHHHIIH", raw, offset + 4)
+    )
+    if offset + 22 + comment_size != len(raw):
+        raise ExtractError("That ZIP file has an invalid directory.")
+    if (
+        disk
+        or directory_disk
+        or disk_entries != entries
+        or entries == 0xFFFF
+        or size == 0xFFFFFFFF
+        or directory_offset == 0xFFFFFFFF
+    ):
+        raise ExtractError("That ZIP file uses an unsupported directory layout.")
+    if entries > max_entries or size > max_directory_bytes:
+        raise ExtractError("That ZIP file has too many entries.")
+    directory_end = directory_offset + size
+    if directory_end != offset:
+        raise ExtractError("That ZIP file has an invalid directory.")
+    cursor = directory_offset
+    actual_entries = 0
+    while cursor < directory_end:
+        if cursor + 46 > directory_end or raw[cursor : cursor + 4] != _ZIP_DIRECTORY_SIGNATURE:
+            raise ExtractError("That ZIP file has an invalid directory.")
+        name_size, extra_size, entry_comment_size = struct.unpack_from("<HHH", raw, cursor + 28)
+        cursor += 46 + name_size + extra_size + entry_comment_size
+        actual_entries += 1
+        if actual_entries > max_entries:
+            raise ExtractError("That ZIP file has too many entries.")
+    if cursor != directory_end or actual_entries != entries:
+        raise ExtractError("That ZIP file has an invalid directory.")
 
 
 def extension_of(filename: str) -> str:
@@ -89,10 +210,24 @@ def sniff_format(raw: bytes) -> str:
     """
     if raw.startswith(b"%PDF-"):
         return "pdf"
+    if raw.startswith(_OLE_MAGIC):
+        try:
+            with olefile.OleFileIO(io.BytesIO(raw)) as compound:
+                if compound.exists("WordDocument"):
+                    return "doc"
+        except (OSError, IOError, ValueError, TypeError):
+            return ""
     if raw.startswith(b"PK\x03\x04"):
         try:
+            _guard_zip_directory(
+                raw,
+                max_entries=MAX_SNIFF_ZIP_ENTRIES,
+                max_directory_bytes=MAX_SNIFF_DIRECTORY_BYTES,
+            )
             with zipfile.ZipFile(io.BytesIO(raw)) as archive:
                 names = set(archive.namelist())
+                if "word/document.xml" in names and "[Content_Types].xml" in names:
+                    return "docx"
                 if "META-INF/container.xml" in names:
                     return "epub"
                 if "mimetype" in names:
@@ -110,6 +245,10 @@ def format_of(filename: str) -> str:
         return "epub"
     if ext in PDF_EXTENSIONS:
         return "pdf"
+    if ext in DOCX_EXTENSIONS:
+        return "docx"
+    if ext in DOC_EXTENSIONS:
+        return "doc"
     return "txt"
 
 
@@ -150,7 +289,13 @@ def _strip_markup(markup: str) -> str:
 
 def _epub_opf_path(archive: zipfile.ZipFile) -> str | None:
     try:
-        container = ElementTree.fromstring(archive.read("META-INF/container.xml"))
+        container = ElementTree.fromstring(
+            _read_bounded(
+                archive,
+                "META-INF/container.xml",
+                MAX_EPUB_CONTAINER_BYTES,
+            )
+        )
     except (KeyError, ElementTree.ParseError):
         return None
     for element in container.iter(f"{_CONTAINER_NS}rootfile"):
@@ -311,7 +456,12 @@ def _epub_metadata(root: ElementTree.Element) -> tuple[str, str]:
     return first("title"), first("creator")
 
 
-def _read_bounded(archive: zipfile.ZipFile, name: str, limit: int) -> bytes:
+def _read_bounded(
+    archive: zipfile.ZipFile,
+    name: str,
+    limit: int,
+    error: str = "That EPUB is too large to read.",
+) -> bytes:
     """Read one ZIP member, refusing to allocate more than ``limit`` bytes.
 
     ``ZipFile.read`` decompresses a whole member into memory in one go, and the sizes recorded in
@@ -321,8 +471,16 @@ def _read_bounded(archive: zipfile.ZipFile, name: str, limit: int) -> bytes:
     with archive.open(name) as member:
         data = member.read(limit + 1)
     if len(data) > limit:
-        raise ExtractError("That EPUB is too large to read.")
+        raise ExtractError(error)
     return data
+
+
+def _parse_xml_bounded(data: bytes, max_nodes: int, error: str) -> ElementTree.Element:
+    parser = ElementTree.iterparse(io.BytesIO(data), events=("start",))
+    for count, _node in enumerate(parser, start=1):
+        if count > max_nodes:
+            raise ExtractError(error)
+    return parser.root
 
 
 def _extract_epub(raw: bytes) -> tuple[list[dict], str, str]:
@@ -331,6 +489,11 @@ def _extract_epub(raw: bytes) -> tuple[list[dict], str, str]:
     One spine document is one section, which is how EPUBs are almost always built — so the reading
     order the publisher chose *is* the chapter list, and no guessing is needed.
     """
+    _guard_zip_directory(
+        raw,
+        max_entries=MAX_EPUB_ZIP_ENTRIES,
+        max_directory_bytes=MAX_EPUB_DIRECTORY_BYTES,
+    )
     try:
         archive = zipfile.ZipFile(io.BytesIO(raw))
     except (zipfile.BadZipFile, OSError) as exc:
@@ -612,6 +775,382 @@ def _title_from_filename(filename: str) -> str:
     return re.sub(r"[_\-]+", " ", name).strip()
 
 
+def _is_word_tag(node: ElementTree.Element, name: str) -> bool:
+    return node.tag in {f"{namespace}{name}" for namespace in _W_NAMESPACES}
+
+
+def _word_attribute(node: ElementTree.Element, name: str, default: str = "") -> str:
+    for namespace in _W_NAMESPACES:
+        value = node.get(f"{namespace}{name}")
+        if value is not None:
+            return value
+    return default
+
+
+def _word_child(
+    parent: ElementTree.Element,
+    *path: str,
+) -> ElementTree.Element | None:
+    current = parent
+    for name in path:
+        current = next((child for child in current if _is_word_tag(child, name)), None)
+        if current is None:
+            return None
+    return current
+
+
+def _docx_children(parent: ElementTree.Element) -> list[ElementTree.Element]:
+    children = list(parent)
+    if parent.tag != f"{_MC_NS}AlternateContent":
+        return children
+    selected = next(
+        (child for child in children if child.tag == f"{_MC_NS}Fallback"),
+        None,
+    )
+    if selected is None:
+        selected = next(
+            (child for child in children if child.tag == f"{_MC_NS}Choice"),
+            None,
+        )
+    return list(selected) if selected is not None else []
+
+
+def _docx_paragraph_units(root: ElementTree.Element):
+    pending = [(root, False)]
+    paragraphs: list[ElementTree.Element] = []
+    parts: list[list[str]] = []
+    emitted: list[bool] = []
+
+    while pending:
+        node, exiting = pending.pop()
+        if exiting:
+            text = normalise("".join(parts[-1]))
+            paragraph = paragraphs[-1]
+            first_fragment = not emitted[-1]
+            paragraphs.pop()
+            parts.pop()
+            emitted.pop()
+            if text:
+                yield paragraph, text, first_fragment
+            continue
+
+        if _is_word_tag(node, "p"):
+            if paragraphs:
+                text = normalise("".join(parts[-1]))
+                if text:
+                    yield paragraphs[-1], text, not emitted[-1]
+                    emitted[-1] = True
+                    parts[-1] = []
+            paragraphs.append(node)
+            parts.append([])
+            emitted.append(False)
+            pending.append((node, True))
+        elif paragraphs:
+            if _is_word_tag(node, "t"):
+                parts[-1].append(node.text or "")
+            elif _is_word_tag(node, "tab"):
+                parts[-1].append("\t")
+            elif _is_word_tag(node, "br") or _is_word_tag(node, "cr"):
+                parts[-1].append("\n")
+
+        pending.extend((child, False) for child in reversed(_docx_children(node)))
+
+
+def _docx_heading_styles(archive: zipfile.ZipFile) -> set[str]:
+    styles = {"heading", *(f"heading{i}" for i in range(1, 10))}
+    if "word/styles.xml" not in archive.namelist():
+        return styles
+    try:
+        root = _parse_xml_bounded(
+            _read_bounded(archive, "word/styles.xml", MAX_DOCX_STYLES_BYTES),
+            MAX_DOCX_STYLES_NODES,
+            "That DOCX file has overly complex styles.",
+        )
+    except (
+        EOFError,
+        NotImplementedError,
+        OSError,
+        RuntimeError,
+        ElementTree.ParseError,
+        KeyError,
+        ExtractError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ):
+        return styles
+
+    for style in (node for node in root.iter() if _is_word_tag(node, "style")):
+        style_id = _word_attribute(style, "styleId")
+        if not style_id:
+            continue
+        name = _word_child(style, "name")
+        outline = _word_child(style, "pPr", "outlineLvl")
+        style_name = _word_attribute(name, "val") if name is not None else ""
+        try:
+            outline_level = (
+                int(_word_attribute(outline, "val", "9")) if outline is not None else 9
+            )
+        except ValueError:
+            outline_level = 9
+        if style_name.lower().startswith("heading") or 0 <= outline_level <= 8:
+            styles.add(style_id.lower())
+    return styles
+
+
+def _docx_paragraph_text(paragraph: ElementTree.Element) -> str:
+    parts: list[str] = []
+    pending = list(reversed(_docx_children(paragraph)))
+    while pending:
+        node = pending.pop()
+        if _is_word_tag(node, "p"):
+            continue
+        if _is_word_tag(node, "t"):
+            parts.append(node.text or "")
+        elif _is_word_tag(node, "tab"):
+            parts.append("\t")
+        elif _is_word_tag(node, "br") or _is_word_tag(node, "cr"):
+            parts.append("\n")
+        pending.extend(reversed(_docx_children(node)))
+    return normalise("".join(parts))
+
+
+def _extract_docx(raw: bytes) -> tuple[list[dict], str, str]:
+    try:
+        _guard_zip_directory(
+            raw,
+            max_entries=MAX_DOCX_ZIP_ENTRIES,
+            max_directory_bytes=MAX_DOCX_DIRECTORY_BYTES,
+        )
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            if "word/document.xml" not in archive.namelist():
+                raise ExtractError("That DOCX file has no document body.")
+            heading_styles = _docx_heading_styles(archive)
+            document_root = _parse_xml_bounded(
+                _read_bounded(
+                    archive,
+                    "word/document.xml",
+                    MAX_DOCX_DOCUMENT_BYTES,
+                    "That DOCX file is too large to read.",
+                ),
+                MAX_DOCX_DOCUMENT_NODES,
+                "That DOCX file is too complex to read.",
+            )
+
+            title = ""
+            author = ""
+            if "docProps/core.xml" in archive.namelist():
+                try:
+                    core = _parse_xml_bounded(
+                        _read_bounded(
+                            archive, "docProps/core.xml", MAX_DOCX_METADATA_BYTES
+                        ),
+                        MAX_DOCX_METADATA_NODES,
+                        "That DOCX file has overly complex metadata.",
+                    )
+                    title_node = core.find(f"{{http://purl.org/dc/elements/1.1/}}title")
+                    author_node = core.find(f"{{http://purl.org/dc/elements/1.1/}}creator")
+                    title = normalise(title_node.text or "") if title_node is not None else ""
+                    author = normalise(author_node.text or "") if author_node is not None else ""
+                except (
+                    EOFError,
+                    NotImplementedError,
+                    OSError,
+                    RuntimeError,
+                    ElementTree.ParseError,
+                    KeyError,
+                    ExtractError,
+                    zipfile.BadZipFile,
+                    zlib.error,
+                ):
+                    # Metadata is optional decoration; a broken core-properties part must not cost
+                    # an otherwise readable document.
+                    pass
+    except ExtractError:
+        raise
+    except (
+        EOFError,
+        NotImplementedError,
+        OSError,
+        RuntimeError,
+        ElementTree.ParseError,
+        KeyError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ) as exc:
+        raise ExtractError("That DOCX file could not be opened.") from exc
+
+    sections: list[dict] = []
+    section_title = ""
+    paragraphs: list[str] = []
+
+    def flush() -> None:
+        nonlocal paragraphs
+        body = normalise("\n\n".join(paragraphs))
+        if body:
+            sections.append({"title": section_title, "text": body})
+        paragraphs = []
+
+    for paragraph, text, first_fragment in _docx_paragraph_units(document_root):
+        style = _word_child(paragraph, "pPr", "pStyle")
+        style_id = _word_attribute(style, "val").lower() if style is not None else ""
+        if first_fragment and (
+            style_id in heading_styles or style_id.startswith("heading")
+        ):
+            flush()
+            section_title = text[:MAX_CHAPTER_TITLE]
+        paragraphs.append(text)
+    flush()
+
+    return sections, title, author
+
+
+def _doc_encoding(word_stream: bytes) -> str:
+    if len(word_stream) < 0x08:
+        return "cp1252"
+    lid = struct.unpack_from("<H", word_stream, 0x06)[0]
+    if len(word_stream) >= 0x3E:
+        flags = struct.unpack_from("<H", word_stream, 0x0A)[0]
+        lid_fe = struct.unpack_from("<H", word_stream, 0x3C)[0]
+        if flags & 0x4000 and lid_fe:
+            lid = lid_fe
+    return _DOC_LID_CODEPAGES.get(
+        lid,
+        _DOC_PRIMARY_CODEPAGES.get(lid & 0x03FF, "cp1252"),
+    )
+
+
+def _clean_doc_text(text: str) -> str:
+    visible: list[str] = []
+    fields: list[bool] = []
+    instruction_fields = 0
+    for char in text:
+        if char == "\x13":
+            fields.append(False)
+            instruction_fields += 1
+        elif char == "\x14" and fields and not fields[-1]:
+            fields[-1] = True
+            instruction_fields -= 1
+        elif char == "\x15" and fields:
+            if not fields.pop():
+                instruction_fields -= 1
+        elif not fields or instruction_fields == 0:
+            visible.append(char)
+    text = "".join(visible)
+    text = text.replace("\r", "\n").replace("\x0b", "\n").replace("\x0c", "\n")
+    text = text.replace("\x07", "\t")
+    text = re.sub(r"[\x00-\x08\x0e-\x1f]", "", text)
+    return normalise(text)
+
+
+def _doc_metadata_text(value: object, encoding: str) -> str:
+    if isinstance(value, bytes):
+        value = value.decode(encoding, errors="replace")
+    return normalise(value) if isinstance(value, str) else ""
+
+
+def _doc_piece_text(word_stream: bytes, table_stream: bytes) -> str:
+    if len(word_stream) < 0x1AA or struct.unpack_from("<H", word_stream, 0)[0] != 0xA5EC:
+        raise ExtractError("That legacy Word file has an invalid document header.")
+
+    flags = struct.unpack_from("<H", word_stream, 0x0A)[0]
+    if flags & 0x0100 or flags & 0x8000:
+        raise ExtractError("Password-protected Word documents cannot be read.")
+
+    ccp_text = struct.unpack_from("<I", word_stream, 0x4C)[0]
+    pair_count = struct.unpack_from("<H", word_stream, 0x98)[0]
+    if pair_count <= 33:
+        raise ExtractError("That legacy Word file has no readable text map.")
+    fc_clx, lcb_clx = struct.unpack_from("<II", word_stream, 0x9A + 33 * 8)
+    if not lcb_clx or fc_clx + lcb_clx > len(table_stream):
+        raise ExtractError("That legacy Word file has an invalid text map.")
+
+    clx = table_stream[fc_clx : fc_clx + lcb_clx]
+    offset = 0
+    while offset < len(clx) and clx[offset] == 0x01:
+        if offset + 3 > len(clx):
+            raise ExtractError("That legacy Word file has a truncated text map.")
+        size = struct.unpack_from("<H", clx, offset + 1)[0]
+        offset += 3 + size
+    if offset + 5 > len(clx) or clx[offset] != 0x02:
+        raise ExtractError("That legacy Word file has no piece table.")
+
+    plc_size = struct.unpack_from("<I", clx, offset + 1)[0]
+    plc = clx[offset + 5 : offset + 5 + plc_size]
+    if len(plc) != plc_size or plc_size < 4 or (plc_size - 4) % 12:
+        raise ExtractError("That legacy Word file has an invalid piece table.")
+    piece_count = (plc_size - 4) // 12
+    if piece_count > MAX_DOC_PIECES:
+        raise ExtractError("That legacy Word file has an overly complex piece table.")
+    cp_count_bytes = (piece_count + 1) * 4
+    codepage = _doc_encoding(word_stream)
+    chunks: list[str] = []
+    chars_read = 0
+
+    for index in range(piece_count):
+        cp_start, cp_end = struct.unpack_from("<II", plc, index * 4)
+        if cp_start >= ccp_text or cp_end <= cp_start:
+            continue
+        remaining = MAX_DOC_TEXT_CHARS - chars_read
+        if remaining <= 0:
+            break
+        char_count = min(min(cp_end, ccp_text) - cp_start, remaining)
+        pcd_offset = cp_count_bytes + index * 8
+        encoded_fc = struct.unpack_from("<I", plc, pcd_offset + 2)[0]
+        compressed = bool(encoded_fc & 0x40000000)
+        file_offset = encoded_fc & 0x3FFFFFFF
+        if compressed:
+            file_offset //= 2
+            byte_count = char_count
+            encoding = codepage
+        else:
+            byte_count = char_count * 2
+            encoding = "utf-16-le"
+        if file_offset + byte_count > len(word_stream):
+            raise ExtractError("That legacy Word file points outside its text stream.")
+        chunks.append(
+            word_stream[file_offset : file_offset + byte_count].decode(
+                encoding, errors="replace"
+            )
+        )
+        chars_read += char_count
+    return _clean_doc_text("".join(chunks))
+
+
+def _extract_doc(raw: bytes) -> tuple[list[dict], str, str]:
+    try:
+        with olefile.OleFileIO(io.BytesIO(raw)) as compound:
+            if not compound.exists("WordDocument"):
+                raise ExtractError("That file is not a legacy Word document.")
+            word_stream = compound.openstream("WordDocument").read()
+            if len(word_stream) < 0x0C:
+                raise ExtractError("That legacy Word file is truncated.")
+            flags = struct.unpack_from("<H", word_stream, 0x0A)[0]
+            table_name = "1Table" if flags & 0x0200 else "0Table"
+            if not compound.exists(table_name):
+                raise ExtractError(f"That legacy Word file has no {table_name} stream.")
+            table_stream = compound.openstream(table_name).read()
+            body = _doc_piece_text(word_stream, table_stream)
+
+            title = ""
+            author = ""
+            try:
+                metadata = compound.get_metadata()
+                encoding = _doc_encoding(word_stream)
+                title = _doc_metadata_text(metadata.title, encoding)
+                author = _doc_metadata_text(metadata.author, encoding)
+            except (AttributeError, OSError, IOError, ValueError):
+                pass
+    except ExtractError:
+        raise
+    except (OSError, IOError, ValueError, TypeError) as exc:
+        raise ExtractError("That legacy Word file could not be opened.") from exc
+
+    sections = _text_sections(body)
+    if not sections and body:
+        sections = [{"title": "", "text": body}]
+    return sections, title, author
+
+
 def extract(raw: bytes, filename: str) -> dict:
     """Extract a book from an uploaded file.
 
@@ -637,6 +1176,10 @@ def extract(raw: bytes, filename: str) -> dict:
         sections, title, author = _extract_epub(raw)
     elif fmt == "pdf":
         sections, title, author = _extract_pdf(raw)
+    elif fmt == "docx":
+        sections, title, author = _extract_docx(raw)
+    elif fmt == "doc":
+        sections, title, author = _extract_doc(raw)
     else:
         body = normalise(_decode(raw))
         sections, title, author = _text_sections(body), "", ""

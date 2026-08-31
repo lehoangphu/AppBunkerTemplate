@@ -10,8 +10,8 @@ scratch.
 
 ## What it does
 
-1. **Upload** an EPUB, PDF or text file. The server extracts the prose, reads the book's own chapter
-   structure, splits each chapter into narration *blocks*, and stores it.
+1. **Upload** an EPUB, PDF, Word (`.doc` / `.docx`) or text file. The server extracts the prose,
+   reads the book's own chapter structure, splits each chapter into narration *blocks*, and stores it.
 2. **Listen.** Each block is synthesized to speech on demand and streamed to the browser. Play,
    pause, skip thirty passages, jump a whole chapter, or click any paragraph to jump there. The
    **sentence being read** is highlighted as the voice moves through the passage.
@@ -47,7 +47,8 @@ webapp/bookreader/
   __init__.py                     blueprint + the page route; registers the API
   api.py                          every HTTP endpoint
   access.py                       who is asking, and whether ownership means anything here
-  extract.py                      uploaded file -> plain text + chapter sections (EPUB, PDF, TXT)
+  extract.py                      uploaded file -> plain text + chapter sections
+                                  (EPUB, PDF, DOCX, DOC, TXT)
   blocks.py                       text -> narration blocks on sentence boundaries, per chapter;
                                   also recovers a contents list from already-split text
   language.py                     what language a book is in, from its own text — no dependencies
@@ -829,7 +830,7 @@ No parameters. Always `200`.
   "defaultVoice": "en-US-AndrewMultilingualNeural",
   "languages": ["en", "vi"],
   "discussionVoice": "alloy",
-  "formats": [".epub", ".markdown", ".md", ".pdf", ".text", ".txt"],
+  "formats": [".doc", ".docx", ".epub", ".markdown", ".md", ".pdf", ".text", ".txt"],
   "maxUploadMb": 32
 }
 ```
@@ -909,7 +910,7 @@ receives `200` has no way to learn its book is not in the state it just requeste
 
 | Field | Required | Notes |
 | ----- | -------- | ----- |
-| `file` | yes | `.epub`, `.pdf`, `.txt`, `.text`, `.md`, `.markdown`, **or** any file whose bytes sniff as EPUB or PDF |
+| `file` | yes | `.epub`, `.pdf`, `.docx`, `.doc`, `.txt`, `.text`, `.md`, `.markdown`, **or** any file whose bytes sniff as EPUB, PDF, DOCX or Word 97–2003 DOC |
 | `title` | no | overrides the extracted title |
 | `author` | no | overrides the extracted author |
 
@@ -920,7 +921,7 @@ receives `200` has no way to learn its book is not in the state it just requeste
 | `401` | sign-in is configured and nobody is signed in — a book needs an owner before it can be private |
 | `413` | over `MAX_CONTENT_LENGTH` (32 MB) — JSON, not HTML |
 | `415` | the extension **and** the bytes both fail to identify a supported format; the response repeats `formats` |
-| `422` | the file opened but held no readable prose (scanned PDF, blank text) |
+| `422` | the file is malformed, encrypted where unsupported, or held no readable prose (scanned PDF, blank text) |
 | `503` | the database is unreachable, so nothing could be saved |
 
 The new book is always `private`, owned by the signed-in address. Where sign-in is not configured
@@ -936,21 +937,24 @@ and wins over the extension when the two disagree:
 | Bytes start with | Extra check | Verdict |
 | ---------------- | ----------- | ------- |
 | `%PDF-` | — | `pdf` |
+| OLE Compound File magic | a `WordDocument` stream exists | `doc` |
+| `PK\x03\x04` | `[Content_Types].xml` and `word/document.xml` exist | `docx` |
 | `PK\x03\x04` | a `META-INF/container.xml` member, or a `mimetype` member reading `application/epub+zip` | `epub` |
 | anything else | — | `""` — fall back to the extension |
 
 `upload()` therefore reads the bytes **before** deciding, and only returns `415` when the extension
 and the sniff both come up empty. Text is deliberately never sniffed: almost any file decodes as
 UTF-8 or latin-1, so "looks like text" would turn a corrupt upload into a book of mojibake instead
-of an honest rejection. An ordinary (non-EPUB) ZIP is rejected for the same reason.
+of an honest rejection. An ordinary ZIP is rejected rather than being mistaken for DOCX or EPUB.
 
 This exists because **a phone does not always send a usable filename.** iOS hands over names the
 Files picker invented, sometimes with no extension at all, and rejecting on the name alone turned a
 perfectly good EPUB into a `415`.
 
-**Extraction is bounded against decompression bombs.** The upload limit caps only the *compressed*
-size, and deflate reaches roughly 1000:1 on repetitive input — a 200 KB EPUB can decompress to
-hundreds of megabytes and OOM-kill the worker, taking every other app on the instance down with it.
+**ZIP extraction is bounded against decompression bombs.** The upload limit caps only the
+*compressed* size, and deflate reaches roughly 1000:1 on repetitive input — a 200 KB EPUB or DOCX
+can decompress to hundreds of megabytes and OOM-kill the worker, taking every other app on the
+instance down with it.
 Uploading is unauthenticated by design, so the ceiling is enforced while reading, not from the sizes
 the archive declares about itself (those come from whoever built the file):
 
@@ -958,11 +962,34 @@ the archive declares about itself (those come from whoever built the file):
 | -------- | ----- | ---------- |
 | `MAX_EPUB_MARKUP_BYTES` | 32 MB | total decompressed markup across all spine documents |
 | `MAX_EPUB_OPF_BYTES` | 4 MB | the OPF package document |
+| `MAX_EPUB_CONTAINER_BYTES` | 1 MB | the EPUB container document that locates the OPF |
+| `MAX_EPUB_ZIP_ENTRIES` | 4,096 | EPUB central-directory entries, checked before Python materialises them |
+| `MAX_EPUB_DIRECTORY_BYTES` | 4 MB | EPUB central-directory bytes, checked before the ZIP is opened |
 | `MAX_PDF_TEXT_CHARS` | 8,000,000 | extracted PDF text, checked per page |
+| `MAX_DOCX_DOCUMENT_BYTES` | 32 MB | the decompressed Word document XML |
+| `MAX_DOCX_STYLES_BYTES` | 4 MB | the optional Word styles XML |
+| `MAX_DOCX_METADATA_BYTES` | 1 MB | the optional Word core-properties XML |
+| `MAX_DOCX_DOCUMENT_NODES` | 200,000 | XML elements in the Word document body |
+| `MAX_DOCX_STYLES_NODES` | 50,000 | XML elements in the optional Word styles part |
+| `MAX_DOCX_METADATA_NODES` | 10,000 | XML elements in the optional Word core-properties part |
+| `MAX_DOCX_ZIP_ENTRIES` | 256 | central-directory entries, checked before Python materialises them |
+| `MAX_DOCX_DIRECTORY_BYTES` | 1 MB | central-directory bytes, checked before the ZIP is opened |
+| `MAX_DOC_TEXT_CHARS` | 8,000,000 | legacy Word prose, truncated after piece-table decoding |
+| `MAX_DOC_PIECES` | 100,000 | legacy Word text pieces, rejected before per-piece decoding |
 
 `_read_bounded` reads each ZIP member through `archive.open(...).read(limit + 1)` and raises
-`ExtractError` — a `422` — when it overflows. Exceeding the PDF ceiling truncates instead of
-refusing, because unlike a zip bomb a huge PDF is usually just a huge PDF.
+`ExtractError` — a `422` — when a required member overflows. DOCX XML is then parsed with a separate
+element-count ceiling, because many tiny compressed elements can consume far more memory than their
+source bytes. Before `ZipFile` opens an EPUB or DOCX, the EOCD record also caps the number and byte
+size of central-directory entries; otherwise an archive of empty members can exhaust memory before
+any per-member limit runs. EPUB permits larger directories than DOCX because one book may contain a
+large collection of independently packaged chapters and resources. Unsupported compression,
+truncation, malformed ZIP structures, and required XML that exceeds either ceiling are controlled
+extraction errors rather than server errors. Optional DOCX styles and metadata degrade to no
+structural styles or metadata. Exceeding the PDF or DOC text ceiling truncates instead of refusing,
+because unlike a zip bomb a huge uncompressed document is usually just a huge document.
+Legacy Word also caps the number of piece-table records before decoding, preventing a compact table
+of millions of tiny pieces from amplifying into millions of Python objects.
 
 ### `GET /books/<id>`
 
@@ -1130,7 +1157,7 @@ then runs `_migrate()`, which brings an older `bookreader_books` up to the curre
 | `id` | `String(32)` | PK, `secrets.token_hex(8)` |
 | `title` | `String(300)` | never empty; falls back to the filename, then "Untitled" |
 | `author` | `String(200)` | may be empty |
-| `source_format` | `String(16)` | `epub` \| `pdf` \| `txt` |
+| `source_format` | `String(16)` | `epub` \| `pdf` \| `docx` \| `doc` \| `txt` |
 | `source_name` | `String(300)` | the uploaded filename |
 | `char_count` | `Integer` | denormalised, so the library list never counts rows |
 | `block_count` | `Integer` | denormalised |
@@ -1286,6 +1313,23 @@ raised.
   stay aligned with the outline's page numbers. `_reflow` re-joins the one-line-per-visual-line
   output into paragraphs — without it narration would pause every eight words — rejoining hyphenated
   line breaks and keeping a break only where it looks deliberate.
+- **DOCX** — standard-library ZIP and XML parsing. Only `word/document.xml`, optional
+  `word/styles.xml`, and optional `docProps/core.xml` are opened, so embedded media is never inflated.
+  Both transitional and Strict OOXML WordprocessingML namespaces are accepted. Text, tabs and line
+  breaks are read in document order, including table cells. For markup-compatibility
+  `AlternateContent`, `Fallback` is preferred because its namespace requirements are portable; the
+  first `Choice` is used only when no fallback exists. This keeps equivalent text-box representations
+  from repeating and avoids selecting markup whose declared extensions are unsupported. Core
+  properties supply title and author. Built-in heading styles plus custom paragraph styles carrying
+  `outlineLvl` values `0`–`8` define sections; the OOXML sentinel `9` means body text. Nested text-box
+  paragraphs are extracted once rather than being folded into their parent and then repeated.
+- **DOC** — `olefile` opens Word 97–2003 OLE streams; a small parser reads the FIB and `0Table` /
+  `1Table` CLX piece table, then decodes compressed pieces using the FIB document language (`lid`,
+  or `lidFE` when the Far East flag is set) and UTF-16 pieces in character order. This preserves
+  Cyrillic, Vietnamese and Asian code pages instead of treating every compressed piece as Western
+  European text. Password-protected or obfuscated files are rejected. Word field instructions are
+  omitted while their visible results remain, so a hyperlink is narrated as its label rather than
+  its internal `HYPERLINK` command. Summary properties supply title and author when present.
 
 `normalise` then NFKC-normalises, unifies line endings, strips soft hyphens and zero-width
 characters, and collapses whitespace into paragraphs separated by blank lines.
@@ -1299,6 +1343,8 @@ characters, and collapses whitespace into paragraphs separated by blank lines.
 | ------ | -------------------------- |
 | EPUB | the **spine** gives one document per chapter. Titles come from the EPUB 3 `nav` document or the EPUB 2 NCX, falling back per document to its first `<h1>`–`<h3>`, then its `<title>` |
 | PDF | the **outline** (bookmarks). `_pdf_outline_pages()` resolves each bookmark to a page number and `_pdf_sections()` cuts the page texts there |
+| DOCX | paragraph styles: built-in `Heading` / `Heading 1`–`Heading 9`, styles named Heading, and custom styles with outline level `0`–`8` (`9` explicitly means no outline level) |
+| DOC | formatting is not reconstructed; recognisable plain-text heading lines use the same rules as TXT |
 | TXT / MD | heading lines: Markdown ATX (`#`), setext underlines, and named divisions (`CHAPTER IV`, `Part Two`, `Prologue`) |
 
 Three rules stop this doing more harm than good:
@@ -1926,8 +1972,11 @@ These were established elsewhere in the repo and are not worth re-probing:
   it private again closes that off immediately, including for warmed narration cache entries, but
   there is no share-link revocation beyond visibility itself.
 - **Chapter marks are only as precise as the source.** EPUB is exact (one spine document per
-  chapter); PDF resolves to a *page*, so a chapter starting mid-page begins slightly early; plain
-  text depends on the author having written recognisable headings.
+  chapter); DOCX depends on paragraph heading styles; PDF resolves to a *page*, so a chapter starting
+  mid-page begins slightly early; DOC and plain text depend on recognisable heading text.
+- **Legacy `.doc` means Word 97–2003 with a CLX piece table.** Word 6/95 binaries and third-party OLE
+  documents that merely use the extension are rejected with `422`; converting them to DOCX is the
+  supported path.
 - **PDF outline extraction has not been exercised against a real bookmarked PDF**, only against
   reasoned unit cases. The failure mode is benign — the bare `except` yields no chapters and the book
   falls back to a generated outline — but it is untested ground.

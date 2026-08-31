@@ -308,7 +308,9 @@ def register_api(bp) -> None:
         if not extract.is_supported(filename) and not extract.sniff_format(raw):
             return (
                 jsonify(
-                    error="That format is not supported. Upload an EPUB, PDF or text file.",
+                    error=(
+                        "That format is not supported. Upload an EPUB, PDF, Word or text file."
+                    ),
                     formats=sorted(extract.SUPPORTED_EXTENSIONS),
                 ),
                 415,

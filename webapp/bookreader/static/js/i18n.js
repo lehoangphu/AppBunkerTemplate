@@ -29,7 +29,7 @@ const STRINGS = {
     "uilang.aria": "Interface language",
 
     "drop.title": "Add a book",
-    "drop.hint": "Drop an EPUB, PDF or text file here, or click to choose one. Up to 32 MB.",
+    "drop.hint": "Drop an EPUB, PDF, Word or text file here, or click to choose one. Up to 32 MB.",
     "signin.link": "Sign in",
     "signin.rest": "to add books of your own and choose who can see them.",
 
@@ -152,7 +152,7 @@ const STRINGS = {
     "uilang.aria": "Ngôn ngữ giao diện",
 
     "drop.title": "Thêm sách",
-    "drop.hint": "Kéo thả tệp EPUB, PDF hoặc văn bản vào đây, hoặc bấm để chọn. Tối đa 32 MB.",
+    "drop.hint": "Kéo thả tệp EPUB, PDF, Word hoặc văn bản vào đây, hoặc bấm để chọn. Tối đa 32 MB.",
     "signin.link": "Đăng nhập",
     "signin.rest": "để thêm sách của riêng bạn và chọn ai được xem.",
 
