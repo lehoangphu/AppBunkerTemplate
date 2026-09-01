@@ -104,7 +104,10 @@
     const sdkUrl = opts.sdkUrl
       || (button ? button.getAttribute("data-sdk-url") : "")
       || "";
-    const languages = opts.languages && opts.languages.length ? opts.languages : DEFAULT_LANGUAGES;
+    const languageList = () => {
+      const configured = typeof opts.languages === "function" ? opts.languages() : opts.languages;
+      return configured && configured.length ? configured : DEFAULT_LANGUAGES;
+    };
     const listeningClass = opts.listeningClass || "is-listening";
     const barClass = opts.barClass || "dict-wave-bar";
 
@@ -633,7 +636,7 @@
         sdk.PropertyId.SpeechServiceConnection_LanguageIdMode,
         "Continuous"
       );
-      const autoDetect = sdk.AutoDetectSourceLanguageConfig.fromLanguages(languages.slice(0, 4));
+      const autoDetect = sdk.AutoDetectSourceLanguageConfig.fromLanguages(languageList().slice(0, 4));
       // An explicit deviceId is only used when the browser enumerates the headset separately (Android,
       // desktop Chrome). On iOS the system route already points at the AirPods, so the default input
       // *is* them and we must not try to second-guess it.
