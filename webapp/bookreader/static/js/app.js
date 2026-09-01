@@ -72,6 +72,13 @@ const el = {
   reader: $("br-reader"),
   back: $("br-back"),
   title: $("br-title"),
+  titleDisplay: $("br-title-display"),
+  titleEditButton: $("br-title-edit-button"),
+  titleForm: $("br-title-form"),
+  titleInput: $("br-title-input"),
+  titleSave: $("br-title-save"),
+  titleCancel: $("br-title-cancel"),
+  titleError: $("br-title-error"),
   readerShare: $("br-reader-share"),
   author: $("br-author"),
   readerVis: $("br-reader-vis"),
@@ -906,7 +913,7 @@ async function openBook(bookId) {
   // Sentence spans are cached by block index, and a different book's block 7 is different text.
   state.marks.clear();
 
-  el.title.textContent = data.book.title;
+  renderBookTitle();
   el.author.textContent = data.book.author || "";
   el.author.hidden = !data.book.author;
   renderReaderVisibility();
@@ -937,7 +944,6 @@ async function openBook(bookId) {
   state.statusMessage = "";
   el.status.textContent = resumed ? t("status.resumed") : t("status.ready");
   el.status.classList.remove("is-error");
-  el.rmTitle.textContent = data.book.title;
   renderPosition();
   ensureText(state.idx);
   // The library is replaced by the reader, so start at the top of it. This is the only place the
@@ -957,6 +963,7 @@ function closeBook() {
   setBookUrl("");
   el.readerVis.hidden = true;
   el.readerVis.replaceChildren();
+  closeTitleEditor();
   loadLibrary();
 }
 
@@ -998,6 +1005,69 @@ function renderReaderVisibility() {
       renderReaderVisibility();
     })
   );
+}
+
+function renderBookTitle() {
+  if (!state.book) return;
+  el.title.textContent = state.book.title;
+  el.rmTitle.textContent = state.book.title;
+  el.titleEditButton.hidden = !state.book.mine;
+  el.titleEditButton.setAttribute("aria-label", tf("title.editAria", { title: state.book.title }));
+  if (state.share?.book.id === state.book.id) {
+    state.share.book = state.book;
+    if (state.share.data) state.share.data.title = state.book.title;
+    renderShare();
+  }
+}
+
+function openTitleEditor() {
+  if (!state.book?.mine) return;
+  el.titleInput.value = state.book.title;
+  el.titleError.textContent = "";
+  el.titleSave.disabled = false;
+  el.titleCancel.disabled = false;
+  el.titleDisplay.hidden = true;
+  el.titleForm.hidden = false;
+  el.titleInput.focus();
+  el.titleInput.select();
+}
+
+function closeTitleEditor() {
+  el.titleForm.hidden = true;
+  el.titleDisplay.hidden = false;
+  el.titleError.textContent = "";
+}
+
+async function saveTitle(event) {
+  event.preventDefault();
+  if (!state.book?.mine) return;
+  const bookId = state.book.id;
+  const title = el.titleInput.value.trim();
+  if (!title) {
+    el.titleError.textContent = t("title.required");
+    el.titleInput.focus();
+    return;
+  }
+
+  el.titleSave.disabled = true;
+  el.titleCancel.disabled = true;
+  el.titleError.textContent = "";
+  try {
+    const data = await postJson(`${BASE}/books/${bookId}/title`, { title });
+    if (state.book?.id !== bookId) return;
+    state.book = { ...state.book, ...data.book };
+    renderBookTitle();
+    closeTitleEditor();
+    el.titleEditButton.focus();
+  } catch (error) {
+    if (state.book?.id !== bookId) return;
+    el.titleError.textContent = error.message;
+  } finally {
+    if (state.book?.id === bookId) {
+      el.titleSave.disabled = false;
+      el.titleCancel.disabled = false;
+    }
+  }
 }
 
 /* Discussion mode ------------------------------------------------------------ */
@@ -1397,6 +1467,7 @@ function switchUiLang(lang) {
     renderText();
     renderPosition();
     renderReaderVisibility();
+    renderBookTitle();
     // The player's own last words: a bare status like "Paused" is ours to translate, but a message
     // it was handed (an error from the server) is not, so that one is left exactly as it arrived.
     if (!state.statusMessage) {
@@ -1437,6 +1508,18 @@ function bind() {
   });
 
   el.back.addEventListener("click", closeBook);
+  el.titleEditButton.addEventListener("click", openTitleEditor);
+  el.titleForm.addEventListener("submit", saveTitle);
+  el.titleCancel.addEventListener("click", () => {
+    closeTitleEditor();
+    el.titleEditButton.focus();
+  });
+  el.titleInput.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    closeTitleEditor();
+    el.titleEditButton.focus();
+  });
   el.readerShare.addEventListener("click", () => {
     if (state.book) openShare(state.book, el.readerShare);
   });

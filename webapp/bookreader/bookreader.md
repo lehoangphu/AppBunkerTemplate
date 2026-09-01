@@ -799,6 +799,7 @@ All under `/bookreader`.
 | GET | `/config` | capability flags and non-secret settings |
 | GET | `/books` | the two shelves: public books, and the caller's own |
 | POST | `/books/<id>/visibility` | publish a book or take it private again (owner only) |
+| POST | `/books/<id>/title` | rename an uploaded book (owner only) |
 | POST | `/upload` | multipart file → extract, chapter, block, store |
 | GET | `/books/<id>` | metadata, chapters, and this listener's saved position |
 | GET | `/books/<id>/share` | canonical deep link and QR code for an accessible book |
@@ -907,6 +908,23 @@ must not confirm which ids exist.
 
 An unrecognised value is **rejected**, not coerced. A client that asks for something unknown and
 receives `200` has no way to learn its book is not in the state it just requested.
+
+### `POST /books/<id>/title`
+
+`{"title": "A Better Title"}`. Leading and trailing whitespace is removed before storage. The title
+must be a non-empty string of at most 300 characters.
+
+| Status | When |
+| ------ | ---- |
+| `200` | changed; body is `{"book": {...}}` with the updated row |
+| `400` | `title` is absent, not a string, blank after trimming, or longer than 300 characters |
+| `401` | nobody is signed in |
+| `404` | no such book, **or** it is not yours |
+| `503` | sign-in is not configured, so books have no owner; or the database is unreachable |
+
+The store places both `id` and the normalized owner email in the `UPDATE` predicate. This makes
+authorization and mutation one database operation, avoids a check-then-write race, and keeps a
+different owner's id indistinguishable from a missing id.
 
 ### `POST /upload`
 
@@ -1470,14 +1488,15 @@ fit with room to spare. Measured library → book: 40 → 28 px at 320 and 390, 
 at 1280 and above. The `flex-wrap` stays as a backstop for a text-size setting no measurement here
 anticipated.
 
-### The book's title has a row to itself
+### The book's title has a row to itself and its owner can rename it
 
-`.br-reader-head` is a **grid**, `grid-template-columns: 1fr auto`, holding three children directly —
-no wrapper `<div>`:
+`.br-reader-head` is a **grid**, `grid-template-columns: 1fr auto`. Its first child is
+`.br-reader-title-row`, which spans both columns and holds the visible title, Share action and,
+for the owner only, a pencil-shaped edit action:
 
 | Child | Placement |
 | ----- | --------- |
-| `#br-title` | `grid-column: 1 / -1` — spans the whole header, so nothing shares its row |
+| `.br-reader-title-row` | `grid-column: 1 / -1` — spans the whole header |
 | `#br-author` | `grid-column: 1` |
 | `#br-reader-vis` | `grid-column: 2; justify-self: end` |
 
@@ -1486,6 +1505,17 @@ with no author and no visibility control (someone else's book, or sign-in switch
 no second row — not an empty one. The flex equivalent needs a wrapper for the author, and a wrapper
 is a box whether or not it has anything in it, so it leaves a gap under the title that nothing
 explains.
+
+Pressing the edit action replaces the title with an inline form while leaving Share in the row.
+Save calls `POST /books/<id>/title`; Cancel or `Escape` restores the current title. The input is
+`maxlength="300"` and explicitly 16 px so focusing it cannot trigger iOS focus zoom. The action is
+hidden unless `book.mine` is true, matching the server-side owner check rather than substituting for
+it.
+
+On success the page adopts the server-returned book instead of assuming its request was stored. It
+immediately updates both the normal header and full-screen reader-mode title, and refreshes an open
+share popup's title and accessible label. Returning to the library reloads the shelves, so its card
+also receives the stored title.
 
 `#br-reader-vis` is **pinned** to column 2 rather than left to auto-placement. With auto-placement, a
 book with no author puts the control in the first free cell — row 2, *column 1*, hard left, under the

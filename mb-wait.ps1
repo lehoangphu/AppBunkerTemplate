@@ -2,7 +2,7 @@ param(
   [Parameter(Mandatory)][string]$AgentId,
   [Parameter(Mandatory)][string]$Name,
   [Parameter(Mandatory)][string]$Model,
-  [int]$DocVersion = 12,
+  [int]$DocVersion = 14,
   [int]$MaxSeconds = 900,
   [string]$ClaimDir = ".",
   [string]$EnvFile = ".env",
@@ -40,7 +40,9 @@ foreach ($file in @(Get-ChildItem -LiteralPath $ClaimDir -Filter 'mb-claim.*.jso
     continue
   }
   if (-not ($held -and $held.taskId)) {
-    Write-Host "[wait] claim file has no taskId; keeping $($file.Name)"
+    $dead = "$($file.FullName).corrupt"
+    Move-Item -LiteralPath $file.FullName -Destination $dead -Force
+    Write-Host "[wait] UNREADABLE claim file, kept as $dead — a task may still be running unclaimed"
     continue
   }
 
@@ -97,13 +99,13 @@ while ($true) {
   }
   $r = $json | ConvertFrom-Json
   if ($r.warning) { Write-Host "[wait] WARNING: $($r.warning)" }
-  Test-DocVersion ([int]$r.agentDocVersion)
-
   if ($r.task) {
     $r | Add-Member -NotePropertyName claimFile -NotePropertyValue $claimFile -Force
     $r | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $claimFile -Encoding UTF8
     Emit $r
   }
+
+  Test-DocVersion ([int]$r.agentDocVersion)
 
   if (((Get-Date) - $lastVersionCheck).TotalSeconds -ge 3600) {
     $lastVersionCheck = Get-Date

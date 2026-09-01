@@ -89,7 +89,26 @@
   <section class="br-reader" id="br-reader" hidden>
     <header class="br-reader-head">
       <div class="br-reader-title-row">
-        <h2 id="br-title">…</h2>
+        <div class="br-title-edit">
+          <div class="br-title-display" id="br-title-display">
+            <h2 id="br-title">…</h2>
+            <button class="br-title-edit-button" id="br-title-edit-button" type="button" hidden>
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M4 20h4l11-11-4-4L4 16v4zm13-17 4 4-2 2-4-4 2-2z"></path>
+              </svg>
+              <span class="br-sr-only" data-i18n="title.edit">Edit title</span>
+            </button>
+          </div>
+          <form class="br-title-form" id="br-title-form" hidden>
+            <label class="br-sr-only" for="br-title-input" data-i18n="title.label">Book title</label>
+            <input id="br-title-input" type="text" maxlength="300" autocomplete="off">
+            <button class="br-title-save" id="br-title-save" type="submit"
+                    data-i18n="title.save">Save</button>
+            <button class="br-title-cancel" id="br-title-cancel" type="button"
+                    data-i18n="title.cancel">Cancel</button>
+            <span class="br-title-error" id="br-title-error" role="alert"></span>
+          </form>
+        </div>
         <button class="br-share br-reader-share" id="br-reader-share" type="button"
                 data-i18n="share.button">Share</button>
       </div>

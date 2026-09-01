@@ -470,6 +470,30 @@ def set_visibility(*, book_id: str, owner_email: str, visibility: str) -> dict |
     return _book_row(record, owner_email) if record else None
 
 
+def update_title(*, book_id: str, owner_email: str, title: str) -> dict | None:
+    """Rename a book. Only its owner can, and a title may not be blank."""
+    book_id = clean_id(book_id)
+    owner_email = normalize_email(owner_email)
+    title = clean_text(title, MAX_TITLE)
+    if not title:
+        raise ValueError("Title is required.")
+    if not book_id or not owner_email:
+        return None
+
+    ensure_schema()
+    with db.get_engine().begin() as conn:
+        changed = conn.execute(
+            update(books)
+            .where(books.c.id == book_id, books.c.owner_email == owner_email)
+            .values(title=title)
+        ).rowcount
+        if not changed:
+            return None
+        record = conn.execute(select(books).where(books.c.id == book_id)).first()
+
+    return _book_row(record, owner_email) if record else None
+
+
 def list_blocks(*, book_id: str, start: int = 0, count: int = 20) -> list[dict]:
     """A window of block text, oldest index first."""
     book_id = clean_id(book_id)

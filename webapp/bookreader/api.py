@@ -283,6 +283,33 @@ def register_api(bp) -> None:
             return jsonify(error="That book was not found."), 404
         return jsonify(book=updated)
 
+    @bp.route("/books/<book_id>/title", methods=["POST"])
+    def title(book_id: str):
+        """Change a book's title. Only its owner may."""
+        if not auth.is_configured():
+            return jsonify(error="Sign-in is not configured, so books have no owner."), 503
+
+        viewer = _viewer()
+        if not viewer:
+            return jsonify(error="Sign in to change your book's title."), 401
+
+        wanted = _body().get("title")
+        if not isinstance(wanted, str) or not wanted.strip():
+            return jsonify(error="Title is required."), 400
+        if len(wanted.strip()) > store.MAX_TITLE:
+            return jsonify(error=f"Title must be {store.MAX_TITLE} characters or fewer."), 400
+
+        try:
+            updated = store.update_title(book_id=book_id, owner_email=viewer, title=wanted)
+        except STORE_ERRORS:
+            return jsonify(error="The library is unavailable."), 503
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+
+        if updated is None:
+            return jsonify(error="That book was not found."), 404
+        return jsonify(book=updated)
+
     @bp.route("/upload", methods=["POST"])
     def upload():
         """Extract, split and store an uploaded book. Returns 201 with the new book."""
