@@ -38,6 +38,45 @@
   border-radius: 6px;
 }
 
+.fru-langbar {
+  display: flex;
+  justify-content: flex-end;
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 1rem 1.25rem 0;
+}
+
+.fru-lang {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--fru-line);
+  border-radius: 999px;
+  background: var(--fru-bg);
+}
+
+.fru-lang-btn {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fru-ink-soft);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1;
+  min-height: 2rem;
+  padding: 0.5rem 0.7rem;
+}
+
+.fru-lang-btn + .fru-lang-btn {
+  border-left: 1px solid var(--fru-line);
+}
+
+.fru-lang-btn:hover,
+.fru-lang-btn.is-active {
+  background: var(--fru-accent);
+  color: #fff;
+}
+
 .fru-sr {
   position: absolute;
   width: 1px;

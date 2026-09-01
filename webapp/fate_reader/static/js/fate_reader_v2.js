@@ -20,8 +20,18 @@
   const $ = (id) => document.getElementById(id);
   const BASE = "/fate_reader";
   const API = BASE + "/api";
+  const LANG_KEY = "fate_reader.lang";
+
+  function initialLanguage() {
+    try {
+      const saved = window.localStorage.getItem(LANG_KEY);
+      if (saved === "en" || saved === "vi") return saved;
+    } catch (error) { /* localStorage may be unavailable */ }
+    return "vi";
+  }
 
   const state = {
+    language: initialLanguage(),
     chart: null,
     birth: null,        // what the chart on screen was cast from — a save needs both
     viewYear: 0,
@@ -53,6 +63,28 @@
     compareId: "",      // the target the comparison on screen was run against
     compareDetail: "",  // the đại-vận-based deep reading, cached until the pair changes
   };
+
+  function recognitionLanguages() {
+    return state.language === "en" ? ["en-US"] : ["vi-VN"];
+  }
+
+  function applyLanguage() {
+    const group = $("fru-lang");
+    if (!group) return;
+    group.querySelectorAll(".fru-lang-btn").forEach((button) => {
+      const active = button.dataset.lang === state.language;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    document.documentElement.lang = state.language;
+  }
+
+  function setLanguage(language) {
+    if (language !== "en" && language !== "vi") return;
+    state.language = language;
+    try { window.localStorage.setItem(LANG_KEY, language); } catch (error) { /* ignore */ }
+    applyLanguage();
+  }
 
   // Stashed across the sign-in round trip: signing in reloads the page, so without this a reader who
   // pressed "Đăng nhập" from the save panel comes back to an empty form and must cast the same chart
@@ -2694,8 +2726,7 @@
     const label = $("frv2-chat-talk-label");
     const dictation = window.Dictation.create({
       tokenUrl: BASE + "/speech/token",
-      // Vietnamese first: this page is Vietnamese, so an ambiguous first phrase should land there.
-      languages: ["vi-VN", "en-US"],
+      languages: recognitionLanguages,
       barClass: "frv2-chat-wave-bar",
       elements: {
         button,
@@ -2820,8 +2851,7 @@
     const label = $("fru-voice-btn-label");
     const dictation = window.Dictation.create({
       tokenUrl: BASE + "/speech/token",
-      // Vietnamese first: the form is Vietnamese, so an ambiguous first phrase should land there.
-      languages: ["vi-VN", "en-US"],
+      languages: recognitionLanguages,
       barClass: "frv2-chat-wave-bar",
       elements: {
         button,
@@ -3201,6 +3231,14 @@
     // reading is already correct when the reader gets there.
     $("fru-back").addEventListener("click", () => { screen("form"); loadSavedList(); });
     bindMatch();
+    applyLanguage();
+    const languageGroup = $("fru-lang");
+    if (languageGroup) {
+      languageGroup.addEventListener("click", (event) => {
+        const button = event.target.closest(".fru-lang-btn");
+        if (button) setLanguage(button.dataset.lang);
+      });
+    }
     bindChat();
     bindBirthVoice();
     const exportButton = $("frv2-pdf-export");

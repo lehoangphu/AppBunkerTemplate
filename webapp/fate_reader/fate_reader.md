@@ -10,7 +10,9 @@ life aspects and expands each to a deep detailed interpretation, a reading of ev
 The whole interface is **bilingual — Vietnamese by default, English optional** — via a two-button
 language selector (Tiếng Việt / English) at the top-left of the hero; the choice persists in
 `localStorage` and is sent to the server on every AI call so the readings come back in the chosen
-language. Voice input gives **immediate on-screen feedback**
+language. The same selector is present on the V2 reading page and limits its new shared dictation
+controls to the selected recognition language, avoiding an English/Vietnamese auto-detection result
+that disagrees with the reader's chosen display language. Voice input gives **immediate on-screen feedback**
 (listening / the heard text / a clear error) so a mic press is never silent.
 
 This document describes the app in enough detail to rebuild it from scratch. It is mirrored to
