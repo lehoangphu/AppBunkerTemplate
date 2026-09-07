@@ -105,4 +105,6 @@ jobs:
           test -n "$APP_URL"
           warm "$APP_URL/health"
           warm "$APP_URL/"
+          warm "$APP_URL/secondbrain"
+          warm "$APP_URL/secondbrain/config"
           warm "$CUSTOM_URL/"
