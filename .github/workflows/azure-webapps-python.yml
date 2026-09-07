@@ -76,3 +76,33 @@ jobs:
           app-name: ${{ env.AZURE_WEBAPP_NAME }}
           slot-name: Production
           package: release.zip
+
+      - name: Warm up and verify the deployed app
+        env:
+          APP_URL: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
+          CUSTOM_URL: https://appbunker.org
+        run: |
+          APP_URL="${APP_URL%/}"
+          CUSTOM_URL="${CUSTOM_URL%/}"
+
+          warm() {
+            local url="$1"
+            local status
+            for attempt in $(seq 1 8); do
+              status=$(curl -L --connect-timeout 5 --max-time 45 --silent --show-error \
+                --output /dev/null --write-out '%{http_code}' "$url" || true)
+              if [ "$status" = "200" ]; then
+                echo "$url is ready"
+                return 0
+              fi
+              echo "$url returned ${status:-no response}; retrying ($attempt/8)"
+              sleep 10
+            done
+            echo "::error::$url did not become ready"
+            return 1
+          }
+
+          test -n "$APP_URL"
+          warm "$APP_URL/health"
+          warm "$APP_URL/"
+          warm "$CUSTOM_URL/"

@@ -791,6 +791,10 @@ rather than an error, which reads exactly like a web app that has no settings co
   from the workflow log and add a matching federated credential.
 - The app setting `SCM_DO_BUILD_DURING_DEPLOYMENT=true` makes App Service run the Oryx build and
   install `requirements.txt` during deployment. It must stay enabled.
+- The workflow does not report success until both the default App Service hostname and
+  `https://appbunker.org/` return `200`. It deliberately requests `/` as well as `/health`: the
+  launcher performs the catalog's first database synchronization, so deployment—not the first
+  browser—must pay that cold-start cost.
 
 ### Custom domain and TLS
 
