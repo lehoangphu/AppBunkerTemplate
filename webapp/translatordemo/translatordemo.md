@@ -1323,7 +1323,7 @@ what is missing.
 
 The TranslatorDemo ships with the rest of `webapp/` — it is not a separate service. Push to `main`
 triggers `.github/workflows/azure-webapps-python.yml`, which zips `webapp/` **from inside the
-folder** and deploys to App Service **PhuPrototype**. Takes about 5–7 minutes.
+folder** and deploys to App Service **AppBunker2**. Takes about 5–7 minutes.
 
 Three settings the TranslatorDemo specifically depends on:
 
@@ -1366,8 +1366,8 @@ long-lived sockets.
 everywhere, which looks exactly like the model being slow.
 
 ```powershell
-az webapp config set --resource-group prototype --name PhuPrototype --web-sockets-enabled true
-az webapp config show --resource-group prototype --name PhuPrototype --query webSockets
+az webapp config set --resource-group prototype --name AppBunker2 --web-sockets-enabled true
+az webapp config show --resource-group prototype --name AppBunker2 --query webSockets
 ```
 
 **Always On enabled**, so App Service does not unload the process while a room is idle. Unloading
