@@ -30,6 +30,15 @@ GRANDFATHER_OWNER = "lehoangphu@gmail.com"
 
 SUB_APPS: list[SubApp] = [
     SubApp(
+        name="Second Brain",
+        description="Private, source-grounded notes and answers for your workspace.",
+        url="/secondbrain",
+        tag="New",
+        short_name="Second Brain",
+        theme_color="#315efb",
+        owner=GRANDFATHER_OWNER,
+    ),
+    SubApp(
         name="TranslatorDemo",
         description=(
             "Talk in your language and everyone else hears theirs — face to face on one "

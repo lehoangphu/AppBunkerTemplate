@@ -920,6 +920,20 @@ short-lived tokens or proxy calls through the backend, and never send a key or c
 the browser. Treat each service as optional at import time: an app whose credentials are unset must
 still load and degrade to an explanatory empty state (see the pattern in the next section).
 
+### Second Brain cloud prerequisites
+
+The Second Brain optional storage and OCR resources live in the `PhuWebApp` resource group in
+subscription `c26d79bc-20d9-42e9-990a-b2eafa48007f` (`MSFT Employee 150 with limit`):
+
+| Capability | Resource | Tier | Region | Configuration |
+| ---------- | -------- | ---- | ------ | ------------- |
+| Blob storage | `phusbrainstg` | Standard LRS, StorageV2, Hot | `westus3` | `SECONDBRAIN_BLOB_CONTAINER=secondbrain`, `SECONDBRAIN_BLOB_CONNECTION_STRING` |
+| OCR | `phu-secondbrain-ocr` | Document Intelligence F0 | `westus3` | `SECONDBRAIN_OCR_ENDPOINT=https://phu-secondbrain-ocr.cognitiveservices.azure.com/`, `SECONDBRAIN_OCR_KEY` |
+
+Keys and connection strings belong only in the repo-root `.env`, the machine golden env file, and
+AppBunker2 app settings; never put them in this document. The current Second Brain upload and OCR
+pipelines are not enabled yet, so provisioning these resources does not change route behavior.
+
 ### AI models
 
 | Model | Kind | Deployment | Env vars |
