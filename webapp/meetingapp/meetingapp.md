@@ -643,7 +643,7 @@ unreachable in production for exactly the same reasons as the preview itself.
 
 ## Deployment
 
-To work in production on App Service (**PhuPrototype**), the platform must have `FLASK_SECRET_KEY`,
+To work in production on App Service (**AppBunker2**), the platform must have `FLASK_SECRET_KEY`,
 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `COMMUNICATION_SERVICES_CONNECTION_STRING` set (the ACS
 string is already an App Service setting per the repo guide), and the Google OAuth client must list the
 redirect URI `https://appbunker.org/auth/callback`. Oryx installs the two `azure-communication-*` deps

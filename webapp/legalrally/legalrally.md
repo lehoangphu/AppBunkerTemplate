@@ -1498,7 +1498,8 @@ env file (`%OneDrive%\Phu\g\copilot\.env` — see AGENTS.md, "The golden env fil
 the App Service, or the app will work locally and be demo-only in production:
 
 ```powershell
-az webapp config appsettings set --resource-group prototype --name PhuPrototype `
+az webapp config appsettings set --resource-group PhuWebApp --name AppBunker2 `
+  --subscription 'MSFT Employee 150 with limit' `
   --settings HERE_API_KEY=<...> HERE_MAPS_JS_KEY=<...> HERE_REFERER=https://appbunker.org/
 ```
 

@@ -388,10 +388,10 @@ resource.
 **Platform requirements (not env vars):**
 
 - **WebSockets must be enabled on the App Service.** `az webapp config set --web-sockets-enabled true`
-  (resource group `prototype`, app `PhuPrototype`). Without it the platform strips the upgrade and the
+  (resource group `PhuWebApp`, app `AppBunker2`). Without it the platform strips the upgrade and the
   socket never connects — the page loads but Start fails with "Could not connect".
 - **The gunicorn worker must have threads.** flask-sock rides gunicorn's `gthread` worker; the App
-  Service startup command already runs `gunicorn … --threads 8 … app:app`. A plain sync worker cannot
+  Service startup command already runs `gunicorn … --workers 1 --threads 32 … app:app`. A plain sync worker cannot
   serve the socket. Locally, `app.run(threaded=True)` covers the Werkzeug dev server.
 - **`httpsOnly`** means the browser uses `wss://`; `wsUrl()` picks the scheme from the page protocol.
 

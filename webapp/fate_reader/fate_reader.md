@@ -8005,8 +8005,8 @@ builds, because a deduplication that held for one birth date would be a coincide
 
 ## The cutover — `USER_READING_MODE` is what production serves
 
-`FATE_READER_USER_READING_UI` is **ON** in production (App Service `PhuPrototype`, resource group
-`prototype`, subscription `150 credit with pay, no limit`). Everything above about the flag being
+`FATE_READER_USER_READING_UI` is **ON** in production (App Service `AppBunker2`, resource group
+`PhuWebApp`, subscription `MSFT Employee 150 with limit`). Everything above about the flag being
 off describes the state each change shipped into, and is left as written; this section is the
 current one.
 
@@ -8016,8 +8016,8 @@ the defect the split exists to remove — a presentation cutover is only safe on
 right.
 
 ```powershell
-$sub = '150 credit with pay, no limit'
-az webapp config appsettings set --resource-group prototype --name PhuPrototype `
+$sub = 'MSFT Employee 150 with limit'
+az webapp config appsettings set --resource-group PhuWebApp --name AppBunker2 `
   --subscription $sub --settings FATE_READER_USER_READING_UI=1
 ```
 
@@ -8052,8 +8052,8 @@ a local server, returning `findings: []` and `panelsOpenByDefault: [0, 0]`.
 **Set the flag to `0`. Nothing else.**
 
 ```powershell
-az webapp config appsettings set --resource-group prototype --name PhuPrototype `
-  --subscription '150 credit with pay, no limit' --settings FATE_READER_USER_READING_UI=0
+az webapp config appsettings set --resource-group PhuWebApp --name AppBunker2 `
+  --subscription 'MSFT Employee 150 with limit' --settings FATE_READER_USER_READING_UI=0
 ```
 
 The technical presentation was not removed and is not deprecated — with the flag off, `/fate_reader`

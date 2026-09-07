@@ -577,7 +577,7 @@ per-app login.
   App Service. In Google Cloud Console the OAuth client must register a redirect URI **per host and
   port** it runs on: `http://localhost:{8000,9002,9003}/auth/callback` for dev and
   `https://appbunker.org/auth/callback`, `https://www.appbunker.org/auth/callback`,
-  `https://phuprototype.azurewebsites.net/auth/callback` for prod.
+  `https://appbunker2-d4dcdwa3hncbaadb.westus3-01.azurewebsites.net/auth/callback` for prod.
 
 ## The admin console — one platform role, separate from every app's own
 
@@ -707,7 +707,7 @@ Serves on <http://localhost:8000>; override with the `PORT` environment variable
 ## Database
 
 PostgreSQL 18 in both environments: installed natively on the development machine, and Azure
-Database for PostgreSQL flexible server `phuprototype-database` in Azure.
+Database for PostgreSQL flexible server `phuwebappdatabase` in Azure.
 
 - **Use a native install locally, not a container.** Install with
   `winget install -e --id PostgreSQL.PostgreSQL.18`, then create the `prototype` role and database
@@ -759,23 +759,23 @@ The home launcher follows the same rule with the reserved `home_` prefix: `webap
 ## CI/CD and Azure
 
 `.github/workflows/azure-webapps-python.yml` builds `webapp/` and deploys to the Azure App Service
-web app **PhuPrototype** (Linux, Python 3.14) on every push to `main`.
+web app **AppBunker2** (Linux, Python 3.14) on every push to `main`.
 
-**Where the infrastructure lives — every `az` command below needs this, and it is not where the AI
-resources live:**
+**Where the production web resources live — every App Service `az` command below needs this:**
 
 | | |
 | - | - |
-| Subscription | **`150 credit with pay, no limit`** (`120fdbe3-4a7c-4f9c-98bc-d0f81a1a3b15`) |
-| Resource group | `prototype` |
-| Contents | `PhuPrototype` (web app), `ASP-prototype-8ff0` (plan), `phuprototype-database` (PostgreSQL), the `appbunker.org` DNS zone and its certificates |
+| Subscription | **`MSFT Employee 150 with limit`** (`c26d79bc-20d9-42e9-990a-b2eafa48007f`) |
+| Resource group | `PhuWebApp` |
+| Contents | `AppBunker2` (web app), `ASP-PhuWebApp-b74c` (plan), `phuwebappdatabase` (PostgreSQL), and `protfeedbackmedia` (Blob storage) |
 
-The AI resources are in a **different** subscription — mostly `MSFT Employee 150 with limit`, see
-[the resource table](#available-azure-services-and-ai-models). Assuming the app sits with its models
-is the natural mistake, and it fails confusingly: `az webapp show` against the wrong subscription
-exits non-zero with no message, and `az webapp config appsettings list` returns an **empty list**
-rather than an error, which reads exactly like a web app that has no settings configured. Pass
-`--subscription "150 credit with pay, no limit"`, or `az account set` first.
+The `appbunker.org` DNS zone remains in resource group `prototype` under
+`150 credit with pay, no limit`; the active App Service certificates are in `PhuWebApp`. AI resources span several subscriptions, including the App Service
+subscription, so always pass both the resource group and subscription for the resource being changed.
+Assuming the web app is in the DNS or database resource group is the natural mistake, and it fails
+confusingly: `az webapp show` against the wrong subscription exits non-zero and app-settings queries
+can look empty. For App Service commands, pass `--resource-group PhuWebApp --subscription
+"MSFT Employee 150 with limit"`; use the DNS subscription only for DNS resources.
 
 > `az` on this machine is 32-bit Python and prints a `UserWarning` to **stderr**, which corrupts
 > `-o json` if you merge the streams. Use `2>$null`, never `2>&1`, when piping to `ConvertFrom-Json`.
@@ -811,10 +811,10 @@ The site is served at **`appbunker.org`** and **`www.appbunker.org`**, alongside
   which does not match, and the browser shows a full-page "Your connection isn't private" warning.
 
   ```powershell
-  $sub = '150 credit with pay, no limit'   # the web app's subscription, not the AI one
-  az webapp config ssl create --resource-group prototype --name PhuPrototype --subscription $sub --hostname <host>
+  $sub = 'MSFT Employee 150 with limit'   # the web app's subscription, not the AI one
+  az webapp config ssl create --resource-group PhuWebApp --name AppBunker2 --subscription $sub --hostname <host>
   # wait for issuance, then bind by thumbprint
-  az webapp config ssl bind --resource-group prototype --name PhuPrototype --subscription $sub `
+  az webapp config ssl bind --resource-group PhuWebApp --name AppBunker2 --subscription $sub `
     --certificate-thumbprint <thumbprint> --ssl-type SNI --hostname <host>
   ```
 
@@ -1003,9 +1003,9 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   They are spread across three subscriptions, so `az cognitiveservices account keys list` finds only
   some of them until you `az account set --subscription` to the right one.
 
-  **None of these is the subscription the web app is in.** `PhuPrototype`, its plan, the database
-  and the DNS zone are all in `150 credit with pay, no limit` / resource group `prototype` — see
-  [CI/CD and Azure](#cicd-and-azure). So reading a key and setting it on the App Service are two
+  **None of these is the subscription the web app is in.** `AppBunker2`, its plan, the database
+  and the DNS zone are split across subscriptions and resource groups — see
+  [CI/CD and Azure](#cicd-and-azure). Reading a key and setting it on the App Service are often two
   commands in two different subscriptions, which is exactly the step that silently half-works.
 - **Only `AZURE_OPENAI_*` (realtime, main and backup), `AZURE_OPENAI_TERRA_*`,
   `AZURE_OPENAI_LUNA_*` (main and backup), `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`,
@@ -1016,8 +1016,8 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   added to the web app first or it will work locally and fail in production:
 
   ```powershell
-  az webapp config appsettings set --resource-group prototype --name PhuPrototype `
-    --subscription '150 credit with pay, no limit' `
+  az webapp config appsettings set --resource-group PhuWebApp --name AppBunker2 `
+    --subscription 'MSFT Employee 150 with limit' `
     --settings AZURE_PHI4_ENDPOINT=<...> AZURE_PHI4_API_KEY=<...>
   ```
 - Realtime models pin behaviour to a dated `AZURE_OPENAI_API_VERSION`. Use the one already set
@@ -1742,8 +1742,8 @@ costs you an hour:
   simplify this**; keep it on the tile key.
 
 ```powershell
-az webapp config appsettings set --resource-group prototype --name PhuPrototype `
-  --subscription '150 credit with pay, no limit' `
+az webapp config appsettings set --resource-group PhuWebApp --name AppBunker2 `
+  --subscription 'MSFT Employee 150 with limit' `
   --settings HERE_API_KEY=<...> HERE_MAPS_JS_KEY=<...> HERE_REFERER=https://appbunker.org/
 ```
 
@@ -1779,4 +1779,4 @@ Apps that call an Azure service follow the same shape as the Translator's Speech
 
 ## Feedback media storage
 
-The shared feedback widget stores private media in Azure Blob account `protfeedbackmedia` (West US 3, resource group `PhuWebApp`) and container `feedback-media`. Runtime configuration uses `AZURE_BLOB_STORAGE_CONNECTION_STRING` (secret), `AZURE_BLOB_STORAGE_ACCOUNT=protfeedbackmedia`, `AZURE_BLOB_STORAGE_CONTAINER=feedback-media` and `FEEDBACK_MEDIA_RETENTION_DAYS=30`. The container is private and its lifecycle policy deletes objects after 30 days; reviewer routes require an existing AppBunker platform-admin session.
+The shared feedback widget stores private media in Azure Blob account `protfeedbackmedia` (West US 3, resource group `PhuWebApp`) and container `feedback-media`. Runtime configuration uses `AZURE_BLOB_STORAGE_CONNECTION_STRING` (secret), `AZURE_BLOB_STORAGE_ACCOUNT=protfeedbackmedia`, `AZURE_BLOB_STORAGE_CONTAINER=feedback-media` and `FEEDBACK_MEDIA_RETENTION_DAYS=30`. GitHub Issue delivery uses the server-side `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY` settings; the GitHub App is installed only for `lehoangphu/prototype` with Issues read/write and Metadata read-only permissions. The container is private and its lifecycle policy deletes objects after 30 days; reviewer routes require an existing AppBunker platform-admin session.
