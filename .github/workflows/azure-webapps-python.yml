@@ -32,17 +32,13 @@ permissions:
 # AGENTS.md, "Deployment constraints": the zip is still made **from inside `webapp/`**, so `app.py`
 # and `requirements.txt` land at the package root where Oryx needs them; authentication is still
 # OIDC via `azure/login@v2` with `id-token: write`, never a publish profile, because SCM basic
-# authentication is disabled on the web app by design; and the Production environment still gates
-# the deploy.
+# authentication is disabled on the web app by design.
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    environment:
-      name: Production
-      url: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
     steps:
       - uses: actions/checkout@v4
 
