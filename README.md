@@ -1,6 +1,6 @@
 # prototype
 
-Flask web app deployed to the Azure App Service web app **PhuPrototype** (Python 3.14 runtime
+Flask web app deployed to the Azure App Service web app **AppBunker2** (Python 3.14 runtime
 stack). The home page is a minimal directory of every app on offer.
 
 Live at **<https://appbunker.org>**.
@@ -229,7 +229,7 @@ Deploy manually with:
 
 ```powershell
 cd webapp
-az webapp up --name PhuPrototype --runtime "PYTHON:3.14"
+az webapp up --name AppBunker2 --runtime "PYTHON:3.14"
 ```
 
 ### GitHub Actions
@@ -240,11 +240,11 @@ publish profiles are stored in the repo, and SCM basic authentication stays disa
 
 The following are already configured:
 
-- An Entra app registration with federated credentials trusting
-  `repo:lehoangphu/prototype` (the `Production` environment and the `main` branch)
-- The `Website Contributor` role granted to that identity, scoped to the `PhuPrototype` web app only
-- Repo secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` (identifiers, not
-  credentials)
+- An Entra app registration with a federated credential trusting the
+  `repo:lehoangphu/prototype` `main` branch
+- The `Website Contributor` role granted to that identity, scoped to the `AppBunker2` web app only
+- Repo secrets with the generated `AZUREAPPSERVICE_CLIENTID_*`, `AZUREAPPSERVICE_TENANTID_*`, and
+  `AZUREAPPSERVICE_SUBSCRIPTIONID_*` names (identifiers, not credentials)
 - The app setting `SCM_DO_BUILD_DURING_DEPLOYMENT=true`, so App Service runs the Oryx build and
   installs `requirements.txt` during deployment
 
@@ -263,8 +263,8 @@ automatically, so there is nothing to rotate. They do require the plan to stay a
 higher**, and each covers exactly one hostname — a new hostname needs its own certificate:
 
 ```powershell
-az webapp config ssl create --resource-group prototype --name PhuPrototype --hostname <host>
-az webapp config ssl bind --resource-group prototype --name PhuPrototype `
+az webapp config ssl create --resource-group prototype --name AppBunker2 --hostname <host>
+az webapp config ssl bind --resource-group prototype --name AppBunker2 `
   --certificate-thumbprint <thumbprint> --ssl-type SNI --hostname <host>
 ```
 

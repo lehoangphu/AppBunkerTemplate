@@ -577,7 +577,7 @@ per-app login.
   App Service. In Google Cloud Console the OAuth client must register a redirect URI **per host and
   port** it runs on: `http://localhost:{8000,9002,9003}/auth/callback` for dev and
   `https://appbunker.org/auth/callback`, `https://www.appbunker.org/auth/callback`,
-  `https://phuprototype.azurewebsites.net/auth/callback` for prod.
+  `https://appbunker2-d4dcdwa3hncbaadb.westus3-01.azurewebsites.net/auth/callback` for prod.
 
 ## The admin console — one platform role, separate from every app's own
 
@@ -759,7 +759,7 @@ The home launcher follows the same rule with the reserved `home_` prefix: `webap
 ## CI/CD and Azure
 
 `.github/workflows/azure-webapps-python.yml` builds `webapp/` and deploys to the Azure App Service
-web app **PhuPrototype** (Linux, Python 3.14) on every push to `main`.
+web app **AppBunker2** (Linux, Python 3.14) on every push to `main`.
 
 **Where the infrastructure lives — every `az` command below needs this, and it is not where the AI
 resources live:**
@@ -768,7 +768,7 @@ resources live:**
 | - | - |
 | Subscription | **`150 credit with pay, no limit`** (`120fdbe3-4a7c-4f9c-98bc-d0f81a1a3b15`) |
 | Resource group | `prototype` |
-| Contents | `PhuPrototype` (web app), `ASP-prototype-8ff0` (plan), `phuprototype-database` (PostgreSQL), the `appbunker.org` DNS zone and its certificates |
+| Contents | `AppBunker2` (web app), `ASP-prototype-8ff0` (plan), `phuprototype-database` (PostgreSQL), the `appbunker.org` DNS zone and its certificates |
 
 The AI resources are in a **different** subscription — mostly `MSFT Employee 150 with limit`, see
 [the resource table](#available-azure-services-and-ai-models). Assuming the app sits with its models
@@ -784,8 +784,8 @@ rather than an error, which reads exactly like a web app that has no settings co
   `id-token: write` permission.
 - Do **not** introduce publish profiles or deployment passwords. SCM basic authentication is
   disabled on the web app by design, so publish-profile deployment would fail with 403.
-- The repo secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` are
-  identifiers, not credentials.
+- The generated repo secrets `AZUREAPPSERVICE_CLIENTID_*`, `AZUREAPPSERVICE_TENANTID_*`, and
+  `AZUREAPPSERVICE_SUBSCRIPTIONID_*` are identifiers, not credentials.
 - The federated credentials are registered for both the legacy and immutable GitHub subject
   formats. If OIDC login starts failing with `AADSTS700213`, read the actual `subject claim` value
   from the workflow log and add a matching federated credential.
@@ -812,9 +812,9 @@ The site is served at **`appbunker.org`** and **`www.appbunker.org`**, alongside
 
   ```powershell
   $sub = '150 credit with pay, no limit'   # the web app's subscription, not the AI one
-  az webapp config ssl create --resource-group prototype --name PhuPrototype --subscription $sub --hostname <host>
+  az webapp config ssl create --resource-group prototype --name AppBunker2 --subscription $sub --hostname <host>
   # wait for issuance, then bind by thumbprint
-  az webapp config ssl bind --resource-group prototype --name PhuPrototype --subscription $sub `
+  az webapp config ssl bind --resource-group prototype --name AppBunker2 --subscription $sub `
     --certificate-thumbprint <thumbprint> --ssl-type SNI --hostname <host>
   ```
 
@@ -1003,7 +1003,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   They are spread across three subscriptions, so `az cognitiveservices account keys list` finds only
   some of them until you `az account set --subscription` to the right one.
 
-  **None of these is the subscription the web app is in.** `PhuPrototype`, its plan, the database
+  **None of these is the subscription the web app is in.** `AppBunker2`, its plan, the database
   and the DNS zone are all in `150 credit with pay, no limit` / resource group `prototype` — see
   [CI/CD and Azure](#cicd-and-azure). So reading a key and setting it on the App Service are two
   commands in two different subscriptions, which is exactly the step that silently half-works.
@@ -1016,7 +1016,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   added to the web app first or it will work locally and fail in production:
 
   ```powershell
-  az webapp config appsettings set --resource-group prototype --name PhuPrototype `
+  az webapp config appsettings set --resource-group prototype --name AppBunker2 `
     --subscription '150 credit with pay, no limit' `
     --settings AZURE_PHI4_ENDPOINT=<...> AZURE_PHI4_API_KEY=<...>
   ```
@@ -1742,7 +1742,7 @@ costs you an hour:
   simplify this**; keep it on the tile key.
 
 ```powershell
-az webapp config appsettings set --resource-group prototype --name PhuPrototype `
+az webapp config appsettings set --resource-group prototype --name AppBunker2 `
   --subscription '150 credit with pay, no limit' `
   --settings HERE_API_KEY=<...> HERE_MAPS_JS_KEY=<...> HERE_REFERER=https://appbunker.org/
 ```

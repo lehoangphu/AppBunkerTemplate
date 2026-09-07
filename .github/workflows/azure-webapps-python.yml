@@ -1,4 +1,4 @@
-name: Build and deploy Python app to Azure Web App - PhuPrototype
+name: Build and deploy Python app to Azure Web App - AppBunker2
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 env:
-  AZURE_WEBAPP_NAME: PhuPrototype
+  AZURE_WEBAPP_NAME: AppBunker2
   PYTHON_VERSION: '3.14'
 
 permissions:
@@ -32,17 +32,13 @@ permissions:
 # AGENTS.md, "Deployment constraints": the zip is still made **from inside `webapp/`**, so `app.py`
 # and `requirements.txt` land at the package root where Oryx needs them; authentication is still
 # OIDC via `azure/login@v2` with `id-token: write`, never a publish profile, because SCM basic
-# authentication is disabled on the web app by design; and the Production environment still gates
-# the deploy.
+# authentication is disabled on the web app by design.
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    environment:
-      name: Production
-      url: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -69,9 +65,9 @@ jobs:
       - name: Log in to Azure with OIDC
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_C65754D2B5C44A8BAEE1A31C8160CFD7 }}
+          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_C8CA25C98C274CFD9F2E204D62152F7E }}
+          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_D306781841A646C2BA261B433F041BAE }}
 
       - name: Deploy to Azure Web App
         id: deploy-to-webapp
