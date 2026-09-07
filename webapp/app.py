@@ -14,6 +14,7 @@ import db
 import pwa
 import robots
 import scenarios
+from feedback import init_app as init_feedback
 from admin import bp as admin_bp
 from anle import bp as anle_bp
 from bookreader import bp as bookreader_bp
@@ -79,6 +80,10 @@ app.register_blueprint(secondbrain_bp)
 # The admin console. Deliberately not a registry app: it must not appear on the launcher, must not
 # be framed, and must not count itself as an app open. See webapp/admin/__init__.py.
 app.register_blueprint(admin_bp)
+
+# Platform-wide signed-in feedback. The blueprint owns its lazy feedback_ tables and private media
+# routes; the shared shell renders the widget on every Flask page without app-specific wiring.
+init_feedback(app)
 
 # Per-app scenario telemetry. Declared centrally in webapp/scenarios.py and recorded by an
 # after_request hook, so no app imports telemetry and no app's behaviour can change because of it —

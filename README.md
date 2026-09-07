@@ -166,7 +166,7 @@ Then browse to <http://localhost:8000>. Set `PORT` to use a different port.
 ## Database
 
 PostgreSQL 18 in both environments — installed natively on the development machine, and Azure
-Database for PostgreSQL flexible server `phuprototype-database` in Azure.
+Database for PostgreSQL flexible server `phuwebappdatabase` in Azure.
 
 ### Local setup
 
@@ -217,13 +217,14 @@ with db.get_engine().connect() as connection:
 
 Only the contents of `webapp/` are deployed, so `app.py` and `requirements.txt` sit at the root of
 the deployment package where Oryx expects them. The app exposes a module-level WSGI object named
-`app` in `app.py`, which is the layout Azure's Oryx build system auto-detects, so no startup command
-is required. If you ever need to set one explicitly (App Service → Configuration → General settings
-→ Startup Command), use:
+`app` in `app.py`, which is the layout Azure's Oryx build system auto-detects. The App Service startup
+command is explicitly configured for the app's in-process live state and I/O-bound realtime routes:
 
 ```
-gunicorn --bind=0.0.0.0 --timeout 600 app:app
+gunicorn --bind=0.0.0.0 --timeout 600 --workers 1 --threads 32 --access-logfile '-' --error-logfile '-' app:app
 ```
+
+Keep one worker and one App Service instance; live rooms and LegalRally runs are process-local.
 
 Deploy manually with:
 
@@ -240,11 +241,12 @@ publish profiles are stored in the repo, and SCM basic authentication stays disa
 
 The following are already configured:
 
-- An Entra app registration with a federated credential trusting the
-  `repo:lehoangphu/prototype` `main` branch
+- An Entra app registration with federated credentials trusting
+  `repo:lehoangphu/prototype` (the `Production` environment and the `main` branch)
 - The `Website Contributor` role granted to that identity, scoped to the `AppBunker2` web app only
-- Repo secrets with the generated `AZUREAPPSERVICE_CLIENTID_*`, `AZUREAPPSERVICE_TENANTID_*`, and
-  `AZUREAPPSERVICE_SUBSCRIPTIONID_*` names (identifiers, not credentials)
+- Repo secrets `AZUREAPPSERVICE_CLIENTID_C65754D2B5C44A8BAEE1A31C8160CFD7`,
+  `AZUREAPPSERVICE_TENANTID_C8CA25C98C274CFD9F2E204D62152F7E`, and
+  `AZUREAPPSERVICE_SUBSCRIPTIONID_D306781841A646C2BA261B433F041BAE` (identifiers, not credentials)
 - The app setting `SCM_DO_BUILD_DURING_DEPLOYMENT=true`, so App Service runs the Oryx build and
   installs `requirements.txt` during deployment
 
@@ -263,8 +265,9 @@ automatically, so there is nothing to rotate. They do require the plan to stay a
 higher**, and each covers exactly one hostname — a new hostname needs its own certificate:
 
 ```powershell
-az webapp config ssl create --resource-group prototype --name AppBunker2 --hostname <host>
-az webapp config ssl bind --resource-group prototype --name AppBunker2 `
+$sub = 'MSFT Employee 150 with limit'
+az webapp config ssl create --resource-group PhuWebApp --name AppBunker2 --subscription $sub --hostname <host>
+az webapp config ssl bind --resource-group PhuWebApp --name AppBunker2 --subscription $sub `
   --certificate-thumbprint <thumbprint> --ssl-type SNI --hostname <host>
 ```
 

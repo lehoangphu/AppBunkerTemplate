@@ -9,6 +9,7 @@
        braces, for anything that reads the HTML but not the response headers. #}
     {% if robots_meta %}<meta name="robots" content="{{ robots_meta }}" />{% endif %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+    <link rel="stylesheet" href="{{ url_for('feedback.static', filename='feedback.css') }}" />
 
     {# Progressive Web App: each app (and this launcher) is installable with its own identity. The
        `pwa` values come from a context processor that picks the right app from the request path.
@@ -41,7 +42,9 @@
         <a href="{{ url_for('privacy') }}">Privacy policy</a>
       </footer>
     </div>
+    {% include "_feedback.html" %}
     {% block scripts %}{% endblock %}
+    <script src="{{ url_for('feedback.static', filename='feedback.js') }}" defer></script>
     <script>
       // Register the one root-scoped service worker (offline shell + faster static loads). It is
       // deliberately conservative: it never caches pages, APIs or realtime traffic — see static/sw.js.

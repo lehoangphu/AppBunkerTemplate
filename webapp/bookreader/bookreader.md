@@ -1296,7 +1296,7 @@ reached over the same server-side socket.
 
 **Nothing has to be turned on for the WebSocket.** App Service `webSocketsEnabled` is already true
 (the voice assistant and translator relay need it), the gunicorn startup command already runs
-`--threads 8`, and local development already runs `app.run(threaded=True)`. A blocking socket handler
+`--workers 1 --threads 32`, and local development already runs `app.run(threaded=True)`. A blocking socket handler
 holds its worker thread for the whole conversation, so threaded workers are not optional here.
 
 **The TTS host is derived from the region, not from `AZURE_SPEECH_ENDPOINT`.** That variable points

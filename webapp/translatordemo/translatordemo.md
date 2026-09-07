@@ -1366,8 +1366,8 @@ long-lived sockets.
 everywhere, which looks exactly like the model being slow.
 
 ```powershell
-az webapp config set --resource-group prototype --name AppBunker2 --web-sockets-enabled true
-az webapp config show --resource-group prototype --name AppBunker2 --query webSockets
+az webapp config set --resource-group PhuWebApp --name AppBunker2 --subscription 'MSFT Employee 150 with limit' --web-sockets-enabled true
+az webapp config show --resource-group PhuWebApp --name AppBunker2 --subscription 'MSFT Employee 150 with limit' --query webSockets
 ```
 
 **Always On enabled**, so App Service does not unload the process while a room is idle. Unloading
