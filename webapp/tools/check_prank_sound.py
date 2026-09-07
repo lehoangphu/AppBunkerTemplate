@@ -24,9 +24,10 @@ def main() -> None:
     page = client.get("/prank_sound")
     require(page.status_code == 200, "GET /prank_sound must return 200")
     html = page.get_data(as_text=True)
-    require(html.count('class="ps-sound"') == 4, "page must expose four square sound buttons")
-    for sound in ("fart", "break", "horn", "knock"):
+    require(html.count('class="ps-sound"') == 7, "page must expose seven square sound buttons")
+    for sound in ("fart", "break", "horn", "footsteps", "keys", "phone", "chair"):
         require(f'data-sound="{sound}"' in html, f"missing {sound} sound button")
+    require('data-sound="knock"' not in html, "door knock sound must be excluded")
     require(html.count('class="ps-shard"') == 8, "breaking glass must render eight visual shards")
     require("prank_sound.js" in html and "prank_sound.css" in html, "page assets are not wired")
     require('data-theme", theme' in html, "Clawpilot theme detection is missing")
@@ -49,7 +50,15 @@ def main() -> None:
     js_path = os.path.join(ROOT, "prank_sound", "static", "js", "prank_sound.js")
     with open(js_path, encoding="utf-8") as handle:
         script = handle.read()
-    for function_name in ("playFart", "playBreaking", "playHorn", "playKnock"):
+    for function_name in (
+        "playFart",
+        "playBreaking",
+        "playHorn",
+        "playFootsteps",
+        "playKeys",
+        "playPhone",
+        "playChair",
+    ):
         require(f"function {function_name}" in script, f"missing {function_name} synthesizer")
     require("createOscillator" in script and "createBufferSource" in script, "sounds are not generated")
     require("createDynamicsCompressor" in script, "breaking glass needs controlled layered dynamics")

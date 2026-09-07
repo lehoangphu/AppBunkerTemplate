@@ -1,7 +1,8 @@
 # Prank Sound
 
-**A pocket soundboard for quick, harmless audio pranks.** The opening screen presents four square
-sound tiles. Pressing one immediately synthesizes and plays that effect in the browser.
+**A pocket soundboard for quick, harmless audio pranks.** The opening screen presents seven square
+sound tiles, including realistic ambient cues. Pressing one immediately synthesizes and plays that
+effect in the browser.
 
 This document describes the app in enough detail to rebuild it from scratch.
 
@@ -18,7 +19,10 @@ The root page opens directly on a two-column grid of square buttons:
 | Fart | A low sawtooth rumble with a fast wobble, falling pitch, and closing low-pass filter |
 | Breaking | A frame impact, pane tear, nine randomized stereo resonances, and seven fading floor impacts |
 | Air horn | Layered sawtooth and square tones with a short attack and decay |
-| Door knock | Two low filtered-noise impacts, each reinforced by a falling sine tone |
+| Footsteps | Four alternating low filtered impacts with stereo movement and falling sine tones |
+| Keys | Six high-frequency clinks spread across the stereo field |
+| Phone buzz | Three short low sine pulses like a phone vibrating on a table |
+| Chair scrape | A filtered scrape, secondary friction layer, and descending low resonance |
 
 Each press stops any effect still playing, starts the selected effect, marks that button as active,
 and announces the sound through an ARIA live region. Playback starts from the press itself, which is
@@ -120,8 +124,8 @@ python tools\check_prank_sound.py
 node --check prank_sound\static\js\prank_sound.js
 ```
 
-The Python check covers both slash forms, all four buttons, launcher ownership, manifest identity and
-icon paths, `/health`, all four synthesis functions, and the glass effect's visual shards, stereo
+The Python check covers both slash forms, all seven buttons, launcher ownership, manifest identity and
+icon paths, `/health`, all seven synthesis functions, and the glass effect's visual shards, stereo
 placement, layered impacts, and dynamics control.
 
 ## 8. Known gaps

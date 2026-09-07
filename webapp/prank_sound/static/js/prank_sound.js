@@ -195,26 +195,57 @@
     return 900;
   }
 
-  function playKnock(ctx) {
+  function playFootsteps(ctx) {
     const start = ctx.currentTime;
-    [0, 0.18].forEach((offset) => {
+    const output = envelope(ctx, start, 1.2, 0.38);
+    [0, 0.28, 0.56, 0.84].forEach((offset, index) => {
       const hit = start + offset;
-      const output = envelope(ctx, hit, 0.13, 0.75);
-      const filter = remember(ctx.createBiquadFilter());
-      filter.type = "lowpass";
-      filter.frequency.value = 450;
-      filter.connect(output);
-      noise(ctx, filter, hit, 0.13);
-      oscillator(ctx, output, "sine", hit, 0.13, 115, 72);
+      const pan = index % 2 === 0 ? -0.3 : 0.3;
+      noiseImpact(ctx, output, hit, 0.16, 0.65, "bandpass", 165, pan);
+      oscillator(ctx, output, "sine", hit, 0.16, 92, 52);
     });
-    return 430;
+    return 1250;
+  }
+
+  function playKeys(ctx) {
+    const start = ctx.currentTime;
+    const output = envelope(ctx, start, 0.9, 0.3);
+    [0, 0.13, 0.24, 0.4, 0.54, 0.7].forEach((offset, index) => {
+      const hit = start + offset;
+      const pan = -0.65 + (index % 4) * 0.43;
+      noiseImpact(ctx, output, hit, 0.06, 0.25, "highpass", 2400, pan);
+      oscillator(ctx, output, "triangle", hit, 0.11, 1800 + index * 430, 700 + index * 90);
+    });
+    return 1000;
+  }
+
+  function playPhone(ctx) {
+    const start = ctx.currentTime;
+    [0, 0.2, 0.4].forEach((offset) => {
+      const hit = start + offset;
+      const output = envelope(ctx, hit, 0.13, 0.42, ctx.destination, 0.008);
+      oscillator(ctx, output, "sine", hit, 0.13, 125, 105);
+    });
+    return 700;
+  }
+
+  function playChair(ctx) {
+    const start = ctx.currentTime;
+    const output = envelope(ctx, start, 0.95, 0.48);
+    noiseImpact(ctx, output, start, 0.82, 0.58, "bandpass", 410, -0.15);
+    noiseImpact(ctx, output, start + 0.12, 0.58, 0.38, "highpass", 900, 0.2);
+    oscillator(ctx, output, "sine", start, 0.35, 120, 58);
+    return 1100;
   }
 
   const sounds = {
     fart: playFart,
     break: playBreaking,
     horn: playHorn,
-    knock: playKnock,
+    footsteps: playFootsteps,
+    keys: playKeys,
+    phone: playPhone,
+    chair: playChair,
   };
 
   function play(button) {
