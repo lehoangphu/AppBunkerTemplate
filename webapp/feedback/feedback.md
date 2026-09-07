@@ -65,6 +65,8 @@ The partial provides text, screenshot, screen-recording, voice-note, element-sel
 | `GITHUB_APP_INSTALLATION_ID` | installation allowed to access the target repository | Issue delivery disabled |
 | `GITHUB_APP_PRIVATE_KEY` | PEM key, with `\\n` allowed in `.env` | Issue delivery disabled |
 
+The GitHub App must have repository **Issues: Read and write** plus the usual **Metadata: Read-only** permission, with no webhook required. Install it only on `lehoangphu/prototype`; use the installation id from that repository-scoped installation. The private key and all three GitHub settings are server-side only.
+
 ## Degradation and security
 
 | Missing or failing dependency | Result |
