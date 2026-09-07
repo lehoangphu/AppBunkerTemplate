@@ -1,0 +1,35 @@
+{% if current_user %}
+<section class="feedback" data-feedback data-csrf-token="{{ feedback_csrf_token }}" aria-label="Send feedback">
+  <button class="feedback-trigger" type="button" data-feedback-open aria-haspopup="dialog">
+    <span aria-hidden="true">✦</span> Feedback
+  </button>
+  <dialog class="feedback-dialog" data-feedback-dialog aria-labelledby="feedback-title">
+    <form class="feedback-form" data-feedback-form method="dialog" enctype="multipart/form-data">
+      <div class="feedback-head">
+        <div>
+          <p class="feedback-kicker">AppBunker</p>
+          <h2 id="feedback-title">Tell us what you noticed</h2>
+        </div>
+        <button class="feedback-close" type="button" data-feedback-close aria-label="Close">×</button>
+      </div>
+      <p class="feedback-note" data-feedback-note>Feedback is shared privately with the AppBunker team.</p>
+      <label class="feedback-label" for="feedback-text">Feedback</label>
+      <textarea id="feedback-text" name="text" maxlength="12000" required data-feedback-text placeholder="What should we know?"></textarea>
+      <div class="feedback-tools" role="group" aria-label="Add context">
+        <button type="button" data-feedback-screenshot>Screenshot</button>
+        <button type="button" data-feedback-record>Record screen</button>
+        <button type="button" data-feedback-voice>Voice note</button>
+        <button type="button" data-feedback-element>Pick element</button>
+        <button type="button" data-feedback-annotate disabled>Annotate screenshot</button>
+        <label class="feedback-attach">Attach files<input type="file" name="media" multiple accept="image/*,video/*,audio/*,.pdf,.txt" data-feedback-files /></label>
+      </div>
+      <div class="feedback-preview" data-feedback-preview aria-live="polite"></div>
+      <p class="feedback-status" data-feedback-status role="status"></p>
+      <div class="feedback-actions">
+        <button type="button" class="feedback-cancel" data-feedback-close>Cancel</button>
+        <button type="submit" class="feedback-submit" data-feedback-submit>Send feedback</button>
+      </div>
+    </form>
+  </dialog>
+</section>
+{% endif %}

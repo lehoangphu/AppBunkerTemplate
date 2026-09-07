@@ -1776,3 +1776,7 @@ Apps that call an Azure service follow the same shape as the Translator's Speech
 - Expose a `…/config` endpoint returning an `enabled` flag plus non-secret settings, and have the
   page degrade to an explanatory empty state when it is false. An app missing its credentials must
   never break the page or the rest of the site.
+
+## Feedback media storage
+
+The shared feedback widget stores private media in Azure Blob account `protfeedbackmedia` (West US 3, resource group `PhuWebApp`) and container `feedback-media`. Runtime configuration uses `AZURE_BLOB_STORAGE_CONNECTION_STRING` (secret), `AZURE_BLOB_STORAGE_ACCOUNT=protfeedbackmedia`, `AZURE_BLOB_STORAGE_CONTAINER=feedback-media` and `FEEDBACK_MEDIA_RETENTION_DAYS=30`. The container is private and its lifecycle policy deletes objects after 30 days; reviewer routes require an existing AppBunker platform-admin session.
