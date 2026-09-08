@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Vy Email System — Prototype{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('vy_email_system.static', filename='css/vy_email_system.css') }}">{% endblock %}
+{% block content %}
+<main class="ve-page" data-vy-email>
+  <section class="hero hero-sub"><p class="ve-kicker">Research workspace</p><h1>Vy Email System</h1><p class="lede">Find public founder and CEO leads, review the evidence, then verify one mailbox with an explicit confirmation.</p></section>
+  <section class="ve-notice" role="note"><strong>Review before you send.</strong> Public search results and inferred email patterns are leads only. A test message being accepted by the mail service is not proof of delivery.</section>
+  <section class="ve-grid">
+    <div class="ve-card ve-search-card">
+      <h2>Research a company</h2>
+      <form id="ve-search-form"><label for="ve-company">Company name</label><div class="ve-search-row"><input id="ve-company" name="company" maxlength="240" placeholder="e.g. Acme, Inc." required><button type="submit">Find leads</button></div></form>
+      <p id="ve-search-status" class="ve-muted" aria-live="polite"></p>
+    </div>
+    <div class="ve-card" id="ve-config"><h2>Capabilities</h2><p class="ve-muted">Loading…</p></div>
+  </section>
+  <section class="ve-card" id="ve-results" hidden><div class="ve-section-head"><div><h2>Review candidates</h2><p class="ve-muted">Select a candidate only after checking the linked public sources.</p></div><span id="ve-result-count" class="ve-pill"></span></div><div id="ve-candidates" class="ve-candidates"></div></section>
+  <section class="ve-card" id="ve-validated"><div class="ve-section-head"><div><h2>Validated emails</h2><p class="ve-muted">Only addresses you explicitly confirmed after receiving the test message appear here.</p></div><button id="ve-refresh" class="ve-secondary" type="button">Refresh</button></div><div id="ve-saved" class="ve-saved"><p class="ve-muted">Sign in to view saved contacts.</p></div></section>
+</main>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('vy_email_system.static', filename='js/vy_email_system.js') }}" defer></script>{% endblock %}

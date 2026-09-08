@@ -30,6 +30,15 @@ GRANDFATHER_OWNER = "lehoangphu@gmail.com"
 
 SUB_APPS: list[SubApp] = [
     SubApp(
+        name="Vy Email System",
+        description="Find public founder and CEO leads, then confirm a validated business email.",
+        url="/vy_email_system",
+        tag="New",
+        short_name="Vy Email",
+        theme_color="#0f766e",
+        owner="vy@doventures.vc",
+    ),
+    SubApp(
         name="Second Brain",
         description="Private, source-grounded notes and answers for your workspace.",
         url="/secondbrain",

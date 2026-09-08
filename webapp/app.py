@@ -27,6 +27,7 @@ from memorial import bp as memorial_bp
 from prank_sound import bp as prank_sound_bp
 from secondbrain import bp as secondbrain_bp
 from secondbrain.stream import register_stream as register_secondbrain_stream
+from vy_email_system import bp as vy_email_system_bp
 from registry import SUB_APPS
 from timer import bp as timer_bp
 from translatordemo import bp as translatordemo_bp
@@ -76,6 +77,7 @@ app.register_blueprint(timer_bp)
 app.register_blueprint(memorial_bp)
 app.register_blueprint(prank_sound_bp)
 app.register_blueprint(secondbrain_bp)
+app.register_blueprint(vy_email_system_bp)
 
 # The admin console. Deliberately not a registry app: it must not appear on the launcher, must not
 # be framed, and must not count itself as an app open. See webapp/admin/__init__.py.
