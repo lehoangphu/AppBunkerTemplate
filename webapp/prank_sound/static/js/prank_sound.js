@@ -2,13 +2,14 @@
   "use strict";
 
   const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
-  const buttons = Array.from(document.querySelectorAll(".ps-sound"));
+  const grid = document.querySelector(".ps-grid");
   const status = document.getElementById("ps-status");
   let context = null;
   let activeNodes = [];
   let playingButton = null;
   let releaseTimer = 0;
   let visualTimer = 0;
+  let activeAudio = null;
 
   function audioContext() {
     if (!context) {
@@ -28,6 +29,12 @@
   function stopActive() {
     window.clearTimeout(releaseTimer);
     window.clearTimeout(visualTimer);
+    if (activeAudio) {
+      activeAudio.pause();
+      activeAudio.removeAttribute("src");
+      activeAudio.load();
+      activeAudio = null;
+    }
     activeNodes.forEach((node) => {
       try {
         node.stop();
@@ -249,25 +256,43 @@
   };
 
   function play(button) {
-    if (!AudioContextCtor) {
+    document.dispatchEvent(new Event("ps-stop-audio"));
+    if (!button.dataset.audioUrl && !AudioContextCtor) {
       status.textContent = "This browser cannot play generated sounds.";
       return;
     }
 
-    stopActive();
     const sound = button.dataset.sound;
-    const duration = sounds[sound](audioContext());
+    let duration = 0;
+    if (button.dataset.audioUrl) {
+      const audio = new Audio(button.dataset.audioUrl);
+      activeAudio = audio;
+      const failed = () => {
+        if (activeAudio !== audio) return;
+        stopActive();
+        status.textContent = "This audio could not be played. Try again, or edit the sound to choose another clip.";
+      };
+      audio.addEventListener("error", failed);
+      audio.addEventListener("ended", () => {
+        if (activeAudio !== audio) return;
+        stopActive();
+        status.textContent = "Ready when you are.";
+      });
+      audio.play().catch(failed);
+    } else {
+      duration = sounds[sound](audioContext());
+    }
     playingButton = button;
     button.dataset.playing = "true";
     button.setAttribute("aria-pressed", "true");
-    if (sound === "break") {
+    if (sound === "break" && !button.dataset.audioUrl) {
       void button.offsetWidth;
       button.dataset.shattering = "true";
       visualTimer = window.setTimeout(() => button.removeAttribute("data-shattering"), 1050);
     }
     const name = button.querySelector(".ps-name").textContent;
     status.textContent = `Playing ${name}.`;
-    releaseTimer = window.setTimeout(() => {
+    if (duration) releaseTimer = window.setTimeout(() => {
       activeNodes = [];
       button.removeAttribute("data-playing");
       button.setAttribute("aria-pressed", "false");
@@ -276,8 +301,17 @@
     }, duration);
   }
 
-  buttons.forEach((button) => {
+  grid.querySelectorAll(".ps-sound").forEach((button) => {
     button.setAttribute("aria-pressed", "false");
-    button.addEventListener("click", () => play(button));
   });
+  grid.addEventListener("click", (event) => {
+    const button = event.target.closest(".ps-sound");
+    if (button && grid.contains(button)) play(button);
+  });
+  document.addEventListener("ps-stop-audio", stopActive);
+  document.getElementById("ps-stop").addEventListener("click", () => {
+    document.dispatchEvent(new Event("ps-stop-audio"));
+    status.textContent = "Audio stopped.";
+  });
+  window.addEventListener("pagehide", stopActive);
 })();

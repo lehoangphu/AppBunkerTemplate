@@ -23,6 +23,7 @@ def main() -> None:
 
     page = client.get("/prank_sound")
     require(page.status_code == 200, "GET /prank_sound must return 200")
+    require(client.get("/prank_sound/").status_code == 200, "trailing slash must serve without redirect")
     html = page.get_data(as_text=True)
     require(html.count('class="ps-sound"') == 7, "page must expose seven square sound buttons")
     for sound in ("fart", "break", "horn", "footsteps", "keys", "phone", "chair"):
@@ -30,6 +31,9 @@ def main() -> None:
     require('data-sound="knock"' not in html, "door knock sound must be excluded")
     require(html.count('class="ps-shard"') == 8, "breaking glass must render eight visual shards")
     require("prank_sound.js" in html and "prank_sound.css" in html, "page assets are not wired")
+    require("soundboard.js" in html, "private soundboard editor is not wired")
+    for control in ("ps-add", "ps-manage", "ps-editor", "ps-record", "ps-search", "ps-save", "ps-delete"):
+        require(f'id="{control}"' in html, f"missing editor control {control}")
     require('data-theme", theme' in html, "Clawpilot theme detection is missing")
 
     entry = next((item for item in SUB_APPS if item.url == "/prank_sound"), None)
