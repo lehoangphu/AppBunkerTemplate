@@ -478,6 +478,13 @@ def _khoi_0_section(khoi0: dict) -> dict:
         if _text(birth.get("confidenceNote")):
             lines.append(PARAGRAPH + _text(birth.get("confidenceNote")))
 
+    configuration = khoi0.get("configuration") or {}
+    if configuration.get("steps"):
+        lines.append(SUBHEADING + _numbered(configuration.get("number"), configuration.get("title")))
+        if _text(configuration.get("summary")):
+            lines.append(PARAGRAPH + _text(configuration.get("summary")))
+        lines.extend(_labelled(configuration.get("steps")))
+
     structure = khoi0.get("structure") or {}
     if structure.get("rows"):
         lines.append(SUBHEADING + _numbered(structure.get("number"), structure.get("title")))

@@ -1074,6 +1074,20 @@
     if (birth.confidenceNote) b.appendChild(el("p", "frv2-note", birth.confidenceNote));
     host.appendChild(b);
 
+    const configuration = khoi0.configuration || {};
+    if (configuration.steps && configuration.steps.length) {
+      const a = el("section", "frv2-block");
+      a.appendChild(el("h3", "frv2-sub", `${configuration.number} ${configuration.title}`));
+      if (configuration.summary) a.appendChild(el("p", "frv2-note", configuration.summary));
+      const steps = el("dl", "frv2-facts");
+      configuration.steps.forEach((step) => {
+        steps.appendChild(el("dt", null, step.label));
+        steps.appendChild(el("dd", null, step.value));
+      });
+      a.appendChild(steps);
+      host.appendChild(a);
+    }
+
     const structure = khoi0.structure || {};
     const s = el("section", "frv2-block");
     s.appendChild(el("h3", "frv2-sub", `${structure.number} ${structure.title}`));
