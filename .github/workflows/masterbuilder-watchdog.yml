@@ -2,10 +2,10 @@ name: MasterBuilder queue watchdog
 
 # The watchdog for the dispatcher must not live on the machine it watches.
 #
-# Dispatch itself is the app's workflow scheduler on the Windows box: it starts an agent session,
-# the agent parks on `POST /wait`, and a filed task reaches it in 0-16 ms. That covers every failure
-# *inside* a run — a crashed agent is replaced by the next scheduled one, a dropped claim is requeued
-# by the stale sweep.
+# Dispatch runs through managed OS services or legacy scheduled workers. Legacy agents park on
+# `POST /wait`, and their dropped claims are requeued by the stale sweep. Managed claims instead
+# pause for explicit operator review, as do interrupted legacy notifications; an empty ready queue
+# must not hide those failures.
 #
 # It cannot cover the machine being asleep, the app being closed, or the scheduler itself being
 # switched off. Those are exactly the states where nothing local is left to raise a hand, which is
@@ -79,6 +79,7 @@ jobs:
           ready = queue.get("ready") or 0
           age = queue.get("readyOldestAgeSeconds") or 0
           stalled = bool(queue.get("stalled"))
+          managed_paused = queue.get("managedPaused") or 0
           unserved = queue.get("unservedModels") or []
 
           # Fleet liveness is independent of the queue: every check above needs ready work to exist
@@ -93,6 +94,7 @@ jobs:
           print(f"ready={ready}")
           print(f"age={int(age)}")
           print(f"stalled={str(stalled).lower()}")
+          print(f"managed_paused={int(managed_paused)}")
           print(f"unserved={','.join(unserved)}")
           print(f"waiting={cfg.get('waiting') or 0}")
           print(f"doc_version={cfg.get('agentDocVersion') or 0}")
@@ -112,6 +114,7 @@ jobs:
           READY: ${{ steps.probe.outputs.ready }}
           AGE: ${{ steps.probe.outputs.age }}
           STALLED: ${{ steps.probe.outputs.stalled }}
+          MANAGED_PAUSED: ${{ steps.probe.outputs.managed_paused }}
           UNSERVED: ${{ steps.probe.outputs.unserved }}
           WAITING: ${{ steps.probe.outputs.waiting }}
           DORMANT_COUNT: ${{ steps.probe.outputs.dormant_count }}
@@ -130,15 +133,21 @@ jobs:
           READY="${READY:-0}"
           AGE="${AGE:-0}"
           STALLED="${STALLED:-false}"
+          MANAGED_PAUSED="${MANAGED_PAUSED:-0}"
           WAITING="${WAITING:-0}"
           DORMANT_COUNT="${DORMANT_COUNT:-0}"
 
           echo "ready=$READY  oldest=${AGE}s  stalled=$STALLED  waiting=$WAITING  unserved=[${UNSERVED:-}]"
           echo "fleet live=[${LIVE:-}]  dormant=[${DORMANT:-}]"
+          echo "managedPaused=$MANAGED_PAUSED"
 
-          # Fleet check first, because it is the one that fires when the others *cannot*. Both
-          # alarms below need ready work to exist; this one does not, and the failure it catches is
-          # therefore the only one that is completely silent. A worker whose scheduled run never
+          # Paused claims remain running, not ready. Report independently, without suppressing
+          # the existing stall/age alarms when both problems are present.
+          if [ "$MANAGED_PAUSED" -gt 0 ]; then
+            echo "::error title=MasterBuilder tasks paused::$MANAGED_PAUSED task(s) paused and require review. Check each task's reason. For managed tasks, inspect supervisor status before explicitly resuming or requeueing. For interrupted legacy notifications, check the email outcome before manual dashboard recovery. Do not automatically rerun tasks or restart workers to bypass the pause."
+          fi
+
+          # Fleet liveness also does not need ready work. A legacy worker whose scheduled run never
           # terminates permanently disables its own trigger (docs/agent.md §0.2), so it does not
           # come back on its own and no amount of waiting will fix it.
           #
@@ -147,7 +156,7 @@ jobs:
           # correctness. It becomes an error only when the shortfall is also costing throughput,
           # which the two checks below already detect.
           if [ "${DORMANT_COUNT:-0}" -gt 0 ]; then
-            echo "::warning title=MasterBuilder worker stopped::$DORMANT_COUNT model(s) were being served and have gone quiet: $DORMANT. Live: [${LIVE:-none}]. Almost always a scheduled run that never exited — the app's Automations tab will still show it 'running', which is what keeps its schedule from firing again. Stop that run, then let the schedule restart it."
+            echo "::warning title=MasterBuilder worker stopped::$DORMANT_COUNT model(s) were being served and have gone quiet: $DORMANT. Live: [${LIVE:-none}]. For managed OS services, inspect supervisor status and review paused claims before explicitly resuming or requeueing. For legacy scheduled workers, check Copilot Automations for a run stuck 'running'; stop that run, then let its schedule restart it."
           fi
 
           # Two independent alarms, because they mean different things and want different fixes.
@@ -169,11 +178,11 @@ jobs:
           # always meant to run it.
           if [ "$STALLED" = "true" ]; then
             if [ "${DORMANT_COUNT:-0}" -gt 0 ]; then
-              echo "::error title=MasterBuilder worker stopped::Ready work is unserved (${UNSERVED:-none}) and $DORMANT_COUNT model(s) that used to be served have gone quiet: $DORMANT. Do NOT re-file the task — a workflow for it exists and has stopped. Its run is probably still shown 'running' in Automations, which is what stops the schedule restarting it."
+              echo "::error title=MasterBuilder worker stopped::Ready work is unserved (${UNSERVED:-none}) and $DORMANT_COUNT model(s) that used to be served have gone quiet: $DORMANT. Do NOT re-file the task. Inspect managed OS service supervisor status, or check legacy Copilot Automations for a run stuck 'running' that prevents its schedule restarting it."
             elif [ "$WAITING" -gt 0 ]; then
-              echo "::error title=MasterBuilder model unserved::$WAITING agent(s) are parked, but none can claim the ready work — its model is unserved (${UNSERVED:-none}). The dispatcher is healthy; the task is aimed at a model no workflow runs. Re-file it against a live model, or add a workflow for that one."
+              echo "::error title=MasterBuilder model unserved::$WAITING agent(s) are parked, but none can claim the ready work — its model is unserved (${UNSERVED:-none}). The dispatcher is healthy; the task is aimed at a model no worker serves. Re-file it against a live model, or configure a managed OS service or legacy scheduled worker for that one."
             else
-              echo "::error title=MasterBuilder dispatcher down::Ready work (unserved models: ${UNSERVED:-none}) and NO agent is parked at all. Check that the Copilot app is open and its agent workflows are enabled and scheduled."
+              echo "::error title=MasterBuilder dispatcher down::Ready work (unserved models: ${UNSERVED:-none}) and NO agent is parked at all. Inspect managed OS services and supervisor status; for legacy scheduled workers, check that the Copilot app is open and its workflows are enabled and scheduled."
             fi
             exit 1
           fi
@@ -183,7 +192,11 @@ jobs:
           # older than 25 minutes is about to hit the 30-minute stale sweep, so this is the last
           # moment a human can act before the queue starts recycling work on its own.
           if [ "$READY" -gt 0 ] && [ "$AGE" -gt 1500 ]; then
-            echo "::error title=MasterBuilder queue backing up::$READY task(s) ready and the oldest has waited ${AGE}s with $WAITING agent(s) parked. Nothing is stalled by the server's test, so an agent is alive but not claiming — check the app's workflow run history for failed runs."
+            echo "::error title=MasterBuilder queue backing up::$READY task(s) ready and the oldest has waited ${AGE}s with $WAITING agent(s) parked. Nothing is stalled by the server's test, so an agent is alive but not claiming — inspect managed OS service supervisor status, or legacy Copilot Automations run history for failed runs."
+            exit 1
+          fi
+
+          if [ "$MANAGED_PAUSED" -gt 0 ]; then
             exit 1
           fi
 

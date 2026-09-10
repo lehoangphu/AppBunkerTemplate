@@ -5,11 +5,10 @@ is what an agent session in another window talks to. An agent registers, waits f
 the server holds open, and is handed a task — and because the claim is an atomic conditional
 ``UPDATE ready -> running``, two agents waiting at once never get the same task.
 
-A note on "polling when idle": an interactive Copilot session does not wake itself up, so an idle
-agent is **parked inside the server** rather than looping in a client. ``POST
-/api/agents/<id>/wait`` blocks until work is filed and returns it — see the Dispatch section of
-``masterbuilder.md``, and ``docs/agent.md`` for the operating prompt itself. The correctness
-guarantee — one task, one agent — lives in the database, so any number of waiters is safe.
+A persistent Python supervisor owns waiting and reconnects finite long polls
+without invoking an AI. Its managed protocol journals claims before handing them
+to a task-scoped agent. The legacy ``/api/agents/<id>/wait`` remains available;
+see ``docs/agent.md`` for setup and ``docs/worker.md`` for supervised operation.
 """
 
 from __future__ import annotations
@@ -39,6 +38,8 @@ _DOCS_DIR = agentdoc.DOCS_DIR
 _DOCS = {
     "api.md": "API reference",
     "agent.md": "Agent instructions",
+    "execute.md": "Task execution",
+    "worker.md": "Worker operations",
 }
 
 
@@ -80,6 +81,10 @@ def index():
 from .api import register_api  # noqa: E402  (deferred so the blueprint exists first)
 
 register_api(bp)
+
+from .worker_api import register_worker_api  # noqa: E402
+
+register_worker_api(bp)
 
 
 # --- Public API documentation --------------------------------------------------------------------

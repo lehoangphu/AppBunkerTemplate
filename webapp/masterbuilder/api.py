@@ -21,10 +21,10 @@ from __future__ import annotations
 
 import os
 
-from flask import jsonify, request, url_for
+from flask import current_app, jsonify, request, url_for
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import agentdoc, llm, mailer, speech, store
+from . import agentdoc, llm, mailer, speech, store, worker_store
 
 # get_engine() raises RuntimeError when no connection string is set, which is an ordinary state, not
 # a bug — so it is caught alongside the connectivity errors.
@@ -179,6 +179,7 @@ def register_api(bp) -> None:
                 "readyOldestAgeSeconds": snapshot["readyOldestAgeSeconds"],
                 "unservedModels": snapshot["unservedModels"],
                 "stalled": snapshot["stalled"],
+                "managedPaused": snapshot["managedPaused"],
             }
         except RUNTIME_ERRORS:
             queue = {
@@ -187,6 +188,7 @@ def register_api(bp) -> None:
                 "readyOldestAgeSeconds": None,
                 "unservedModels": [],
                 "stalled": False,
+                "managedPaused": None,
             }
         # Which models are still being served, and which have stopped. Every alarm in `queue` above
         # is conditioned on ready work existing, so with an empty queue they are quiet by
@@ -235,6 +237,8 @@ def register_api(bp) -> None:
             # check costs nothing and works even for an agent whose token is misconfigured.
             agentDocVersion=agentdoc.version(),
             agentDocUrl=url_for("masterbuilder.docs_named", name="agent.md", _external=True),
+            workerProtocolVersion=worker_store.PROTOCOL_VERSION,
+            workerInstructionsUrl=url_for("masterbuilder.docs_named", name="execute.md", _external=True),
             # How a worker is expected to keep a claimed task alive: ping this often, and a task
             # silent for longer than the timeout is requeued for someone else.
             taskHeartbeatIntervalSeconds=store.TASK_HEARTBEAT_INTERVAL_SECONDS,
@@ -1028,6 +1032,12 @@ def register_api(bp) -> None:
         if not _authorised():
             return _error("unauthorized", "A valid bearer token is required.", 401)
 
+        try:
+            if worker_store.is_managed(task_id):
+                return _error("claim_conflict", "Use the fenced managed-worker notification endpoint.", 409)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+
         data = request.get_json(silent=True)
         if data is not None and not isinstance(data, dict):
             return _error("invalid_request", "A JSON object body is required.", 400)
@@ -1072,6 +1082,12 @@ def register_api(bp) -> None:
             )
 
         try:
+            notification_stamp = worker_store.reserve_legacy_notification(task_id)
+        except worker_store.ConflictError as exc:
+            return _error("claim_conflict", str(exc), 409)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        try:
             message_id, resource = mailer.send(recipient, subject, report)
         except mailer.MAIL_ERRORS as exc:
             # Every configured resource has now been tried and none of them answered. That is an
@@ -1086,6 +1102,12 @@ def register_api(bp) -> None:
                 to=recipient,
                 email=_email_health(),
             )
+        finally:
+            try:
+                worker_store.finish_legacy_notification(task_id, notification_stamp)
+            except RUNTIME_ERRORS:
+                # Keeping the reservation is safer than inviting a duplicate send.
+                current_app.logger.warning("Could not clear owner-notification reservation for %s", task_id)
 
         return jsonify(
             taskId=task_id,

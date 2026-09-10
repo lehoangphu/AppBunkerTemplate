@@ -450,6 +450,8 @@ def _row_to_task(row, include_report: bool = False) -> dict:
         "heartbeatAt": _iso(getattr(row, "heartbeat_at", None)),
         # The registered agent holding the task, when the claimer identified itself.
         "agentId": getattr(row, "agent_id", None),
+        "workerState": getattr(row, "worker_state", None),
+        "workerReason": getattr(row, "worker_reason", None),
         # How many times this task has been requeued after its agent went silent. 0 for a task that
         # has never gone stale.
         "staleCount": int(getattr(row, "stale_count", 0) or 0),
@@ -747,6 +749,9 @@ def queue_snapshot(model: str | None = None) -> dict:
     every answer instead of being something only a human re-reading the dashboard could notice.
     """
     schema.ensure_schema()
+    from . import worker_store
+
+    worker_store.pause_expired()
     now = _now()
     with db.get_engine().connect() as conn:
         total = conn.execute(
@@ -755,7 +760,8 @@ def queue_snapshot(model: str | None = None) -> dict:
         claimable = conn.execute(
             select(func.count())
             .select_from(tasks)
-            .where(tasks.c.status == READY, _model_clause(model))
+            .where(tasks.c.status == READY, tasks.c.managed_request_id.is_(None),
+                   tasks.c.legacy_notification_at.is_(None), _model_clause(model))
         ).scalar_one()
         models = [
             row.model
@@ -769,6 +775,11 @@ def queue_snapshot(model: str | None = None) -> dict:
             select(func.min(tasks.c.created_at)).where(tasks.c.status == READY)
         ).scalar_one_or_none()
         live_keys = _live_agent_model_keys(conn)
+        managed_paused = conn.execute(
+            select(func.count()).select_from(tasks).where(
+                tasks.c.worker_state == "paused",
+            )
+        ).scalar_one()
 
     # A ready task carrying no model can be claimed by any agent, so it is stranded only when
     # nothing at all is alive. A targeted one is stranded when no live agent runs that model.
@@ -788,6 +799,7 @@ def queue_snapshot(model: str | None = None) -> dict:
         "unservedModels": unserved,
         "liveAgentModels": sorted(live_keys),
         "stalled": stalled,
+        "managedPaused": int(managed_paused),
     }
 
 
@@ -963,6 +975,12 @@ def bulk_update_tasks(task_ids: list[str], action: str) -> list[dict]:
             select(tasks).where(tasks.c.task_id.in_(ids)).with_for_update()
         ).all()
         found_ids = [row.task_id for row in rows]
+        if any(row.managed_request_id and row.status == RUNNING for row in rows):
+            raise ValueError("Managed tasks must be stopped and recovered through the worker's resume/requeue command.")
+        if any(row.legacy_notification_at and (
+            now - _as_utc(row.legacy_notification_at)
+        ).total_seconds() < task_stale_timeout_seconds() for row in rows):
+            raise ValueError("An owner notification is in progress; do not change its task yet.")
         if found_ids:
             if action == "remove":
                 # Delete children explicitly so removal is reliable even when a backend does not
@@ -975,6 +993,10 @@ def bulk_update_tasks(task_ids: list[str], action: str) -> list[dict]:
                 "status": READY if action == "requeue" else DONE,
                 "heartbeat_at": None,
                 "agent_id": None,
+                "managed_request_id": None,
+                "worker_state": None,
+                "worker_reason": None,
+                "legacy_notification_at": None,
             }
             if action == "requeue":
                 values.update(
@@ -1354,7 +1376,9 @@ def claim_by_id(task_id: str, model: str | None = None, agent_id: str | None = N
     with db.get_engine().begin() as conn:
         row = conn.execute(
             update(tasks)
-            .where(tasks.c.task_id == task_id, tasks.c.status == READY, _model_clause(model))
+            .where(tasks.c.task_id == task_id, tasks.c.status == READY,
+                   tasks.c.managed_request_id.is_(None), tasks.c.legacy_notification_at.is_(None),
+                   _model_clause(model))
             .values(status=RUNNING, claimed_at=now, heartbeat_at=now, agent_id=agent_id)
             .returning(*tasks.c)
         ).first()
@@ -1384,7 +1408,7 @@ def claim_next(model: str | None = None, agent_id: str | None = None) -> dict | 
            SET status = 'running', claimed_at = :now, heartbeat_at = :now, agent_id = :agent_id
         WHERE task_id = (
             SELECT task_id FROM {table}
-            WHERE status = 'ready'
+            WHERE status = 'ready' AND managed_request_id IS NULL AND legacy_notification_at IS NULL
               AND (model IS NULL OR model = :model OR {_MODEL_KEY_SQL} = :model_key)
             ORDER BY priority DESC, created_at ASC
             LIMIT 1
@@ -1492,7 +1516,8 @@ def heartbeat_task(task_id: str, agent_id: str | None = None) -> dict | None:
     with db.get_engine().begin() as conn:
         row = conn.execute(
             update(tasks)
-            .where(tasks.c.task_id == task_id, tasks.c.status == RUNNING)
+            .where(tasks.c.task_id == task_id, tasks.c.status == RUNNING,
+                   tasks.c.managed_request_id.is_(None))
             .values(**values)
             .returning(*tasks.c)
         ).first()
@@ -1512,7 +1537,8 @@ def heartbeat_agent_tasks(agent_id: str) -> int:
     with db.get_engine().begin() as conn:
         result = conn.execute(
             update(tasks)
-            .where(tasks.c.status == RUNNING, tasks.c.agent_id == agent_id)
+            .where(tasks.c.status == RUNNING, tasks.c.agent_id == agent_id,
+                   tasks.c.managed_request_id.is_(None))
             .values(heartbeat_at=_now())
         )
     return int(result.rowcount or 0)
@@ -1532,12 +1558,17 @@ def reclaim_stale_tasks(timeout_seconds: int | None = None) -> list[dict]:
     its task already requeued and gets a ``404``.
     """
     schema.ensure_schema()
+    from . import worker_store
+
+    worker_store.pause_expired()
     cutoff = _now() - timedelta(seconds=timeout_seconds or task_stale_timeout_seconds())
     with db.get_engine().begin() as conn:
         rows = conn.execute(
             update(tasks)
             .where(
                 tasks.c.status == RUNNING,
+                tasks.c.managed_request_id.is_(None),
+                tasks.c.legacy_notification_at.is_(None),
                 func.coalesce(tasks.c.heartbeat_at, tasks.c.claimed_at, tasks.c.created_at) < cutoff,
             )
             .values(
@@ -1620,7 +1651,8 @@ def complete_task(
     with db.get_engine().begin() as conn:
         row = conn.execute(
             update(tasks)
-            .where(tasks.c.task_id == task_id, tasks.c.status == RUNNING)
+            .where(tasks.c.task_id == task_id, tasks.c.status == RUNNING,
+                   tasks.c.managed_request_id.is_(None), tasks.c.legacy_notification_at.is_(None))
             .values(**values)
             .returning(*tasks.c)
         ).first()

@@ -122,11 +122,15 @@
       "badge.requeuedTitle": "Requeued {n} time(s) after its agent stopped sending heartbeats.",
       "badge.silent": "no heartbeat",
       "badge.silentTitle": "No heartbeat for {mins} min — this task is requeued after {limit} min of silence.",
+      "badge.managedSilentTitle": "No heartbeat for {mins} min — inspect the managed worker supervisor status. This task is not automatically requeued.",
+      "badge.workerPaused": "paused · review required",
+      "badge.workerPausedTitle": "Review the pause reason before recovery. For managed tasks, inspect supervisor status, then explicitly resume or requeue. For interrupted legacy notifications, check the email outcome before manual dashboard recovery. Do not automatically rerun.",
       "task.untitled": "(untitled)",
       "table.empty": "Nothing here.",
       "board.unavailable": "The queue is unavailable right now.",
       "board.stalledModels": "Nothing is listening. {n} task(s) queued (oldest {mins} min) for {models}, and no agent running that model is alive.",
       "board.stalledNone": "Nothing is listening. {n} task(s) queued (oldest {mins} min) and no agent is alive.",
+      "board.managedPaused": "{n} task(s) paused — review required. Check each task's reason. For managed tasks, inspect supervisor status before explicitly resuming or requeueing. For interrupted legacy notifications, check the email outcome before manual dashboard recovery. Do not automatically rerun.",
       "board.emailDegraded": "Owner email failed over: {down} not answering, so notifications are going out through {serving}. The primary is retried automatically.",
       "board.emailDown": "Owner email is failing: no ACS resource is answering ({down}), and there is nothing left to fall back to.",
       "err.chooseApp": "Choose an app, or name the new app to create.",
@@ -288,11 +292,15 @@
       "badge.requeuedTitle": "Đã xếp lại hàng đợi {n} lần sau khi tác nhân ngừng gửi tín hiệu.",
       "badge.silent": "mất tín hiệu",
       "badge.silentTitle": "Không có tín hiệu trong {mins} phút — công việc sẽ được xếp lại sau {limit} phút im lặng.",
+      "badge.managedSilentTitle": "Không có tín hiệu trong {mins} phút — hãy kiểm tra trạng thái trình giám sát tác nhân được quản lý. Công việc này không tự động được xếp lại.",
+      "badge.workerPaused": "tạm dừng · cần kiểm tra",
+      "badge.workerPausedTitle": "Xem lý do tạm dừng trước khi khôi phục. Với công việc được quản lý, kiểm tra trạng thái trình giám sát rồi chủ động tiếp tục hoặc xếp lại. Với thông báo bị gián đoạn của tác nhân kiểu cũ, kiểm tra kết quả gửi email trước khi khôi phục thủ công trên bảng điều khiển. Không tự động chạy lại.",
       "task.untitled": "(chưa có tiêu đề)",
       "table.empty": "Không có gì ở đây.",
       "board.unavailable": "Hàng đợi hiện không khả dụng.",
       "board.stalledModels": "Không có tác nhân nào đang lắng nghe. {n} công việc đang chờ (lâu nhất {mins} phút) cho {models}, và không có tác nhân nào chạy mô hình đó còn sống.",
       "board.stalledNone": "Không có tác nhân nào đang lắng nghe. {n} công việc đang chờ (lâu nhất {mins} phút) và không có tác nhân nào còn sống.",
+      "board.managedPaused": "{n} công việc đang tạm dừng — cần kiểm tra. Xem lý do của từng công việc. Với công việc được quản lý, kiểm tra trạng thái trình giám sát trước khi chủ động tiếp tục hoặc xếp lại. Với thông báo bị gián đoạn của tác nhân kiểu cũ, kiểm tra kết quả gửi email trước khi khôi phục thủ công trên bảng điều khiển. Không tự động chạy lại.",
       "board.emailDegraded": "Email cho chủ ứng dụng đã chuyển dự phòng: {down} không phản hồi, nên thông báo đang gửi qua {serving}. Hệ thống sẽ tự thử lại tài nguyên chính.",
       "board.emailDown": "Email cho chủ ứng dụng đang lỗi: không tài nguyên ACS nào phản hồi ({down}), và không còn tài nguyên dự phòng nào.",
       "err.chooseApp": "Hãy chọn một ứng dụng, hoặc đặt tên cho ứng dụng mới cần tạo.",
@@ -900,15 +908,21 @@
       title.appendChild(badge);
     }
 
-    // A running task whose worker has stopped heartbeating is about to be requeued — say so before
-    // it happens, so the board explains itself rather than a task appearing to jump backwards.
-    if (board === "running") {
+    // Paused claims include interrupted legacy notifications; neither may automatically rerun.
+    if (task.workerState === "paused") {
+      const badge = document.createElement("span");
+      badge.className = "mb-stalebadge";
+      badge.textContent = t("badge.workerPaused");
+      badge.title = (task.workerReason ? task.workerReason + " " : "") + t("badge.workerPausedTitle");
+      title.appendChild(document.createTextNode(" "));
+      title.appendChild(badge);
+    } else if (board === "running") {
       const silentSeconds = secondsSince(task.heartbeatAt || task.claimedAt);
       if (silentSeconds !== null && silentSeconds > staleTimeoutSeconds / 2) {
         const badge = document.createElement("span");
         badge.className = "mb-stalebadge";
         badge.textContent = t("badge.silent");
-        badge.title = t("badge.silentTitle", {
+        badge.title = t(task.workerState ? "badge.managedSilentTitle" : "badge.silentTitle", {
           mins: Math.floor(silentSeconds / 60),
           limit: Math.round(staleTimeoutSeconds / 60),
         });
@@ -1281,15 +1295,22 @@
     if (!stalledNote) {
       return;
     }
-    if (!queue || !queue.stalled) {
+    if (!queue || (!queue.stalled && !(queue.managedPaused > 0))) {
       stalledNote.hidden = true;
       return;
     }
-    const models = queue.unservedModels || [];
-    const mins = Math.floor((queue.readyOldestAgeSeconds || 0) / 60);
-    stalledNote.textContent = models.length
-      ? t("board.stalledModels", { n: queue.ready, mins: mins, models: models.join(", ") })
-      : t("board.stalledNone", { n: queue.ready, mins: mins });
+    const messages = [];
+    if (queue.stalled) {
+      const models = queue.unservedModels || [];
+      const mins = Math.floor((queue.readyOldestAgeSeconds || 0) / 60);
+      messages.push(models.length
+        ? t("board.stalledModels", { n: queue.ready, mins: mins, models: models.join(", ") })
+        : t("board.stalledNone", { n: queue.ready, mins: mins }));
+    }
+    if (queue.managedPaused > 0) {
+      messages.push(t("board.managedPaused", { n: queue.managedPaused }));
+    }
+    stalledNote.textContent = messages.join(" ");
     stalledNote.hidden = false;
   }
 

@@ -1,40 +1,24 @@
-"""Guard the version and scheduled-worker re-arm contract in ``docs/agent.md``.
+"""Guard the small bootstrap and versioned one-task execution contract.
 
-A running agent only learns that its instructions moved because the number at the top of the
-document changed (see agent.md §3.4 and §11). An edit that forgets the bump therefore ships
-silently: every agent already parked on ``/wait`` keeps running the old contract for the rest of its
-life, with nothing anywhere to indicate it. That failure is invisible by construction, so it is
-worth a check rather than a convention.
-
-Compares the working copy against the last committed copy and fails when the body changed but the
-version did not. Ignores the version line itself, so bumping the version is never mistaken for a
-body change.
-
-Usage:
-    python webapp\\masterbuilder\\tools\\check_agent_doc_version.py [--against <git-ref>]
-
-The lifecycle assertions protect the failure mode where a worker completes a long task, spends only
-a token few seconds waiting, and exits with nobody listening. The document must preserve both ways
-to stay live: a fresh idle budget in the current session, or an immediately verified replacement.
-
-Exit codes: 0 = fine (or nothing to compare), 1 = version/contract failure.
+Usage: python webapp/masterbuilder/tools/check_agent_doc_version.py [--against HEAD]
+Both agent.md and execute.md changes require a strictly increasing bootstrap version.
+This check is local-only: it never imports the web app or contacts a queue.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import runpy
 import subprocess
 import sys
 from pathlib import Path
 
 DOC_REPO_PATH = "webapp/masterbuilder/docs/agent.md"
+EXECUTE_REPO_PATH = "webapp/masterbuilder/docs/execute.md"
 VERSION_RE = re.compile(r"^\*\*Instructions version:\s*(\d+)\*\*", re.MULTILINE)
-REQUIRED_CONTRACT = {
-    "fresh post-task idle budget": "Reset that budget after every completed task.",
-    "short probes do not re-arm": "a short probe followed by exit is not a re-arm",
-    "replacement worker fallback": "start a replacement scheduled-worker automation/session immediately",
-}
+MAX_BYTES = 4000
+MAX_WORDS = 600
 
 
 def parse_version(text: str) -> int:
@@ -43,68 +27,103 @@ def parse_version(text: str) -> int:
 
 
 def body(text: str) -> str:
-    """The document minus its version line, so a bump alone never looks like an edit."""
     return VERSION_RE.sub("", text or "").strip()
 
 
-def committed(ref: str) -> str | None:
-    """The doc as of ``ref``, or None when it does not exist there (e.g. first commit)."""
+def committed(ref: str, path: str = DOC_REPO_PATH) -> str | None:
     try:
         out = subprocess.run(
-            ["git", "show", f"{ref}:{DOC_REPO_PATH}"],
+            ["git", "show", f"{ref}:{path}"],
+            cwd=Path(__file__).resolve().parents[3],
             capture_output=True,
             check=False,
         )
     except OSError:
         return None
-    if out.returncode != 0:
-        return None
-    return out.stdout.decode("utf-8", errors="replace")
+    return out.stdout.decode("utf-8") if out.returncode == 0 else None
+
+
+def contract_errors(current: str, execution: str, repo_root: Path) -> list[str]:
+    errors = []
+    if len(current.encode("utf-8")) > MAX_BYTES or len(current.split()) > MAX_WORDS:
+        errors.append(f"agent.md exceeds {MAX_BYTES} UTF-8 bytes or {MAX_WORDS} words")
+    version = parse_version(current)
+    if version <= 0:
+        errors.append("agent.md needs '**Instructions version: N**'")
+    if f"instructions version **{version}**" not in execution:
+        errors.append("execute.md must identify the same instructions version")
+    worker = "webapp/masterbuilder/worker/worker.py"
+    for action in ("run", "status", "stop", "resume", "requeue"):
+        if f"python3 {worker} {action} --config <path>" not in current:
+            errors.append(f"missing maintained {action} command")
+    for filename in ("worker.md", "execute.md"):
+        if f"]({filename})" not in current:
+            errors.append(f"missing bootstrap link to {filename}")
+        if not (repo_root / DOC_REPO_PATH).with_name(filename).is_file():
+            errors.append(f"missing linked document {filename}")
+    if not (repo_root / worker).is_file():
+        errors.append(f"missing launch target {worker}")
+    fences = re.findall(r"^```([^\n]*)", current, re.MULTILINE)
+    if any(language not in ("", "text") for language in fences):
+        errors.append("bootstrap code fences must contain commands, not an inline implementation")
+    required = {
+        "task-only launch": "only after claiming a task",
+        "no idle model calls": "zero ai calls",
+        "no automatic retry": "no automatic ai retries",
+        "independent supervision": "os service",
+        "setup termination": "end the setup ai turn normally",
+    }
+    normalized = " ".join(current.replace("**", "").lower().split())
+    errors.extend(label for label, text in required.items() if text not in normalized)
+    for obsolete in ("rearm", "re-arm", "scheduledworker", "idle budget",
+                     "replacement scheduled-worker", "maxseconds"):
+        if obsolete in normalized:
+            errors.append(f"obsolete bootstrap lifecycle: {obsolete}")
+    for field in ("MB_TASK_FILE", "MB_PROMPT_FILE", "MB_RESULT_FILE", "completed",
+                  "blocked", "failed", "report", "prUrl", "mergeCommit", "deploymentUrl",
+                  "liveUrl", "creditsUsed", "tokensUsed"):
+        if field not in execution:
+            errors.append(f"execution contract missing {field}")
+    return errors
+
+
+def version_errors(current: str, execution: str, previous: str | None,
+                   previous_execution: str | None) -> list[str]:
+    if previous is None:
+        return []
+    current_version, previous_version = parse_version(current), parse_version(previous)
+    if current_version < previous_version:
+        return ["instructions version must not decrease"]
+    changed = body(current) != body(previous) or execution != (previous_execution or "")
+    if changed and current_version <= previous_version:
+        return ["agent.md or execute.md changed without a strictly increasing instructions version"]
+    return []
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--against", default="HEAD", help="git ref to compare against (default HEAD)")
     args = parser.parse_args()
-
     repo_root = Path(__file__).resolve().parents[3]
-    current_path = repo_root / DOC_REPO_PATH
-    if not current_path.is_file():
-        print(f"FAIL  {DOC_REPO_PATH} not found at {current_path}")
+    try:
+        current = (repo_root / DOC_REPO_PATH).read_text(encoding="utf-8")
+        execution = (repo_root / EXECUTE_REPO_PATH).read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"FAIL  {exc}")
         return 1
-
-    current = current_path.read_text(encoding="utf-8")
-    current_version = parse_version(current)
-    if current_version <= 0:
-        print("FAIL  agent.md carries no parseable '**Instructions version: N**' line.")
+    errors = contract_errors(current, execution, repo_root)
+    reader = runpy.run_path(str(repo_root / "webapp/masterbuilder/agentdoc.py"))
+    if reader["version"]() != parse_version(current):
+        errors.append("server document reader does not propagate the bootstrap version")
+    errors += version_errors(current, execution, committed(args.against),
+                             committed(args.against, EXECUTE_REPO_PATH))
+    for error in errors:
+        print(f"FAIL  {error}")
+    if errors:
         return 1
-
-    normalised = " ".join(current.split())
-    missing = [label for label, text in REQUIRED_CONTRACT.items() if text not in normalised]
-    if missing:
-        print("FAIL  agent.md is missing scheduled-worker lifecycle contract: " + ", ".join(missing))
-        return 1
-
-    previous = committed(args.against)
-    if previous is None:
-        print(f"OK    nothing to compare against ({args.against}); version is {current_version}.")
-        return 0
-
-    previous_version = parse_version(previous)
-    if body(current) == body(previous):
-        print(f"OK    agent.md body unchanged vs {args.against} (version {current_version}).")
-        return 0
-
-    if current_version == previous_version:
-        print(
-            "FAIL  agent.md changed but 'Instructions version' is still "
-            f"{current_version}.\n"
-            "      Every edit that changes what an agent should do must bump it, or agents already\n"
-            "      waiting will never re-read the document. See agent.md section 11."
-        )
-        return 1
-
-    print(f"OK    agent.md changed and version moved {previous_version} -> {current_version}.")
+    print(f"OK    version {parse_version(current)}; bootstrap "
+          f"{len(current.encode('utf-8'))} UTF-8 bytes, {len(current.split())} words; "
+          f"bootstrap and execution contract checked against {args.against}.")
     return 0
 
 

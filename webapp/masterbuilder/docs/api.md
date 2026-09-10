@@ -1,6 +1,6 @@
 # MasterBuilder API — agent guide
 
-This is the reference for **agents** (worker sessions) that talk to MasterBuilder's task queue over
+This is the reference for **supervisors and legacy agents** that talk to MasterBuilder's task queue over
 HTTP. MasterBuilder is a shared to-do list of build tasks: a human files tasks on the dashboard, and
 an agent **claims** one, does the work, and **completes** it. The queue arbitrates so two agents
 never work the same task.
@@ -52,9 +52,133 @@ anonymous development dashboard remains open and quota-free.
 
 ---
 
-## 2. The task lifecycle
+## 2. Managed workers (protocol 1)
 
-A task moves through three states. **This is the whole state machine:**
+New unattended workers use the maintained [Python supervisor](worker.md), not an AI-driven HTTP
+loop. [agent.md](agent.md) is the setup bootstrap; [execute.md](execute.md) is the pinned one-task
+contract. The task AI does not need this API reference.
+
+Managed routes always require the configured bearer token; the legacy same-origin browser
+exemption does not authorize them.
+
+`GET /config` advertises `workerProtocolVersion: 1`, `agentDocVersion: 15` and
+`workerInstructionsUrl: "https://appbunker.org/masterbuilder/docs/execute.md"`. A managed client
+must refuse a server without its supported protocol; do not silently fall back to legacy claims.
+Instruction versions are checked/cached in Python for the next task without an idle model call.
+Already executing work keeps its pinned instructions.
+
+### Acquire and reconcile
+
+`POST /api/workers/{agentId}/wait` accepts:
+
+```json
+{"name":"Builder 01","model":"gpt-5.6-luna","requestId":"durable-unique-id","waitSeconds":120}
+```
+
+The configured model must be the adapter's actual model, not a guess based on queue contents.
+Persist `requestId` **before** sending; reuse it after any lost response or uncertain request.
+The transaction records the acquisition outcome, so replay cannot claim a second task. One worker
+identity may hold at most one active managed claim. Keep that ID across `timeout` and `busy`:
+these leave acquisition pending, not terminal. Use a new ID only after the previous request
+is confirmed done or released.
+
+An empty wait persists a `waiting` request. GET its claim to recover the lease, then explicitly
+`release` that generation before changing model/configuration or abandoning the acquisition.
+Release serializes against acquisition: a cancelled outstanding poll cannot subsequently claim
+work using that request.
+
+`200` returns `{reason,task,taskId,claim,agentDocVersion,workerProtocolVersion:1}`. `reason` is
+`claimed`, `recovered`, `timeout` or `busy`; no-task fields are null. `waitSeconds` is bounded by
+the published wait ceiling (currently 170 seconds); reconnect in Python, backing off on `busy`.
+Finite HTTP waits do not impose an idle lifetime on the supervisor.
+
+```json
+{
+  "requestId": "durable-unique-id",
+  "agentId": "builder-01",
+  "leaseId": "opaque-generation",
+  "taskId": "opaque-task-id",
+  "state": "claimed",
+  "reason": null,
+  "notification": null
+}
+```
+
+This is the core `claim` shape; it may also include the pinned `report`. Task-owning states are
+`claimed`, `executing`, `finalizing`, `paused`, `done` and `released`. A pending acquisition can
+be inspected as `waiting` with a null task. A paused claim still owns a `running` task; it is not
+available to the fleet.
+
+`GET /api/workers/{agentId}/claims/{requestId}` returns `200 {claim,task}` for reconciliation.
+`GET /api/tasks/{taskId}` remains the way to hydrate the description and all attachments; claim
+responses are not a substitute for reading those files.
+
+### Fenced mutations
+
+All operations below are `POST /api/workers/{agentId}/claims/{requestId}/{operation}`. Every body
+contains the current **`leaseId`**, not just the stable `agentId`.
+
+| Operation | Additional body | Contract |
+| --- | --- | --- |
+| `start` | none | Journal execution before launching the task AI; `claimed → executing` |
+| `heartbeat` | none | Renew only this generation; ordinary legacy agent pings cannot renew it |
+| `pause` | `reason` | Retain ownership and diagnostics without automatic retry |
+| `resume` | none | Rotate `leaseId`; no receipt → `claimed`; known receipt → `finalizing` without rerunning AI; `unknown`/`sending` → `409` |
+| `release` | none | `paused → released`, task becomes `ready`; also cancels fenced `waiting` with `task:null`, retaining a released tombstone |
+| `notify` | `report` | Finalize using the task's `payload.owner`; **no recipient override** |
+| `complete` | `report`, optional measured `creditsUsed`, `tokensUsed` | Finalize with the same report; replay is safe after a lost response |
+
+Successful transitions return `200` with claim/task state; `notify` also returns `notification`.
+Inspect the returned generation after
+resume. Validation errors are `400`, missing claims are `404`, stale generation or conflicting
+state (including unknown requests on mutation) is **`409`**, authentication errors are **`401`**, and database/transient failures are
+**`503`**. Stop task side effects on lost ownership or unresolved lease uncertainty. Reconcile
+uncertain mutations rather than substituting a different request ID or calling a legacy endpoint.
+
+Managed execution whose lease expires becomes **paused**, not automatically requeued. Restarting
+a service does not authorize another AI attempt. The same fencing applies to legacy mutation
+routes and dashboard bulk actions: they cannot adopt, renew or finish managed work.
+
+### Notification and completion
+
+The supervisor validates an exited adapter's structured shipping result before finalization. A
+completed result requires `report`, `prUrl`, `mergeCommit`, `deploymentUrl` and `liveUrl`; see
+[execute.md](execute.md). The supervisor requires HTTPS shipping URLs and a full 40–64 hexadecimal
+merge commit. Exit zero alone is insufficient.
+
+`notify` journals a receipt with `status: accepted|failed|unavailable|unknown`, plus available
+message ID/resource/error metadata; a missing owner is `no_recipient`. While a send is in flight,
+the claim may contain internal `sending`; replay returns an `unknown` notification rather than
+issuing another send. **Accepted is not delivered.** An ambiguous send requires operator review;
+never blindly resend or fall back to a separate email tool. Definite non-delivery
+(`failed`, `unavailable`, `no_recipient`) remains visible in the receipt and may complete an
+otherwise shipped task without resending or another AI invocation.
+
+Use identical report text for notification and completion, with receipt metadata associated
+separately. `claim.report` exposes that pinned text for paused finalization recovery. Resuming with
+an `accepted`, `failed`, `unavailable` or `no_recipient` receipt rotates the lease and returns
+`finalizing`: finish completion with the stored report, **never rerun the AI or resend**. A resume
+without a receipt returns `claimed`; `unknown`/`sending` refuses with `409` pending operator review.
+Do not rewrite the report with a guessed mail outcome. Reconcile a lost completion response by
+reading the claim; a confirmed `done` needs no resend. Completion clears the journal's report copy
+(the task retains it), retaining terminal replay keys as small tombstones. This protocol does not
+promise exactly-once external email or deployment effects.
+
+Existing task/board objects include nullable `workerState` and `workerReason`;
+`queue.managedPaused` counts all paused notification work on `/config` and the board: normally
+managed tasks, but also interrupted legacy sends. An empty ready queue is not evidence that no
+worker is executing or paused.
+
+Legacy `/api/tasks/{taskId}/notify` reserves `legacy_notification_at` atomically, preventing stale
+reclaim or managed acquisition during the send. Normal legacy behavior is unchanged. If the server
+dies during notification, an expired reservation leaves `workerState: paused`; inspect delivery
+evidence and use explicit dashboard recovery, not a blind resend. Legacy bulk actions reject live
+managed tasks: use supervisor recovery for those.
+
+## 2a. Legacy task lifecycle
+
+The following lifecycle and `/api/agents/*` examples remain for existing clients only.
+New managed workers use §2. Legacy tasks move through three task-row states:
 
 ```
   ready  ──claim──►  running  ──complete──►  done
@@ -79,7 +203,7 @@ heartbeating for 30 minutes is assumed abandoned and goes back into the pending 
 else. **This is the one rule that can take a task away from you, so a long-running worker must
 heartbeat.**
 
-**The agent happy path:**
+**The legacy agent happy path:**
 
 1. `POST /api/tasks/claim` → get the next task (it becomes `running`). `204` means the queue is empty.
 2. Do the work described in `task.payload`, **posting a heartbeat every 10 minutes** (see §8).
@@ -180,8 +304,10 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 {
   "apiAuth": true,
   "persists": true,
-  "agentDocVersion": 4,
+  "agentDocVersion": 15,
   "agentDocUrl": "https://appbunker.org/masterbuilder/docs/agent.md",
+  "workerProtocolVersion": 1,
+  "workerInstructionsUrl": "https://appbunker.org/masterbuilder/docs/execute.md",
   "agentHeartbeatTimeoutSeconds": 120,
   "taskHeartbeatIntervalSeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
@@ -211,13 +337,12 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 - `apiAuth` — whether the bearer token is required.
 - `persists` — whether the database is configured (if `false`, the queue is unavailable and calls
   return `503`).
-- `agentDocVersion` — the version stamped in `agent.md`. An agent records the version it configured
-  from and re-reads the document when this number moves; it is also carried on every `/wait` answer.
-  See [`agent.md`](./agent.md) §3.4.
+- `agentDocVersion` — the version stamped in `agent.md`, also carried on every `/wait` answer.
+  The managed supervisor caches the execution contract for the next task without invoking an AI.
 - `agentDocUrl` — where to re-read those instructions from.
 - `agentHeartbeatTimeoutSeconds` — how long an agent heartbeat remains fresh.
 - `taskHeartbeatIntervalSeconds` — how often a worker must heartbeat a task it is working (§8).
-- `taskStaleTimeoutSeconds` — how much silence makes a running task stale and requeues it (§8).
+- `taskStaleTimeoutSeconds` — silence before legacy requeue (§8) or managed pause (§2).
   **Read these two rather than hardcoding 10/30 minutes**, so a worker keeps up with an operator who
   changes them.
 - `waitMaxSeconds` / `waitDefaultSeconds` — the ceiling and default for a long poll's `waitSeconds`.
@@ -263,7 +388,7 @@ spelling artefact.
 > looks completely healthy — pending rows sitting in a table are exactly what a busy queue looks like
 > — while a claimable task ages indefinitely. It happened, for over an hour, and the only reason
 > anyone noticed was a human re-reading the dashboard. `stalled` turns that into a fact the dashboard
-> can shout about, and `agent.md` §3.5/§3.6 turn it into something an agent must check.
+> can shout about; operators should inspect service health as described in [worker.md](worker.md).
 
 ### Agent startup — register, then wait for work
 
@@ -310,13 +435,13 @@ directory entirely; while its heartbeat is fresh, the registration remains visib
 `status: "busy"` and its model remains in the Task Builder dropdown.
 The alternative `POST /api/agents/heartbeat` accepts `agentId` in the JSON body.
 
-### `POST /api/agents/{agentId}/wait` — **wait for work (the recommended loop)**
+### `POST /api/agents/{agentId}/wait` — **legacy wait for work**
 
-**This is the call a worker should build its life around.** It replaces "register, then heartbeat,
+**Legacy clients only; managed workers use §2.** It replaces "register, then heartbeat,
 then poll for a claim" with a single idempotent request you repeat forever. Each call:
 
 1. **registers you** (upsert) — a forgotten registration heals itself, so this can never 404;
-2. **refreshes every running task you hold** — one call keeps your work alive too;
+2. **refreshes your legacy running tasks** — managed work requires fenced heartbeats;
 3. **blocks** until a task you can claim exists, or the wait window expires;
 4. **claims and returns** that task atomically.
 
@@ -352,7 +477,7 @@ to do", and no empty response to interpret.
   "waiting": 2,            // agents parked right now
   "heartbeatEverySeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
-  "agentDocVersion": 4,    // version of agent.md; re-read it when this moves (agent.md §3.4)
+  "agentDocVersion": 15,   // current version of agent.md and execute.md
   "warning": "…"           // only when work exists that you cannot claim
 }
 ```
@@ -376,8 +501,8 @@ warning also reports how long the oldest ready task has waited, and names any `u
 > **A claim is a lease you must be able to survive losing.** `/wait` removes the task from the ready
 > queue the instant it answers, so a client that is destroyed between the response and doing anything
 > with it strands real work for the full `taskStaleTimeoutSeconds`. Persist the claim before you act
-> on it, and recover it on restart — `agent.md` §3.1 is a worked implementation. This is not
-> hypothetical; it is why `stalled` exists.
+> on it, and recover it on restart. This legacy endpoint does not provide durable acquisition
+> replay; new workers must use the managed protocol in §2.
 
 Errors: `400 invalid_request` (missing `name`/`model`, non-numeric `waitSeconds`), `401`, `503`.
 
@@ -427,7 +552,7 @@ a `404`, because there is nothing to rebuild it from. This matters: the old beha
 ping made every subsequent ping fail forever, and the agent kept running while invisible to the
 dashboard.
 
-**This also heartbeats the tasks that agent is working.** An agent that says it is alive keeps its
+**This also heartbeats the legacy tasks that agent is working.** An agent that says it is alive keeps its
 own running tasks alive, so a worker that already pings the directory every minute needs no other
 call. (Going `available: false` does not — a worker shutting down is not working its task, so it
 ages out normally.)
@@ -549,7 +674,7 @@ system moves back to the primary on its own with nothing to reset.
 
 Use this rather than sending the mail yourself: the machine's `send-email` skill reads one
 connection string and has no fallback, so a broken resource means the notification silently does not
-happen. See [`agent.md`](./agent.md) §6.
+happen. Managed workers use the journaled notification route in §2 instead.
 
 - **Body:** `{ "report": "<the same text you will send to /complete>", "subject": "<optional>", "to": "<optional>" }`
   — only `report` is required. The recipient defaults to the task's `payload.owner`, and the subject
@@ -767,7 +892,7 @@ All errors share one envelope:
 
 ---
 
-## 7. Worked example — a worker loop
+## 7. Legacy worked example — not the managed-worker launcher
 
 The loop is `wait` → work → `complete`. **There is no polling and no sleep between claims**: the
 server holds the wait open and answers the instant work exists.
@@ -836,7 +961,7 @@ done
 
 ---
 
-## 8. Heartbeats — keeping a claimed task alive
+## 8. Legacy heartbeats — keeping a claimed task alive
 
 Claiming is a promise to finish. An agent that dies mid-task — a crashed session, a killed process,
 a machine that went to sleep — cannot keep that promise, and before heartbeats its task sat in

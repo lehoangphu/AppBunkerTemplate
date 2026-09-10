@@ -1,3 +1,6 @@
+# DEPRECATED: bounded legacy fallback only. New workers use the independently supervised
+# python3 webapp/masterbuilder/worker/worker.py run --config <path>; see docs/worker.md
+# under webapp/masterbuilder/. Do not copy this script into agent instructions.
 param(
   [Parameter(Mandatory)][string]$AgentId,
   [Parameter(Mandatory)][string]$Name,

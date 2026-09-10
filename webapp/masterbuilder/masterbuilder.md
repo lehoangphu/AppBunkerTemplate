@@ -10,10 +10,10 @@ believe they own the same row.
 Tasks are **not** deleted when claimed. A task moves through a lifecycle — **pending → running →
 completed** (`ready → running → done`) — so the dashboard can show all three states, not just the
 pending queue. Claiming only ever transitions a `ready` row, which is what keeps the one-task-one-
-agent guarantee. There is exactly one backwards edge: a claim is a **lease**, so a running task whose
-agent stops heartbeating for 30 minutes is swept back to `ready` for someone else (see
-[Task heartbeats and stale recovery](#task-heartbeats-and-stale-recovery)) — a dead agent no longer
-parks work in `running` forever.
+agent guarantee. Legacy claims silent for 30 minutes are swept back to `ready`. Managed workers
+instead use a durable, generation-fenced claim journal: expired execution becomes **paused**, still
+`running`, until an operator explicitly resumes or releases it. A crash must not automatically
+spend tokens or repeat shipping side effects.
 
 A human **dashboard** at `/masterbuilder/` fills and watches the queue; the JSON **API** under
 `/masterbuilder/api` is what agents talk to.
@@ -147,9 +147,10 @@ carry the concrete model that actually finished the work (or just the agent id, 
 derives the registered model), so a task filed as "any model" still lands in Completed with the exact
 model name that was used.
 
-**2. Runtime estimate (fallback).** With no reported spend there is no per-token billing wired in, so
-a task is priced from its runtime: an agent holds a session for as long as a task runs, and that
-compute is what money is spent on. Cost is `running_hours * rate`, where `rate` is a flat USD/hour —
+**2. Runtime estimate (fallback).** With no reported spend, the historical display uses elapsed
+task runtime. This is **not an estimate of model tokens or actual AI billing**: waits, CI,
+deployment and pauses can all extend wall time without a model call. Cost is `running_hours * rate`,
+where `rate` is a flat USD/hour —
 `6.0` by default, overridable with the **`MASTERBUILDER_COST_USD_PER_HOUR`** environment variable so
 the operator can match a real machine/model bill without a code change. A **ready** task has not run
 yet, so it costs `$0`; a **running** task accrues cost from when it was claimed up to now (so its
@@ -183,15 +184,15 @@ somebody typed.
 
 ## Completion reports — the dashboard is a second front door
 
-Every finished task is emailed to its owner by the worker (`agent.md` §6). That is a push
-notification, and it assumes the reader lives in their inbox. Anyone at the dashboard had no way to
-see what a task actually did, and the email was the **only** copy of that account anywhere.
+The task AI writes one owner-readable report under `docs/execute.md`. The managed supervisor
+submits that exact text to owner notification and queue completion; receipt metadata stays
+separate. Accepted email is not proof of delivery. The dashboard retains the report independently.
 
 So the report is stored and shown here too:
 
-- **The worker sends it.** `POST /api/tasks/{id}/complete` takes an optional `report` string, and
-  `agent.md` §6/§7 tell the agent to send **the same text it emailed** — written once, not
-  summarised twice, because two accounts of one task that disagree are worse than one.
+- **The supervisor sends it.** Managed `/complete` requires the same `report` as `/notify`.
+  Legacy `POST /api/tasks/{id}/complete` still accepts an optional report. Two independently
+  summarized accounts of one task must not replace a single authoritative report.
 - **Double-click a Completed row** to read it. Only completed rows carry the affordance, because
   only they have a report; the row shows `cursor: pointer` and a tooltip, since a double-click with
   no visible cue is undiscoverable. It is also reachable by keyboard (the row is focusable, `Enter`
@@ -221,9 +222,8 @@ had: the worker's own session log shows two sends, at 16:32:53Z and 17:33:33Z, b
 `status: Succeeded` with message ids `a00f75ff-…` and `53569b8a-…`. Neither reached the owner.
 Nothing in the platform could tell the two explanations apart, because:
 
-- **MasterBuilder never sends email itself.** There is no mail code in this app, by design — §6 of
-  `agent.md` makes it the worker's step, using the machine's `send-email` skill. So there is no
-  server-side send to inspect, no retry queue, and no log here.
+- **The historical client sent outside MasterBuilder.** That has been replaced by server-side
+  `mailer.py` and, for managed workers, journaled notification receipts.
 - **ACS `Succeeded` means accepted, not delivered**, and the `ACSPAY` resource had no diagnostic
   settings and no Event Grid subscription, so nothing recorded delivery.
 - **The sender is an Azure-managed test subdomain with no mailbox**, so a rejection bounces to
@@ -234,10 +234,8 @@ holding contradictory accounts with no evidence between them. Two things came ou
 
 1. **Diagnostic logging is enabled on `ACSPAY`** into Log Analytics, so per-recipient
    `DeliveryStatus` now exists. `AGENTS.md` has the query and the workspace id.
-2. **`agent.md` §6.1** requires the worker to write the ACS message id into the report and to say
-   *accepted* rather than *sent* unless it looked the delivery up. That is what makes the stored
-   report traceable: the row on the dashboard now carries the handle needed to find out what
-   happened to the mail.
+2. Managed claims retain the ACS message ID in **receipt metadata**, without changing the report
+   shared by queue and email. Say *accepted*, not *delivered*, unless delivery was verified.
 
 **What the new telemetry then showed, within the same hour:** a traced probe to the very address
 that reported receiving nothing came back `DeliveryStatus: Delivered`, `IsHardBounce: false`, via
@@ -312,14 +310,15 @@ dead for weeks — the same trap `aiBackup` exists for on the LLM side, one serv
 > primary, and the banner then tells an operator their mail is going out through a resource that is
 > down. `check_masterbuilder_email.py` asserts both halves of that.
 **The reply says `accepted`, never `sent`.** ACS taking a message is not a statement that anyone
-received it (`agent.md` §6.1), so the endpoint returns `status: "accepted"` with the ACS
+received it, so the endpoint returns `status: "accepted"` with the ACS
 `messageId` — the handle that appears as `CorrelationId` in the Log Analytics
 `ACSEmailStatusUpdateOperational` table, and the only way to find out later what actually happened
 to the mail.
 
 **Both failures are distinguishable, because the worker's response to them differs.** `503
-email_unavailable` means no ACS email resource is configured on this deployment — the worker should
-fall back to the machine's `send-email` skill. `502 email_failed` means every configured resource
+email_unavailable` means no ACS email resource is configured on this deployment. Legacy clients may
+use their established fallback; managed workers retain an `unavailable` receipt rather
+than sending outside the journal. `502 email_failed` means every configured resource
 was tried and none answered — the mail is not going out, and the worker must say so in its report
 rather than claim an email that never happened. Collapsing those two into one status would put the
 worker back to guessing, which is how this app got its email problem in the first place.
@@ -735,9 +734,16 @@ webapp/masterbuilder/
   templates/masterbuilder/index.html # dashboard: inlined loading screen (critical CSS + #mb-loading + bootstrap) then language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (selectable Pending/Running/Completed with bulk actions) + Stat tabs; static text tagged data-i18n*
   templates/masterbuilder/docs.html  # public guides, rendered from docs/*.md (extends base.html)
   docs/api.md                        # agent-facing API reference, published at /masterbuilder/docs
-  docs/agent.md                      # the agent operating prompt (versioned), published at /masterbuilder/docs/agent.md
+  docs/agent.md                      # versioned tiny setup bootstrap at /masterbuilder/docs/agent.md
   agentdoc.py                        # reads docs/*.md and parses agent.md's "Instructions version: N" (cached on mtime)
-  tools/check_agent_doc_version.py   # dev-only guard: version bump + post-task re-arm contract
+  tools/check_agent_doc_version.py   # dev-only guard: bootstrap budget + agent/execute version bump
+  docs/execute.md                    # pinned one-task contract, loaded only after claiming
+  docs/worker.md                     # operator adapter/service/recovery guide
+  worker/worker.py                   # direct Python 3 stdlib supervisor entry point
+  worker/config.example.json         # non-secret operator configuration template
+  worker/services/                   # launchd, systemd and Windows Task Scheduler templates
+  worker_api.py                      # protocol 1 bearer-authenticated fenced worker routes
+  worker_store.py                    # transactional acquisition journal and generation transitions
   static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay + language toggle (.mb-lang) + Stat cards/bars/segmented control
   static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), selectable board tables + bulk actions + windowed pager + live refresh, agent directory refresh, Stat tab fetch + render
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech browser SDK (window.SpeechSDK) for "Talk to edit" — avoids a flaky CDN import
@@ -757,13 +763,15 @@ webapp/masterbuilder/
 
 ## Public API documentation
 
-Two agent-facing guides live in `docs/` and are **published on the web** so any agent or operator
+Four guides live in `docs/` and are **published on the web** so any agent or operator
 can read the contract without cloning the repo:
 
 | File | Rendered | Raw | What it is |
 | ---- | -------- | --- | ---------- |
 | `docs/api.md` | `GET /masterbuilder/docs` and `/docs/api` | `GET /masterbuilder/docs/api.md` | The HTTP reference |
-| `docs/agent.md` | `GET /masterbuilder/docs/agent` | `GET /masterbuilder/docs/agent.md` | **The operating prompt** a worker session is started with |
+| `docs/agent.md` | `GET /masterbuilder/docs/agent` | `GET /masterbuilder/docs/agent.md` | Small setup bootstrap (≤4000 UTF-8 bytes, ≤600 words) |
+| `docs/execute.md` | `GET /masterbuilder/docs/execute` | `GET /masterbuilder/docs/execute.md` | Pinned one-task execution contract |
+| `docs/worker.md` | `GET /masterbuilder/docs/worker` | `GET /masterbuilder/docs/worker.md` | Operator configuration, supervision and recovery |
 
 `agent.md` is fetched by URL at the start of every agent run, so its raw path is load-bearing —
 do not rename it. Raw Markdown responses are sent with `Cache-Control: no-store`, so a worker never
@@ -771,37 +779,25 @@ receives a stale operating contract after a deployment. `_DOCS` in `__init__.py`
 a name not in it is a `404`, which is what keeps `/docs/<name>` from becoming a file-read primitive.
 
 Rendering is server-side via the `Markdown` library (`fenced_code`, `tables`, `toc`, `sane_lists`),
-template `templates/masterbuilder/docs.html`, which also renders the cross-links between the two
-guides. Both are **public on purpose** — they sit *outside* `/api`, so the bearer-token guard does
+template `templates/masterbuilder/docs.html`, which also renders cross-links between the
+guides. All are **public on purpose** — they sit *outside* `/api`, so the bearer-token guard does
 not apply, and neither names a secret. `_read_doc()` reads at request time (so edits show without a
 redeploy) and refuses any path outside `docs/`.
 
-### `agent.md` is versioned, and a waiting agent re-reads it
+### Versioned bootstrap and execution contract
 
-An agent is configured once from `agent.md` and then parks on `/wait` for hours or days, so an edit
-to its instructions would otherwise **never reach it** — every running agent would keep working from
-the old contract with nothing to indicate it. That is the same silent-staleness failure the long
-poll was built to remove, one level up, so it gets the same treatment: make the change *arrive*
-rather than hoping someone restarts every agent.
+`agent.md` carries `**Instructions version: 15**`; `agentdoc.py` parses the file (cached on
+mtime+size), and `/config` and wait responses publish `agentDocVersion`. `/config` also publishes
+`workerProtocolVersion: 1` and `workerInstructionsUrl` for `execute.md`.
 
-- **The document carries the version**, as a line `**Instructions version: N**` near the top.
-  `masterbuilder/agentdoc.py` parses it out of the file (cached on mtime+size, so an edit is picked
-  up without a redeploy) rather than keeping a copy in code — two copies of a number drift, and the
-  document is the thing being versioned, so it is also the source of truth. A missing or unparseable
-  version reports `0`, never an exception: this must not be able to take the API down, and `0` can
-  never look *newer* than version 1.
-- **The server publishes it twice.** `GET /config` returns `agentDocVersion` and `agentDocUrl`
-  (public, no token — so the check works even for an agent whose token is misconfigured), and every
-  `/wait` answer carries `agentDocVersion` too, which makes the usual check free.
-- **The agent checks at least hourly while waiting** and compares against the version it configured
-  from. When the number moves, the wait script stops and returns `{"reload": true, "reason":
-  "doc-version-changed", …}` instead of a task — the agent is *holding* that result, so it cannot be
-  missed — and the agent re-fetches `agent.md`, re-reads it in full, and reconfigures. It finishes a
-  task in hand first; the check only runs while waiting. `agent.md` §3.4 is the agent-facing rule.
-- **Every edit to `agent.md` must bump the version** (`agent.md` §11). A forgotten bump ships
-  invisibly, so `tools/check_agent_doc_version.py` compares the working copy against the last
-  committed one and fails when the body changed but the version did not. It ignores the version line
-  when diffing, so a bump alone is never mistaken for an edit.
+The Python supervisor checks versions and caches the next task's execution contract without
+invoking an AI. Already running tasks keep pinned instructions. A worker/protocol upgrade is an
+explicit trusted-code operation, never execution of downloaded documentation.
+
+Every behavioral edit to **either `agent.md` or `execute.md`** requires a strictly greater version.
+`tools/check_agent_doc_version.py` compares both files against `HEAD` (or `--against <ref>`),
+rejects unchanged/decreased versions, checks the bootstrap size, commands and local links, and
+validates the separated task contract. It does not require the obsolete scheduled-worker lifecycle.
 
 Wiring (per AGENTS.md):
 
@@ -828,9 +824,11 @@ Wiring (per AGENTS.md):
   - `DELETE /api/tasks/{taskId}` matches the human "list, pick, claim" model — an agent lists ids,
     then claims each in turn, skipping the `404`s. (It is a `DELETE` verb by REST convention for
     "remove from the pending queue"; it transitions the row to `running` rather than deleting it.)
-  - `POST /api/tasks/claim` is the recommended atomic path: one statement picks *and* transitions
+  - `POST /api/tasks/claim` is the legacy atomic path: one statement picks *and* transitions
     the highest-priority ready row with `FOR UPDATE SKIP LOCKED`, so N agents draining the queue each
     get a different row and never contend.
+  - Managed workers use `/api/workers/{agentId}/wait`, adding durable request replay and a fenced
+    generation around task selection. Legacy APIs cannot mutate a managed claim.
 - **Degrade, never 500.** Every store call can fail three ways — no connection string
   (`RuntimeError` from `db.get_engine()`), a dropped connection (`OSError`), or a query error
   (`SQLAlchemyError`). All three mean "the queue is unavailable right now", which the API turns into
@@ -1002,7 +1000,49 @@ Dashboard (human):
 | `POST /masterbuilder/api/admin/upgrade-requests/{requestId}/approve` | Admin-only atomic approval and promotion | `200 {requestId,email,status:"approved",account}` | `400`, `403`, `404`, `503` |
 | `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
 
-JSON API under `/masterbuilder/api` (all JSON):
+### Managed-worker HTTP contract
+
+`/config` additionally publishes `workerProtocolVersion: 1` and `workerInstructionsUrl` pointing
+to `/masterbuilder/docs/execute.md`. See `docs/api.md` §2 for exact bodies/statuses.
+
+| Path (under `/masterbuilder`) | Contract |
+| --- | --- |
+| `POST /api/workers/{agentId}/wait` | `{name,model,requestId,waitSeconds}` → `200 {reason,task,taskId,claim,agentDocVersion,workerProtocolVersion:1}`; durable same-ID replay; reasons `claimed/recovered/timeout/busy` |
+| `GET /api/workers/{agentId}/claims/{requestId}` | `200 {claim,task}` for recovery; hydrate attachments through existing task GET |
+| `POST /api/workers/{agentId}/claims/{requestId}/start` | `{leaseId}`; journal execution intent before AI launch |
+| Same prefix + `/heartbeat` | `{leaseId}`; fenced execution liveness |
+| Same prefix + `/pause` | `{leaseId,reason}`; retains task ownership |
+| Same prefix + `/resume` | `{leaseId}`; rotate generation; no receipt→claimed, known receipt→finalizing without rerunning AI; unknown/sending→409 |
+| Same prefix + `/release` | `{leaseId}`; paused→released requeues task; waiting with task:null→released cancels acquisition |
+| Same prefix + `/notify` | `{leaseId,report}`; task owner only, journaled receipt |
+| Same prefix + `/complete` | `{leaseId,report,creditsUsed?,tokensUsed?}`; same report, measured usage only, replay safe |
+
+Claim fields are `{requestId,agentId,leaseId,taskId,state,reason,notification,report}`.
+Conflicting/stale generations return `409`, invalid bodies `400`, missing claims `404`,
+authentication failures `401`, unavailable storage `503`. Managed `running` rows expose
+`workerState`/`workerReason`; paused rows are not ready work. `queue.managedPaused` on config/board
+counts all paused notification work independently of ready-queue stalls, including rare interrupted
+legacy sends. Unknown notification outcomes require operator review, not blind resend. Managed
+routes require the configured bearer token even for a same-origin browser request.
+
+Paused finalization retains `claim.report`. Resume with an `accepted`, `failed`, `unavailable` or
+`no_recipient` receipt rotates the lease into `finalizing`, so recovery completes the stored report
+without rerunning the AI or notifying again. With no receipt it returns `claimed`; an
+`unknown`/`sending` receipt refuses with `409`. Legacy bulk actions reject live managed tasks;
+only supervisor recovery may resume or release them.
+The local supervisor requires its retained validated result to match canonical `claim.report`
+before resuming finalization. Its idle `resume` reuses a pending `waiting` request ID without
+treating a null task as a claim; idle `requeue` releases that request first.
+
+An empty wait persists a `waiting` acquisition even though its task is null. GET the claim for its
+lease and release it before abandoning the request or changing model/configuration. Fenced release
+serializes against acquisition and retains a terminal tombstone, so an outstanding cancelled poll
+cannot claim work afterwards.
+
+### Legacy and dashboard JSON API
+
+The following routes remain compatible for legacy claims. **Mutation routes cannot adopt, renew,
+notify, complete or bulk-modify managed tasks**; use the managed generation-fenced routes above.
 
 | Method & path | Purpose | Success | Failure |
 | --- | --- | --- | --- |
@@ -1020,10 +1060,10 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `POST /api/tasks/reclaim-stale` | **Requeue abandoned tasks now.** Runs the stale sweep on demand; optional body `{timeoutSeconds}` (≥ one heartbeat interval) overrides the silence threshold | `200 {reclaimed:[{task}], count, timeoutSeconds}` | `400 invalid_request` (non-numeric or below one heartbeat interval); `401`, `503` |
 | `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done`; optional body `{creditsUsed, tokensUsed, report, model, agentId}` records real Azure AI spend, the worker's completion report, and the exact model that completed the task | `200 {taskId, task:{…}}` | `400 invalid_request` (bad `creditsUsed`/`tokensUsed`/`report`/`model`/`agentId`); **`403`** if the supplied model disagrees with the registered agent; **`404`** if it was not running (completed, gone, requeued as stale, or an unknown `agentId` was named); `401`, `503` |
 | `GET /api/tasks/{taskId}/report` | The worker's completion report — what the dashboard shows on a double-click, so the email is not the only copy. Its own route because `GET /api/tasks/{id}` hydrates every attached file as base64 | `200 {taskId, title, app, owner, instruction, status, model, createdAt, claimedAt, completedAt, report\|null, hasReport}` | **`404`** no such task (a task with *no* report is a `200` with `report: null`); `401`, `503` |
-| `POST /api/tasks/{taskId}/notify` | **Email the owner**, server-side, through the ACS email pool — primary preferred, backup only when the primary is not answering. Body `{report, subject?, to?}` (`report` required; recipient defaults to the task's `payload.owner`, subject to the task's title) | `200 {taskId, to, subject, status:"accepted", messageId, resource, role, failedOver, email:{…}}` — **`accepted`, never `sent`**: ACS taking the message is not delivery (`agent.md` §6.1), and `messageId` is the `CorrelationId` to trace it by | `400 invalid_request` (missing/non-string `report`), `400 no_recipient` (no owner and no `to`), **`404`** no such task, **`503 email_unavailable`** (nothing configured → use the machine skill), **`502 email_failed`** (every resource tried and none answered → say so in the report), `401` |
+| `POST /api/tasks/{taskId}/notify` | **Legacy owner email**, server-side through the ACS pool. Body `{report, subject?, to?}`; recipient defaults to `payload.owner` | `200 {taskId,to,subject,status:"accepted",messageId,resource,role,failedOver,email:{…}}`; `messageId` is the provider's `CorrelationId`, not proof of delivery | `400 invalid_request`, `400 no_recipient`, `404`, `409` for managed tasks, `503 email_unavailable`, `502 email_failed`, `401` |
 | `GET /api/tasks/{taskId}` | Inspect without claiming — returns the task **with its description and every attached file** | `200 {taskId, task:{…, files:[{mimeType,filename,sizeBytes,dataUrl}], pictures:[…the image subset…]}}` | `404 not_found`, `401`, `503` |
 | `GET /docs` | **Public** — the API reference rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
-| `GET /docs/{name}` | **Public** — `<name>.md` serves raw Markdown, a bare `<name>` serves rendered HTML. Allowlisted to `api` and `agent` | `200 text/markdown` / `200 text/html` | `404` for anything not in the allowlist |
+| `GET /docs/{name}` | **Public** — `<name>.md` serves raw Markdown, a bare `<name>` serves rendered HTML. Allowlisted to `api`, `agent`, `execute` and `worker` | `200 text/markdown` / `200 text/html` | `404` for anything not in the allowlist |
 
 - **Error envelope:** `{error, message, taskId?}` with codes `not_found`, `unauthorized`,
   `invalid_request`, `upgrade_required`, `unavailable`.
@@ -1036,7 +1076,7 @@ JSON API under `/masterbuilder/api` (all JSON):
   `data:<mime>;base64,…` string or a `{dataUrl, filename}` object, each under 16 MB decoded and
   20 MB in total — normalised by `store.normalise_files` (a bad file is a `400`, never a 500) and
   stored in the child attachments table.
-- **Semantics:** claiming is **at-most-once per transition**, and a claim is now a **lease**. A worker
+- **Legacy semantics:** claiming is **at-most-once per transition**, and a claim is a **lease**. A worker
   must heartbeat every `taskHeartbeatIntervalSeconds` (10 min); a running task silent for
   `taskStaleTimeoutSeconds` (30 min) is swept back to `ready` for another agent — see
   [Task heartbeats and stale recovery](#task-heartbeats-and-stale-recovery). A crashed worker
@@ -1103,11 +1143,39 @@ race-tolerantly (`translator/schema.py` is the reference pattern). `claimed_at`/
 by idempotent `ADD COLUMN IF NOT EXISTS` migrations in `ensure_schema`, **each in its own
 transaction** so one failing statement cannot roll back the ones that already applied.
 
+### Managed claims — `masterbuilder_worker_claims`
+
+Lazy, idempotent schema setup adds task columns `managed_request_id` (`String(64)`),
+`worker_state` (`String(20)`), `worker_reason` (`String(1000)`) and `legacy_notification_at`
+(nullable UTC timestamp). Legacy notify reserves this marker atomically, preventing stale reclaim
+or managed acquisition during the send. If the server dies mid-send, expiry leaves the task's
+`worker_state` paused for explicit dashboard recovery after delivery review, not blind resend.
+Ordinary legacy behavior is unchanged. The claim journal is separate from attachments:
+
+| Column | Type / purpose |
+| --- | --- |
+| `request_id` | `String(64)` PK; durable acquisition replay key |
+| `agent_id` | `String(128)`, indexed; stable worker identity |
+| `lease_id` | `String(64)`; generation fence, rotated on explicit resume |
+| `model` | `String(200)`; actual configured routing key |
+| `task_id` | nullable `String(64)`, indexed; null for no-task outcomes |
+| `state` | `String(20)`; waiting acquisition, then claimed/executing/finalizing/paused/done/released |
+| `reason` | nullable `String(1000)`; diagnostic |
+| `notification` | nullable `Text`; JSON receipt including accepted/failed/unavailable/unknown/no_recipient and internal sending |
+| `report` | nullable `Text`; pinned shared notification/completion report |
+| `created_at`, `updated_at` | UTC timestamps; updated timestamp indexed |
+
+Short transactions serialize one active claim per worker and assignment to a task. No transaction
+is held over a long poll, AI execution or email send. Completion clears the journal's report copy
+while preserving the task report. Terminal replay keys remain as small tombstones; deleting their
+request identity would permit an old retry to acquire new work.
+
 ## Task heartbeats and stale recovery
 
-Claiming is a promise to finish, and an agent can die — a crashed session, a killed process, a
-machine that slept. Before this, its task sat in `running` forever: invisible to every other agent,
-never completed, silently lost. A claim is therefore a **lease**, not a permanent handover.
+Managed execution uses generation-fenced heartbeats. Expired claims **pause**, retaining ownership
+until explicit recovery, instead of being automatically retried elsewhere. Legacy mutation paths
+exclude managed rows, including agent-wide heartbeat renewal. The rules below describe **legacy
+claims only**; their timeout remains the same.
 
 | Knob | Value | Source |
 | --- | --- | --- |
@@ -1116,7 +1184,7 @@ never completed, silently lost. A claim is therefore a **lease**, not a permanen
 | Sweep throttle | 60 seconds | `store._STALE_SWEEP_MIN_INTERVAL_SECONDS` |
 
 - **Two ways to prove liveness, either sufficient.** `POST /api/tasks/{taskId}/heartbeat` is
-  explicit; `POST /api/agents/{agentId}/heartbeat` also refreshes every running task stamped with
+  explicit; `POST /api/agents/{agentId}/heartbeat` also refreshes every legacy running task stamped with
   that `agent_id` (`store.heartbeat_agent_tasks`). The second matters because workers already ping
   the agent directory every minute — wiring the two together means an existing worker is never
   reclaimed underneath it, and a new worker only has to remember one call. Going explicitly
@@ -1229,12 +1297,20 @@ creates its tasks and removes them again, so it leaves the queue as it found it.
 | Missing | Result |
 | --- | --- |
 | Database unreachable / unconfigured | `/api` returns `503 unavailable`; the dashboard shows an explanatory empty state; the app still imports and `/`, `/health` stay green. `RUNTIME_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`. |
+| Managed protocol absent / incompatible | Worker refuses legacy fallback and pauses; ordinary dashboard/legacy clients remain usable. |
+| Worker auth/configuration invalid | Visible paused state; no model invocation and no hot retry. Fix configuration and explicitly recover. |
+| Idle network failure or wait capacity reached | Bounded Python reconnect/backoff; zero AI calls; no normal idle deadline. |
+| Adapter failure, missing/invalid result, execution timeout or uncertain launch | Stop child execution, retain evidence and pause across service restarts; no automatic AI retry. |
+| Managed generation lost or renewal uncertain | Stop side effects and reconcile; never continue under the stable agent ID alone. |
+| Managed notification failed/unavailable/no_recipient | Retain definite outcome; a shipped task may complete without a resend or additional AI call. |
+| Managed notification unknown | Retain receipt and pause for operator review; no blind resend or separate email fallback. |
+| Host sleep/shutdown or missing noninteractive launcher | No unattended liveness guarantee; OS service/host capability must be restored explicitly. |
 | Azure Speech unconfigured (`AZURE_SPEECH_KEY`/`_REGION` unset) | `talkToEdit: false` → the "Talk to edit" row is hidden; `POST /speech/token` returns `503`. Typing still works. |
 | No microphone permission yet, or a browser without `enumerateDevices` | Device labels are blank, so no wireless mic can be identified: the AirPods indicator stays hidden and recognition uses the default input. Dictation is unaffected. |
 | LLM unconfigured (`AZURE_OPENAI_LUNA_*` **and** `AZURE_OPENAI_LUNA_BACKUP_*` unset) | `talkToEdit: false` → the control is hidden; `POST /api/format` returns `503`. Typing still works. |
 | Main LLM resource down, backup configured | **No user-visible change.** `llm._respond` fails over to `AZURE_OPENAI_LUNA_BACKUP_*` and logs a warning on every call. `talkToEdit` stays `true`; `aiBackup` reports whether a backup exists at all. |
 | `MASTERBUILDER_API_TOKEN` unset | API is open; `/config.apiAuth = false`. |
-| ACS email unconfigured (`ACS_EMAIL_CONNECTION_STRING`/`ACS_EMAIL_SENDER` unset) | `email: false`; `POST /api/tasks/{id}/notify` returns `503 email_unavailable` and the worker falls back to the machine's `send-email` skill. Everything else is untouched. |
+| ACS email unconfigured (`ACS_EMAIL_CONNECTION_STRING`/`ACS_EMAIL_SENDER` unset) | `email: false`; legacy notification returns `503 email_unavailable`. Managed notification journals `unavailable`; it never silently uses an unjournaled fallback. Other app features are untouched. |
 | Backup email resource unconfigured, or configured without `ACS_EMAIL_BACKUP_SENDER` | `emailBackup: false`. Sends still go out on the primary; there is simply nothing to fail over to. A sender-less resource is dropped by `acs_pool.from_env`, so a half-configured backup is *no* backup rather than a broken one. |
 | Primary ACS email resource down, backup configured | **The mail still arrives**, from the backup's `From` address. `email.degraded` goes true on `/config` and on the board poll, and the dashboard shows a banner naming the resource that is not answering — a failover that nothing reported would leave a dead primary invisible for weeks. The primary is retried automatically 60 s later. |
 | Every ACS email resource down | `POST /api/tasks/{id}/notify` returns `502 email_failed` listing the resources tried. The task still completes and the report is still stored — the dashboard copy is the one that cannot disappear. |
@@ -1402,54 +1478,53 @@ not one.
 
 ## Dispatch — how an agent is given work
 
-**The agent does not poll.** It makes one blocking call that the server holds open until a task
-exists. The full trigger chain is push, end to end, and every link was measured:
+**Python waits; the task AI does not.** An independently supervised process reconnects finite
+HTTP long polls indefinitely while its host is available:
 
 ```
 human files a task ─► store.add_task commits ─► _announce_task() bumps a generation counter
-   and notifies a condition variable ─► the parked agent's HTTP request returns with the task
-   ─► the agent's wait script prints it and exits ─► the CLI notifies the agent ─► work begins
+   and notifies a condition variable ─► managed claim journal commits ─► supervisor persists claim
+   ─► isolated worktree + task files ─► one configured task AI ─► result + process exit
+   ─► journaled notify + complete ─► supervisor returns to wait
 ```
 
-The wait script exits only to hand the claimed task to the worker. After the worker calls
-`POST /api/tasks/{taskId}/complete`, it must immediately launch the wait script again. Queue
-completion and chat/session completion are different operations: ending the worker session after
-the HTTP completion leaves the agent offline and unable to receive the next task.
+The setup AI ends after verifying independent listening; the task AI ends after writing its result.
+Neither must keep a host turn open. Normal empty waits, reconnects, backpressure, heartbeats and
+instruction checks make **zero AI invocations**. This is not an absolute token estimate: initial
+setup, execution and runtime-injected repository context still cost tokens.
 
-Measured dispatch latency from commit to claim: **0–16 ms** (median 15 ms over five samples; 3 ms
-in the end-to-end script test). The safety-net recheck is 30 s, so the signal is ~2000× faster than
-the fallback that protects it.
+`docs/agent.md` is the public small bootstrap; `docs/execute.md` is the one-task contract and
+`docs/worker.md` owns operator configuration. The worker is Python 3 standard-library code,
+invoked directly at `worker/worker.py`, avoiding Flask package initialization and full webapp
+dependency installation. Setup never pulls `main` or overwrites `.env`.
 
-The operating prompt an agent is started with is `docs/agent.md`, published at
-`/masterbuilder/docs/agent.md`. That document is the source of truth for agent *behaviour*; this
-section explains the machinery beneath it. **It is versioned** — every edit must bump
-`**Instructions version: N**` at its top, because a parked agent re-reads the document only when
-that number moves (see [`agent.md` is versioned](#agentmd-is-versioned-and-a-waiting-agent-re-reads-it)).
+### Durability before autonomous execution
 
-### Why polling was replaced rather than fixed
+The acquisition request ID is persisted **before** `/wait`. The server transaction journals its
+outcome, so a lost response cannot strand one task and acquire another on retry. One active claim
+per stable worker ID, an OS-backed local singleton lock and atomic private checkpoints protect
+identity. A distinct `leaseId` fences start, heartbeat, pause, resume, release, notify and complete.
 
-Polling failed in the one way that is hardest to notice: **silently**. The poll loop lived in a
-background process, and when it died there was no error, no missing output and no alarm — the agent
-looked healthy while tasks went unclaimed for hours. Every rule in the previous prompt was scar
-tissue from a different route to that same silence (a 5.1-vs-7 PowerShell parameter, a stale
-deadline file, a dropped registration).
+Handoff intent is durable before spawn. Restart reconciles local state, the server journal and any
+surviving child; uncertain launch or execution pauses instead of rerunning. Expired managed work
+stays paused across the fleet; legacy stale recovery cannot adopt it. Resume/requeue are explicit
+operator decisions after reviewing existing PR/deployment/email effects.
 
-A blocking foreground call cannot fail quietly, because **failing is returning**, and the agent is
-sitting on the result. That property is the whole design.
+For an uncertain launch with no recorded PID or unresolved Windows survivors, local recovery
+requires `--confirm-child-stopped` only after independent verification that all descendants have
+stopped. It never bypasses a known-live POSIX process group and is unnecessary for children the
+supervisor already verified as reaped.
 
-> **That property has a precondition the first version left implicit, and it broke.** "Failing is
-> returning" only holds while the *caller* survives to receive the return. A CLI host is entitled to
-> destroy a backgrounded command when the turn that launched it ends, and when it did, the wait
-> vanished with no exit, no output and no notification — having already claimed a task. So the
-> silence moved from a background poller into the host's shell lifetime, one level down, and looked
-> exactly the same from the queue.
->
-> `agent.md` v2 closes it from the client side with three rules: the wait is **bounded**
-> (`-MaxSeconds`) so it returns into a live turn rather than being reaped; the claim is **written to
-> disk before it is printed**, and recovered on the next re-arm, so a claim cannot die with the
-> process that made it; and every turn **starts by proving** the waiter is alive instead of assuming
-> it. The server side is [`stalled`](#a-stranded-queue-is-a-fact-not-an-inference), which makes the
-> same failure visible from outside even when the agent cannot report it.
+Only a claimed task triggers workspace preparation, attachment hydration and the configured
+argument-array adapter. `shell=True` and task-text command interpolation are forbidden. The adapter
+gets `MB_TASK_FILE`, `MB_PROMPT_FILE`, `MB_RESULT_FILE`; it must exit and leave validated shipping
+evidence (`report`, HTTPS `prUrl`/`deploymentUrl`/`liveUrl`, full 40–64 hexadecimal `mergeCommit`),
+not merely print success. Execution has a watchdog independent of unlimited idle wait.
+Ownership loss stops child side effects; transport uncertainty is not permission to continue.
+
+The supervisor finalizes with the same report for queue/email and a separate notification receipt.
+Unknown mail outcomes pause for review rather than blind resend. Accepted is not delivered, and no
+exactly-once guarantee is made for arbitrary external side effects.
 
 ### The pieces
 
@@ -1468,13 +1543,15 @@ rest of the site down with it.
 
 ### An empty answer must explain itself
 
-`/wait` always returns `200` with a body — there is no status code an agent can mistake for "nothing
-to do". `reason` distinguishes `claimed` / `timeout` / `busy` / `no-wait`, and `ready` vs
+Legacy `/api/agents/{id}/wait` returns `200` with a body. Its `reason` distinguishes
+`claimed` / `timeout` / `busy` / `no-wait`, and `ready` vs
 `claimable` separates *"the queue is empty"* from *"the queue is full of work you are not eligible
 for"*. Those demand opposite responses and used to be the same `204`.
 
 When `ready > claimable` the response carries an explicit `warning` naming the mismatch and the
-models actually queued. That condition is always a model mismatch, and it is the one that let a full
+models actually queued. Managed `/api/workers/{id}/wait` instead uses
+`claimed` / `recovered` / `timeout` / `busy` and includes the durable claim.
+That condition is always a model mismatch, and it is the one that let a full
 queue sit untouched while an agent reported no work. The warning also reports how long the oldest
 ready task has waited, and names any `unservedModels` (below).
 
@@ -1519,11 +1596,9 @@ Four decisions make it usable rather than noisy:
 
 - **Grouped by model, never by `agent_id`.** Every run registers a fresh id, so per-id tracking
   would report every past run as a corpse. The model is the thing that is supposed to stay served.
-- **Three hours, because a healthy idle gap is about ten minutes.** A scheduled worker exits after
-  a ~50-minute *idle* park budget and the scheduler restarts it within the hour. Completing a task
-  resets that idle budget, so task execution time never creates a deliberate listening gap. The
-  threshold has to clear the normal scheduled handoff comfortably or the alarm is worthless; it
-  still catches a stopped schedule on its third missed tick.
+- **Three hours is the historical fleet alarm threshold**, not a managed worker's idle budget.
+  Managed workers have no deliberate listening gap. Inspect their current state and last queue
+  contact rather than waiting for this coarse legacy fleet alarm.
 - **Seven-day retention.** Without an upper bound every model ever trialled is reported dead
   forever, and an alarm that lists permanent history gets muted.
 - **No `agent_id` in the payload.** Ids embed the worker's machine name and this rides the
@@ -1556,8 +1631,9 @@ It is surfaced in four places, deliberately:
 > in a table are exactly what a *healthy* queue looks like, so a claimable task aged for over an hour
 > and the only reason anyone noticed was a human re-reading the dashboard. Worse, the dead waiter had
 > already **claimed** a task, so the work left the ready queue entirely and burned the full 30-minute
-> stale timeout before being requeued. `agent.md` §0.1 is the client half of this fix; `stalled` is
-> the half that makes it visible from outside.
+> stale timeout before being requeued. Managed request journaling and OS supervision address that
+> client failure; `stalled` remains the external ready-queue signal. Paused work needs its own state
+> display because it is absent from the ready queue.
 
 ### Model names are matched normalised
 
@@ -1581,8 +1657,8 @@ being a call the agent was not making — so one late ping meant permanent invis
 agent kept running. A heartbeat that carries its own identity cannot get stuck. A heartbeat
 *without* identity still `404`s, because there is nothing to rebuild the registration from.
 
-One agent ping also refreshes every running task that agent holds (`heartbeat_agent_tasks`), so a
-worker only has to remember one call.
+One legacy agent ping also refreshes its legacy running tasks (`heartbeat_agent_tasks`).
+Managed tasks require their own fenced heartbeat.
 
 ### Handing the prompt to a new session
 
@@ -1590,103 +1666,72 @@ Point the session at `https://appbunker.org/masterbuilder/docs/agent.md` and let
 document. N sessions can run concurrently and safely: the claim is an atomic status transition, so
 no two workers ever get the same task.
 
-### What actually starts a worker — the schedule, and the two modes
+### What starts and keeps the worker alive
 
-The push channel above is only half of dispatch. It answers "how does a parked agent learn about a
-task in 0–16 ms", and says nothing about **what makes an agent be parked in the first place.** For a
-long time nothing did: the five agent workflows in the Copilot app were all `interval: "manual"`, so
-the queue was only listening while a human had recently clicked one.
+The operator's OS service owns the Python supervisor: launchd on macOS, systemd on Linux, or a
+persistent Task Scheduler task on Windows. Foreground `run` is development mode; a shell command
+attached to an AI host is not independent supervision. Resolve the installed Python and adapter
+executables and provide authenticated service-account access.
 
-That gap had the shape this whole subsystem keeps rediscovering — it was **invisible**. A manually
-started worker does excellent work, re-arms until its turn budget runs out, and then the session
-ends, because no CLI turn lasts forever. `agent.md` v2 told it to wait "indefinitely" and to stop
-only when a human stopped it, which is an instruction the host cannot honour. The queue went deaf at
-a moment nobody chose and nothing recorded.
+`run`, `status`, `stop`, `resume` and `requeue` all take `--config <path>`; see `docs/worker.md`.
+Readiness requires registration plus a real queue wait/contact, not merely a PID. Runtime state is
+`starting`, `waiting`, `preparing`, `executing`, `finalizing`, `paused` or `stopping`, with queue contact,
+claim, child PID and diagnostic evidence. A persisted pause survives OS restart.
+`status.ready` requires recent successful waiting in the current process. Task instructions are
+fetched only after claiming and pinned by version/SHA-256. Windows suspended launch plus a
+kill-on-close Job Object contains adapter descendants; that path needs target-OS validation.
 
-**Dispatch is therefore owned by the app's workflow scheduler**, and `agent.md` v3 was given the
-vocabulary to cooperate with it:
+`status.executionHeartbeatSeconds` is the minimum of configured `heartbeatSeconds`, half the
+server's `agentHeartbeatTimeoutSeconds` and half `taskHeartbeatIntervalSeconds` (20 seconds with
+the 20/120/600 defaults), keeping both execution and directory liveness fresh.
 
-| Mode | Who owns liveness | Stops when |
-| ---- | ----------------- | ---------- |
-| `interactive` (default) | A human | They say so — unchanged v2 behaviour |
-| `scheduled-worker` | The app's workflow scheduler | A full idle park budget (~50 min) is spent |
+Git preparation happens only after a claim. By default `gitRef=origin/main`, `gitRemote=origin`
+and `gitPinned=false`: fetch into a task-specific ref, resolve a commit, create the isolated
+worktree, then remove only that temporary ref. Never advance or reset the operator's checkout.
+Explicit `gitPinned=true` requires a full locally available commit ID and disables fetching.
+`gitTimeoutSeconds` defaults to 120 per command; preparation renews the lease, honors stop and
+cleans up its process tree. HTTP response bodies are bounded at 64 MiB to accommodate the
+20 MiB attachment allowance duplicated as base64 in `files` and legacy `pictures`.
 
-The mode is named in the **workflow prompt**, one line, never restated — so `agent.md` stays the one
-source of truth and there is no second copy to drift. A run whose prompt names no mode is
-`interactive`, so every existing hand-launched session behaves exactly as before.
+An operator-configured adapter must launch one authenticated noninteractive AI invocation and
+write the result contract. Shell access alone does not imply a way to resume a terminated chat.
+A host-only chat without a launcher or wake API is unsupported for unattended operation.
 
-The scheduling shape matters as much as the schedule:
+There is no normal idle deadline and no scheduled AI replacement. `busy`, timeout and transient
+network failures reconnect with bounded backoff/jitter in Python, not by waking a model.
+Machine sleep, shutdown, logout policy and unavailable credentials still limit liveness. The
+off-machine watchdog and existing board/health surfaces complement, not replace, OS supervision.
 
-- **Each agent parks across most of its interval**, so dispatch stays 0–16 ms *while parked* — the
-  schedule does not become the latency. It only bounds the gap between one session exiting and the
-  next starting.
-- **A completed task resets the idle budget.** The worker immediately starts a fresh roughly
-  50-minute listening window, regardless of how long implementation, review and deployment took.
-  Work time is not park time, and a seconds-long empty-queue probe is not a listening handoff. If
-  the current host turn cannot sustain that window, it starts and verifies a replacement
-  scheduled-worker session before exiting rather than waiting for the next hourly tick.
-- **The five workflows are staggered around the hour**, one per model, so their parked windows
-  overlap and every `readyModel` has a live agent. That is also what keeps `unservedModels` empty,
-  which is what keeps the stall banner honest.
-- **Cost scales with runs per day, not time parked.** A parked agent is making 170-second HTTP long
-  polls that return small JSON; the real per-run cost is session startup. Frequent short polls are
-  therefore the expensive shape *and* the worse one — which is a pleasant case of the cheap design
-  and the correct design being the same.
-- **`busy` is the release valve.** With `maxWaiters` at 6 and five staggered workers, an extra run
-  landing while the queue is well served is told `busy`, and a scheduled worker exits on it rather
-  than retrying. Backpressure plus a scheduler self-balances; backpressure plus a retry loop is just
-  a poller wearing a hat.
+### Migration and recovery
 
-**An exit is not an outage — that distinction is the whole design.** A scheduled worker that exits
-at its budget is healthy, because something visible restarts it and a missed restart appears in the
-scheduler's run history. A worker that exits with nothing behind it is offline. The difference is
-never how the session ended; it is whether anything durable notices. `.github/workflows/masterbuilder-watchdog.yml`
-is what notices when the *scheduler itself* is gone, and it runs off this machine for that reason.
+Ship managed-server protocol support first. Configure and test one real adapter, then verify the
+independent service is listening before retiring its corresponding old AI automation. Let held
+legacy work finish; **`ready = 0` never proves a worker is idle**. No documentation update installs
+a service or changes a live automation by itself.
 
-### The scheduler skips a workflow whose previous run is still active
+Keep the legacy bounded waiter/scheduler until replacement listening is confirmed; seeing version
+15 is not a fleet shutdown signal. Legacy waiting still incurs host/model costs. This implementation
+is generic: no `copilot`/`claude`/`codex` launcher was on the setup PATH and no operator-selected
+launcher/service was available. Actual service installation, deployment and a real-adapter pilot
+remain deferred to the operator, not implicitly completed by the code or documentation.
 
-Measured while wiring this up, and load-bearing enough to state on its own: **a workflow does not
-start a new run while its last one is still `running`.** That is good behaviour — it is what stops
-runs piling up behind a task that takes two hours — but it has a consequence that inverts the
-intuition about a long-lived worker:
-
-> A scheduled worker that never exits does not merely occupy a slot. It **permanently disables its
-> own trigger**, because the trigger is the thing that would have replaced it.
-
-This was not hypothetical. When the schedules were first applied, four of the five workflows were
-held shut by hours-old manual sessions still parked under the v2 "wait indefinitely" contract — the
-`:20` slot came and went with no run, while `nextRunAt` sat unchanged in the past. Only `Agent1`,
-whose previous run had completed, fired (`trigger: "schedule"`, a fresh worktree session, 0 ms after
-its slot). The other four had to be told to wind down before their schedules could take effect.
-
-So the idle park budget in `agent.md` §0.2 is a **hard requirement, not tidiness**, and v14 makes
-both edges explicit: a worker cannot park forever and suppress its own schedule, but it also cannot
-count task execution as listening and exit immediately after completion. It is also why the mode
-had to reach every workflow prompt in the same pass: one agent left on the old contract is one
-workflow permanently dark, and — because a parked worker still heartbeats and still looks perfectly
-healthy on the dashboard — dark in the quietest way this system has.
-
-> **`ready = 0` does not mean a worker is idle**, and confusing the two nearly cost a task during
-> this very migration. A claimed task **leaves the ready queue** the moment it is claimed, so a
-> worker three hours into shipping something sits behind a queue reading `ready: 0, claimable: 0`.
-> Winding workers down on that signal would have told an agent mid-PR to stop. The signal for "is
-> this worker busy" is its **held claim** — its `mb-claim.*.json`, or the task's `running` status —
-> never the ready count. Any instruction to a worker must therefore carry the same escape hatch the
-> budget does: *finish what you are holding first*. One of the four agents asked to stand down was
-> in exactly that state and correctly refused.
-
-> **Why not a local watchdog daemon holding the long poll?** It was considered and rejected on a
-> detail worth recording: **there is no blocking call that detects work without claiming it.**
-> `GET /queue` is instant and read-only; `POST /wait` blocks *and claims*. So a daemon must either
-> poll on a timer (the design §0 of `agent.md` exists to delete), or hold a claim it has not yet
-> handed to a worker (§0.1's exact failure, rebuilt on purpose), or motivate a new blocking
-> read-only endpoint. It would also have to spawn `copilot.exe`, whose path carries a version number
-> that churns, and its own death would be invisible — which is the property the app scheduler gives
-> away for free by being a UI surface. If sub-minute dispatch is ever genuinely needed, the clean
-> version is `GET /queue?waitSeconds=N` beside `wait_for_task`, and it is additive.
+The former objection to a daemon was an unjournaled claim handoff plus invisible process death.
+The managed journal, generation fencing, persistent pause and an OS service address those specific
+risks without a new cloud dispatcher or changes to the one-worker/one-instance platform invariant.
+They do not make arbitrary external effects exactly once. Operator review remains necessary before
+resume/requeue, especially after uncertain launch, merge, deployment or email.
 
 ## Verification
 
+- Managed worker checks are local and require no model calls:
+  `python webapp/masterbuilder/tools/check_worker_runtime.py` exercises a fake HTTP queue and
+  adapter; `check_worker_protocol.py` exercises the Flask protocol in an isolated SQLite database;
+  `check_worker_integration.py` runs the actual supervisor against that protocol with disposable
+  Git worktrees and a fake adapter. The integration covers two task cycles, idle periods, failure,
+  restart, explicit recovery, and fetching a newly merged source revision without changing the
+  operator's checkout. These fixtures never contact production or send email.
+- `python webapp/masterbuilder/tools/check_agent_doc_version.py` enforces the 4,000-byte /
+  600-word bootstrap ceiling and versioning of both bootstrap and execution instructions.
 - `import app` resolves the WSGI callable; all MasterBuilder routes register; `/health` reports the
   app.
 - `/masterbuilder/` and `/masterbuilder/config` return `200` at `http://127.0.0.1:9001` (IPv4).
@@ -1752,10 +1797,11 @@ healthy on the dashboard — dark in the quietest way this system has.
 - **No task editing or bulk import** from the dashboard — bulk actions can requeue, mark selected
   tasks done, or permanently remove them. Create tasks one at a time, or POST from a script.
   Removed tasks cannot be recovered.
-- **A reclaimed task restarts from scratch.** There is no partial-progress record, so whatever the
+- **A reclaimed legacy task restarts from scratch.** There is no partial-progress record, so whatever the
   dead agent had done is redone by whoever picks it up. Nothing prevents a task from ping-ponging
   forever either — `stale_count` makes that visible on the dashboard but no policy acts on it (e.g.
-  parking a task after N reclaims).
+  parking a task after N reclaims). Managed claims instead pause and retain task artifacts before
+  any operator-authorized attempt.
 - **The sweep is traffic-driven.** With no scheduler in the process it only runs when someone touches
   the queue, so on a completely idle queue an abandoned task is requeued the moment the next agent
   polls rather than exactly at the 30-minute mark. That is harmless (the only consumer is an agent
@@ -1768,17 +1814,15 @@ healthy on the dashboard — dark in the quietest way this system has.
   the states worth alerting on — the machine asleep, the app closed, the scheduler switched off —
   are exactly the ones where nothing local is left to raise a hand. Still no auto-requeue: the
   watchdog reports, a human decides.
-- **A claim is still recoverable only by the agent that made it.** `mb-claim.json` lives on the
-  worker's disk, so a claim is lost for good if that machine is gone — the 30-minute stale timeout
-  remains the only backstop for that case. Shortening it on the evidence of a dead *agent*
-  registration was considered and rejected: an agent legitimately mid-build heartbeats every 10
-  minutes, so a 2-minute agent-liveness window would reclaim live work.
+- **Managed recovery still needs operator judgment.** The server journal survives host loss,
+  but unpushed work or local logs may not. Inspect actual PR/deployment/email state before explicit
+  resume/requeue. Legacy `mb-claim.json` lacks that server-side recovery journal.
 - **AirPods detection is by device label**, because a browser exposes no "this input is Bluetooth"
   flag. A headset whose OS label matches none of the known words (a renamed device, an unusual
   locale) is treated as an ordinary mic — it still works, it just is not badged or preferred. A
   *wired* headset is likewise indistinguishable from the built-in mic.
 - **`payload` is opaque.** MasterBuilder does not validate or interpret it beyond "must be a JSON
-  object"; the meaning is entirely between the task author and `docs/agent.md`.
+  object"; task meaning is interpreted under `docs/execute.md`.
 - **`masterbuilder.css` still carries the pre-table card styles** — `.mb-list`, `.mb-item`,
   `.mb-item-main`, `.mb-item-title`, `.mb-item-meta`, `.mb-item-payload`, `.mb-item-owner` and
   `.mb-prio`. Neither the JS nor the template creates those elements, so the rules are dead; they
@@ -1801,7 +1845,7 @@ the configured bearer token and is an upsert, so a restart with the same id refr
 
 Registration starts the heartbeat clock. Agents should call
 `POST /masterbuilder/api/agents/{agentId}/heartbeat` at least once per minute. **That same ping keeps
-the agent's running tasks alive** (see
+the agent's legacy running tasks alive** (see
 [Task heartbeats and stale recovery](#task-heartbeats-and-stale-recovery)), which is why an agent
 should claim with its `agentId`. The directory drops an agent from the listing after 30 minutes of
 silence (`AGENT_DISPLAY_WINDOW_SECONDS`) so it stays short and current rather than accumulating every

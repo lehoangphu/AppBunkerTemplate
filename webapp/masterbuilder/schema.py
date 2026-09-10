@@ -84,6 +84,28 @@ tasks = Table(
     # until now was the only place this text existed. Nullable because it is reported, not derived:
     # a worker that completes without one, or a task finished before this column existed, has none.
     Column("report", Text, nullable=True),
+    Column("managed_request_id", String(64), nullable=True, index=True),
+    Column("worker_state", String(20), nullable=True),
+    Column("worker_reason", String(1000), nullable=True),
+    Column("legacy_notification_at", DateTime(timezone=True), nullable=True),
+)
+
+# A request ID is a durable replay key, not a new claim on every HTTP retry.
+# Terminal rows remain as small tombstones so an old request can never acquire new work.
+worker_claims = Table(
+    f"{TABLE_PREFIX}worker_claims",
+    metadata,
+    Column("request_id", String(64), primary_key=True),
+    Column("agent_id", String(128), nullable=False, index=True),
+    Column("lease_id", String(64), nullable=False),
+    Column("model", String(200), nullable=False),
+    Column("task_id", String(64), nullable=True, index=True),
+    Column("state", String(20), nullable=False),
+    Column("reason", String(1000), nullable=True),
+    Column("notification", Text, nullable=True),
+    Column("report", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, index=True),
 )
 
 # Files attached to a task. A task can carry any number of attachments alongside its text
@@ -179,6 +201,10 @@ _MIGRATIONS = (
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS agent_id VARCHAR(128)',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS stale_count INTEGER NOT NULL DEFAULT 0',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS report TEXT',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS managed_request_id VARCHAR(64)',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS worker_state VARCHAR(20)',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS worker_reason VARCHAR(1000)',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS legacy_notification_at TIMESTAMPTZ',
     f'ALTER TABLE {users.name} ADD COLUMN IF NOT EXISTS google_sub VARCHAR(255)',
     f'ALTER TABLE {users.name} ADD COLUMN IF NOT EXISTS name VARCHAR(200)',
     f'ALTER TABLE {users.name} ADD COLUMN IF NOT EXISTS role VARCHAR(16) NOT NULL DEFAULT \'demo\'',
@@ -231,6 +257,13 @@ def ensure_schema() -> None:
                     conn.execute(text(statement))
             except SQLAlchemyError:
                 pass
+        required_worker_columns = {
+            "managed_request_id", "worker_state", "worker_reason", "legacy_notification_at",
+        }
+        if not required_worker_columns.issubset({
+            column["name"] for column in inspect(engine).get_columns(tasks.name)
+        }):
+            raise RuntimeError("MasterBuilder worker schema migration is incomplete.")
         _backfill_users(engine)
         _ready = True
 

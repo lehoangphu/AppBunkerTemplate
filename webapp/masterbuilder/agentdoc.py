@@ -1,10 +1,9 @@
 """The version stamped inside ``docs/agent.md``, and how it is read.
 
-An agent fetches ``agent.md`` once at the start of a run and then spends hours parked on ``/wait``.
-Without a version there is no way for it to learn that its own operating instructions changed — the
-only remedy was restarting every agent by hand, which is exactly the kind of silent staleness the
-rest of this app is built to avoid. So the document carries a monotonically increasing integer, the
-server publishes it, and a waiting agent re-reads the document when the number moves.
+``agent.md`` is the small bootstrap; ``execute.md`` is loaded only for claimed work.
+The persistent worker observes the published version without invoking an AI and
+pins execution instructions per task. The documentation guard requires a version
+bump when either contract changes. Legacy waiters also receive this version.
 
 The version is parsed out of the document itself rather than kept in code, because two copies of a
 number drift: the doc is the thing being versioned, so it is also the source of truth. The parse is
