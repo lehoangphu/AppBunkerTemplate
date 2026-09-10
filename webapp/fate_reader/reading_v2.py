@@ -601,8 +601,74 @@ def _card(card_id: str, number: str, title: str, eyebrow: str, *, headline_sourc
 # --- Khối 0 ------------------------------------------------------------------------------------------
 
 
+_CONFIGURATION_STARS = (
+    ("Tử Vi", "Tử"),
+    ("Thiên Phủ", "Phủ"),
+    ("Vũ Khúc", "Vũ"),
+    ("Thiên Tướng", "Tướng"),
+    ("Liêm Trinh", "Liêm"),
+)
+
+
+def _configuration_analysis(chart: dict) -> dict:
+    """Return a fact-only opening check for the requested five-star formulation.
+
+    The source-locked ruleset currently authorizes the four-star structural family, not a
+    qualified five-star named configuration.  Keep this separate from interpretation so the
+    opening can show the requested inspection without manufacturing a strength or disruption
+    verdict.
+    """
+    placements = []
+    by_star = {}
+    for palace in chart.get("palaces") or ():
+        for star in palace.get("stars") or ():
+            name = str(star.get("name") or "").strip()
+            for canonical, short in _CONFIGURATION_STARS:
+                if name == canonical or name.startswith(canonical + " "):
+                    placement = {
+                        "star": canonical,
+                        "short": short,
+                        "palace": palace.get("name", ""),
+                        "branch": palace.get("branchName", ""),
+                        "kind": star.get("kind", ""),
+                    }
+                    placements.append(placement)
+                    by_star.setdefault(canonical, placement)
+                    break
+
+    ordered = []
+    for canonical, short in _CONFIGURATION_STARS:
+        placement = by_star.get(canonical)
+        ordered.append(placement or {
+            "star": canonical,
+            "short": short,
+            "palace": "Chưa ghi nhận trong dữ liệu lá số",
+            "branch": "",
+            "kind": "",
+        })
+
+    present = [item for item in ordered if item["palace"] != "Chưa ghi nhận trong dữ liệu lá số"]
+    location_text = "; ".join(
+        f'{item["star"]}: {item["palace"]}' + (f' ({item["branch"]})' if item["branch"] else "")
+        for item in ordered
+    )
+    return {
+        "number": "0.2a",
+        "title": "Phân tích bộ sao Tử Phủ Vũ Tướng Liêm",
+        "summary": "Đọc theo từng bước từ dữ kiện vị trí; không suy ra phẩm chất từ tên bộ sao.",
+        "steps": [
+            {"label": "Bước 1 — Nhận diện bộ sao", "value": "Tử Vi, Thiên Phủ, Vũ Khúc, Thiên Tướng và Liêm Trinh."},
+            {"label": "Bước 2 — Đối chiếu vị trí", "value": location_text or "Chưa có dữ liệu vị trí để đối chiếu."},
+            {"label": "Bước 3 — Kiểm tra quy tắc nguồn", "value": "Các vị trí trên được giữ như dữ kiện cấu trúc; chưa có quy tắc nguồn được phê duyệt cho việc xếp loại riêng tổ hợp năm sao này."},
+            {"label": "Kết luận", "value": f"Đã ghi nhận {len(present)}/{len(_CONFIGURATION_STARS)} sao trong dữ liệu lá số. Chưa xếp loại tổ hợp từ dữ kiện hiện có."},
+        ],
+        "placements": ordered,
+        "qualified": False,
+    }
+
+
 def _khoi_0(chart: dict, reading: ur.UserReading) -> dict:
-    """0.1 birth data and confidence, 0.2 the chart's own structure, 0.3 the twelve palaces.
+    """0.1 birth data, 0.2a configuration facts, 0.2 structure, 0.3 the twelve palaces.
 
     Compact by instruction: this block is *information*, and every sentence of interpretation that
     tried to live here belongs to Part 1 or Part 2.
@@ -647,6 +713,7 @@ def _khoi_0(chart: dict, reading: ur.UserReading) -> dict:
             "viewingYearLabel": identity.get("viewingYearLabel", ""),
             "confidenceNote": (CONFIDENCE_WITH_HOUR if hour_line else CONFIDENCE_WITHOUT_HOUR),
         },
+        "configuration": _configuration_analysis(chart),
         "structure": {
             "number": "0.2",
             "title": "Mệnh, Thân, Cục, âm dương thuận nghịch",
