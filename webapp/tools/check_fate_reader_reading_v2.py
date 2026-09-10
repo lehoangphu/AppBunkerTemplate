@@ -276,20 +276,8 @@ def main() -> int:
     check(12, "Khối 0 carries 0.1 / 0.2 / 0.3",
           (khoi0["birth"]["number"], khoi0["structure"]["number"], khoi0["chart"]["number"])
           == ("0.1", "0.2", "0.3"))
-    configuration = khoi0.get("configuration") or {}
-    check(14, "Khối 0 opens with the fact-only configuration analysis",
-          configuration.get("number") == "0.2a"
-          and len(configuration.get("steps") or []) == 4
-          and configuration.get("qualified") is False)
-    check(15, "configuration analysis lists all five requested stars",
-          [item.get("star") for item in configuration.get("placements") or []]
-          == ["Tử Vi", "Thiên Phủ", "Vũ Khúc", "Thiên Tướng", "Liêm Trinh"])
-    config_text = " ".join(
-        str(value) for step in configuration.get("steps") or []
-        for value in (step.get("label", ""), step.get("value", ""))
-    ).lower()
-    check(16, "configuration analysis withholds unsupported qualification language",
-          not any(term in config_text for term in ("đắc", "phá cách", "mạnh", "yếu", "giàu", "quý")))
+    check(14, "Khối 0 keeps configuration analysis out of the opening facts",
+          "configuration" not in khoi0)
     check(13, "Khối 0 renders all twelve palaces", len(khoi0["chart"]["palaces"]) == 12,
           str(len(khoi0["chart"]["palaces"])))
     # 0.1 shows **both** calendars. A reader knows their birthday by the Gregorian date and the chart
@@ -324,6 +312,21 @@ def main() -> int:
     part1_numbers = [card["number"] for card in parts["phan-1"]["cards"]]
     check(15, "Phần 1 is exactly 1.1–1.6",
           part1_numbers == ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6"], ", ".join(part1_numbers))
+    patterns_node = reading.nodes.get("overview:patterns") or {}
+    configuration = patterns_node.get("configuration") or {}
+    check(16, "1.4 carries the separate 1.4.1 configuration analysis",
+          configuration.get("number") == "1.4.1"
+          and len(configuration.get("steps") or []) == 4
+          and configuration.get("qualified") is False)
+    check(17, "configuration analysis lists all five requested stars",
+          [item.get("star") for item in configuration.get("placements") or []]
+          == ["Tử Vi", "Thiên Phủ", "Vũ Khúc", "Thiên Tướng", "Liêm Trinh"])
+    config_text = " ".join(
+        str(value) for step in configuration.get("steps") or []
+        for value in (step.get("label", ""), step.get("value", ""))
+    ).lower()
+    check(18, "configuration analysis withholds unsupported qualification language",
+          not any(term in config_text for term in ("đắc", "phá cách", "mạnh", "yếu", "giàu", "quý")))
     axis_numbers = [card["number"] for card in parts["phan-2"]["cards"]]
     check(16, "Phần 2 is exactly five life axes 2.1–2.5",
           axis_numbers == ["2.1", "2.2", "2.3", "2.4", "2.5"], ", ".join(axis_numbers))

@@ -692,6 +692,12 @@ def _node_rows(node: dict, open_state: _Open) -> list[str]:
             rows.append(SUBHEADING + _text(node.get(title_key)))
             rows.extend(_rows(node.get(body_key), ""))
     rows.extend(_deep_rows(node.get("body"), gioi_han=False))
+    configuration = node.get("configuration") or {}
+    if configuration.get("steps"):
+        rows.append(SUBHEADING + _numbered(configuration.get("number"), configuration.get("title")))
+        if _text(configuration.get("summary")):
+            rows.append(PARAGRAPH + _text(configuration.get("summary")))
+        rows.extend(_labelled(configuration.get("steps")))
     if _text(node.get("architectureContext")):
         rows.append(SUBHEADING + _text(node.get("architectureContextTitle")))
         rows.append(PARAGRAPH + _text(node.get("architectureContext")))

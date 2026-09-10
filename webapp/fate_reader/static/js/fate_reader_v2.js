@@ -1401,6 +1401,21 @@
     return wrap;
   }
 
+  function renderConfiguration(configuration) {
+    if (!configuration || !(configuration.steps || []).length) return null;
+    const block = el("section", "frv2-block");
+    block.appendChild(el("h4", "frv2-deep-title",
+      `${configuration.number} ${configuration.title}`));
+    if (configuration.summary) block.appendChild(el("p", "frv2-note", configuration.summary));
+    const steps = el("dl", "frv2-facts");
+    configuration.steps.forEach((step) => {
+      steps.appendChild(el("dt", null, step.label));
+      steps.appendChild(el("dd", null, step.value));
+    });
+    block.appendChild(steps);
+    return block;
+  }
+
   /**
    * "Làm mới" — rebuild this section's reading, ignoring every cache between here and the engine.
    *
@@ -1461,6 +1476,8 @@
     }
 
     host.appendChild(renderDeepBody(payload.body));
+    const configuration = renderConfiguration(payload.configuration);
+    if (configuration) host.appendChild(configuration);
 
     // §2.x's one line of architecture context — where this axis's palaces sit in the frame 1.4
     // described. The server has built this since the architecture read model existed and nothing
