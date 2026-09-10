@@ -1074,20 +1074,6 @@
     if (birth.confidenceNote) b.appendChild(el("p", "frv2-note", birth.confidenceNote));
     host.appendChild(b);
 
-    const configuration = khoi0.configuration || {};
-    if (configuration.steps && configuration.steps.length) {
-      const a = el("section", "frv2-block");
-      a.appendChild(el("h3", "frv2-sub", `${configuration.number} ${configuration.title}`));
-      if (configuration.summary) a.appendChild(el("p", "frv2-note", configuration.summary));
-      const steps = el("dl", "frv2-facts");
-      configuration.steps.forEach((step) => {
-        steps.appendChild(el("dt", null, step.label));
-        steps.appendChild(el("dd", null, step.value));
-      });
-      a.appendChild(steps);
-      host.appendChild(a);
-    }
-
     const structure = khoi0.structure || {};
     const s = el("section", "frv2-block");
     s.appendChild(el("h3", "frv2-sub", `${structure.number} ${structure.title}`));
@@ -1401,6 +1387,21 @@
     return wrap;
   }
 
+  function renderConfiguration(configuration) {
+    if (!configuration || !(configuration.steps || []).length) return null;
+    const block = el("section", "frv2-block");
+    block.appendChild(el("h4", "frv2-deep-title",
+      `${configuration.number} ${configuration.title}`));
+    if (configuration.summary) block.appendChild(el("p", "frv2-note", configuration.summary));
+    const steps = el("dl", "frv2-facts");
+    configuration.steps.forEach((step) => {
+      steps.appendChild(el("dt", null, step.label));
+      steps.appendChild(el("dd", null, step.value));
+    });
+    block.appendChild(steps);
+    return block;
+  }
+
   /**
    * "Làm mới" — rebuild this section's reading, ignoring every cache between here and the engine.
    *
@@ -1461,6 +1462,8 @@
     }
 
     host.appendChild(renderDeepBody(payload.body));
+    const configuration = renderConfiguration(payload.configuration);
+    if (configuration) host.appendChild(configuration);
 
     // §2.x's one line of architecture context — where this axis's palaces sit in the frame 1.4
     // described. The server has built this since the architecture read model existed and nothing

@@ -611,12 +611,11 @@ _CONFIGURATION_STARS = (
 
 
 def _configuration_analysis(chart: dict) -> dict:
-    """Return a fact-only opening check for the requested five-star formulation.
+    """Return a fact-only 1.4.1 check for the requested five-star formulation.
 
     The source-locked ruleset currently authorizes the four-star structural family, not a
-    qualified five-star named configuration.  Keep this separate from interpretation so the
-    opening can show the requested inspection without manufacturing a strength or disruption
-    verdict.
+    qualified five-star named configuration.  Keep this separate from interpretation so section
+    1.4 can show the requested inspection without manufacturing a strength or disruption verdict.
     """
     placements = []
     by_star = {}
@@ -653,8 +652,8 @@ def _configuration_analysis(chart: dict) -> dict:
         for item in ordered
     )
     return {
-        "number": "0.2a",
-        "title": "Phân tích bộ sao Tử Phủ Vũ Tướng Liêm",
+        "number": "1.4.1",
+        "title": "Nhận diện cách cục đặc biệt: Tử Phủ Vũ Tướng Liêm",
         "summary": "Đọc theo từng bước từ dữ kiện vị trí; không suy ra phẩm chất từ tên bộ sao.",
         "steps": [
             {"label": "Bước 1 — Nhận diện bộ sao", "value": "Tử Vi, Thiên Phủ, Vũ Khúc, Thiên Tướng và Liêm Trinh."},
@@ -668,7 +667,7 @@ def _configuration_analysis(chart: dict) -> dict:
 
 
 def _khoi_0(chart: dict, reading: ur.UserReading) -> dict:
-    """0.1 birth data, 0.2a configuration facts, 0.2 structure, 0.3 the twelve palaces.
+    """0.1 birth data, 0.2 structure, 0.3 the twelve palaces.
 
     Compact by instruction: this block is *information*, and every sentence of interpretation that
     tried to live here belongs to Part 1 or Part 2.
@@ -713,7 +712,6 @@ def _khoi_0(chart: dict, reading: ur.UserReading) -> dict:
             "viewingYearLabel": identity.get("viewingYearLabel", ""),
             "confidenceNote": (CONFIDENCE_WITH_HOUR if hour_line else CONFIDENCE_WITHOUT_HOUR),
         },
-        "configuration": _configuration_analysis(chart),
         "structure": {
             "number": "0.2",
             "title": "Mệnh, Thân, Cục, âm dương thuận nghịch",
@@ -1010,6 +1008,7 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int,
             # still has every one of the sentences 1.4 used to open with.
             "extra": {"evidenceTitle": ur.ARCHITECTURE_EVIDENCE_TITLE,
                       "architecture": pattern_evidence},
+            "configuration": _configuration_analysis(chart),
         },
         "rhythm": {
             "headline": rhythm[:1],
@@ -1072,6 +1071,8 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int,
             "body": cards_mod.deep(**spec["deep"]),
             **_deep_block(record),
             **(spec.get("extra") or {}),
+            **({"configuration": spec["configuration"]}
+               if spec.get("configuration") else {}),
         }
     return cards, nodes
 

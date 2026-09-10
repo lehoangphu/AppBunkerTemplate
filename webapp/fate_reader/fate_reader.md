@@ -8604,7 +8604,7 @@ The same discipline as V1: walk what the renderer paints, in the order it paints
 
 | Band | From | Notes |
 | ---- | ---- | ----- |
-| **Thông tin lá số** | `khoi0` | 0.1 birth facts + confidence, 0.2a fact-only Tử Phủ Vũ Tướng Liêm configuration analysis, 0.2 structure rows, 0.3 the twelve palaces |
+| **Thông tin lá số** | `khoi0` | 0.1 birth facts + confidence, 0.2 structure rows, 0.3 the twelve palaces |
 | **1 Tổng quan** … **3 Đại vận và thời điểm** | `parts[]` | timeline first where present, then the cards, then any đại vận opened off the timeline, then the Lưu nguyệt placeholder |
 | **Khám phá Bát Tự** | `baziExplore` | the §9A directory's row labels, plus any dive opened from it |
 | **Phương pháp & nguồn** | `method` | with the ruleset stamp under **Bộ quy tắc đã dùng**, as V1 |
@@ -9676,16 +9676,18 @@ contain the same astrology, arranged differently and delivered differently.
 The only thing V2 owns that V1 does not is **which factors are read together**, and that is data:
 `product_synthesis.AXIS_FRAMES`.
 
-### The opening configuration check — fact-only and source-locked
+### The 1.4.1 configuration check — fact-only and source-locked
 
-Khối 0 includes a separate `0.2a` block for the requested **Tử Phủ Vũ Tướng Liêm** formulation.
-`reading_v2._configuration_analysis()` lists each requested star and its palace/branch from the
-chart, then records the inspection steps and an explicit withholding conclusion. It does not infer
-strength, disruption, enhancement, or life outcomes from the name. The current source-locked ruleset
-authorizes the four-star structural family (`Tử Vi`, `Thiên Phủ`, `Vũ Khúc`, `Thiên Tướng`) as
-structural evidence only; it has no approved qualification rule for this five-star formulation.
-The block is rendered by `fate_reader_v2.js` before the existing structure and palace blocks and is
-included in `user_pdf._khoi_0_section()` so the visible page and PDF keep the same opening order.
+The 1.4 overview node includes a separate `1.4.1` block for the requested **Tử Phủ Vũ Tướng Liêm**
+formulation. `reading_v2._configuration_analysis()` lists each requested star and its palace/branch
+from the chart, then records the inspection steps and an explicit withholding conclusion. It does not
+infer strength, disruption, enhancement, or life outcomes from the name. The current source-locked
+ruleset authorizes the four-star structural family (`Tử Vi`, `Thiên Phủ`, `Vũ Khúc`, `Thiên Tướng`)
+as structural evidence only; it has no approved qualification rule for this five-star formulation.
+The block is attached to the `overview:patterns` node, rendered by `fate_reader_v2.js` after the 1.4
+synthesis and before its placement evidence, and included by `_node_rows()` in `user_pdf.py` so the
+visible page and PDF keep the same 1.4.1 order. It is not part of Khối 0 and is only present when the
+reader opens the 1.4 card, following the page's lazy-node contract.
 
 ### The axis and palace synthesis — additive to the approved policy
 

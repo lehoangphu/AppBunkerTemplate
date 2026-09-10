@@ -478,13 +478,6 @@ def _khoi_0_section(khoi0: dict) -> dict:
         if _text(birth.get("confidenceNote")):
             lines.append(PARAGRAPH + _text(birth.get("confidenceNote")))
 
-    configuration = khoi0.get("configuration") or {}
-    if configuration.get("steps"):
-        lines.append(SUBHEADING + _numbered(configuration.get("number"), configuration.get("title")))
-        if _text(configuration.get("summary")):
-            lines.append(PARAGRAPH + _text(configuration.get("summary")))
-        lines.extend(_labelled(configuration.get("steps")))
-
     structure = khoi0.get("structure") or {}
     if structure.get("rows"):
         lines.append(SUBHEADING + _numbered(structure.get("number"), structure.get("title")))
@@ -692,6 +685,12 @@ def _node_rows(node: dict, open_state: _Open) -> list[str]:
             rows.append(SUBHEADING + _text(node.get(title_key)))
             rows.extend(_rows(node.get(body_key), ""))
     rows.extend(_deep_rows(node.get("body"), gioi_han=False))
+    configuration = node.get("configuration") or {}
+    if configuration.get("steps"):
+        rows.append(SUBHEADING + _numbered(configuration.get("number"), configuration.get("title")))
+        if _text(configuration.get("summary")):
+            rows.append(PARAGRAPH + _text(configuration.get("summary")))
+        rows.extend(_labelled(configuration.get("steps")))
     if _text(node.get("architectureContext")):
         rows.append(SUBHEADING + _text(node.get("architectureContextTitle")))
         rows.append(PARAGRAPH + _text(node.get("architectureContext")))
