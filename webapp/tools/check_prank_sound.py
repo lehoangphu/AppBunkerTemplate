@@ -25,11 +25,9 @@ def main() -> None:
     require(page.status_code == 200, "GET /prank_sound must return 200")
     require(client.get("/prank_sound/").status_code == 200, "trailing slash must serve without redirect")
     html = page.get_data(as_text=True)
-    require(html.count('class="ps-sound"') == 7, "page must expose seven square sound buttons")
-    for sound in ("fart", "break", "horn", "footsteps", "keys", "phone", "chair"):
-        require(f'data-sound="{sound}"' in html, f"missing {sound} sound button")
+    require(html.count('class="ps-sound"') == 1, "page must expose 1 initial working sample sound button")
+    require('data-sound="fart"' in html, "missing fart sample sound button")
     require('data-sound="knock"' not in html, "door knock sound must be excluded")
-    require(html.count('class="ps-shard"') == 8, "breaking glass must render eight visual shards")
     require("prank_sound.js" in html and "prank_sound.css" in html, "page assets are not wired")
     require("soundboard.js" in html, "private soundboard editor is not wired")
     for control in ("ps-add", "ps-manage", "ps-editor", "ps-record", "ps-search", "ps-save", "ps-delete"):

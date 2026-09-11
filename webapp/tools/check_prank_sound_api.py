@@ -189,7 +189,7 @@ class BackendTests(unittest.TestCase):
         self.login(new_client, "alice")
         self.assertEqual(new_client.get(PREFIX + "/api/sounds").json, {"sounds": []})
         self.login(new_client, "bob")
-        self.assertEqual(len(new_client.get(PREFIX + "/api/sounds").json["sounds"]), 7)
+        self.assertEqual(len(new_client.get(PREFIX + "/api/sounds").json["sounds"]), len(store.DEFAULTS))
         with self.engine.connect() as connection:
             self.assertEqual(connection.execute(select(schema.users.c.owner_sub)).all(),
                              [("alice",), ("bob",)])
@@ -299,11 +299,11 @@ class BackendTests(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(create, range(45)))
-        self.assertEqual(sum(results), 33)
+        self.assertEqual(sum(results), store.MAX_SOUNDS - len(store.DEFAULTS))
         self.assertEqual(len(store.list_sounds("alice")), 40)
         self.assertEqual(self.upload().status_code, 400)
         self.assertEqual(self.upload(method="PATCH", path="/api/sounds/fart").status_code, 200)
-        self.assertEqual(self.mutate("DELETE", "/api/sounds/horn").status_code, 200)
+        self.assertEqual(self.mutate("DELETE", "/api/sounds/fart").status_code, 200)
         self.assertEqual(self.upload().status_code, 201)
 
     def test_concurrent_default_initialization(self):
@@ -312,7 +312,7 @@ class BackendTests(unittest.TestCase):
         expected = [key for key, _ in store.DEFAULTS]
         for board in boards:
             self.assertEqual([row["id"] for row in board], expected)
-        self.assertEqual(len(store.list_sounds("first-visit")), 7)
+        self.assertEqual(len(store.list_sounds("first-visit")), len(store.DEFAULTS))
 
     def test_search_and_canonical_save_attribution(self):
         result = self.client.get(PREFIX + "/api/search?q=door")
@@ -462,6 +462,32 @@ class BackendTests(unittest.TestCase):
                     self.assert_private(result)
                 self.assertEqual(self.upload().status_code, 503)
                 self.assertEqual(self.client.get(PREFIX + "/api/search?q=door").status_code, 200)
+
+    def test_reorder_sounds(self):
+        created1 = self.upload(name="Second").json["sound"]
+        created2 = self.upload(name="Third").json["sound"]
+        sounds = self.client.get(PREFIX + "/api/sounds").json["sounds"]
+        initial_ids = [s["id"] for s in sounds]
+        self.assertEqual(len(initial_ids), 3)
+
+        reversed_ids = list(reversed(initial_ids))
+        res = self.mutate("PUT", "/api/sounds/reorder", json={"soundIds": reversed_ids})
+        self.assertEqual(res.status_code, 200)
+        reordered_ids = [s["id"] for s in res.json["sounds"]]
+        self.assertEqual(reordered_ids, reversed_ids)
+
+        fetched = self.client.get(PREFIX + "/api/sounds").json["sounds"]
+        self.assertEqual([s["id"] for s in fetched], reversed_ids)
+
+        # Reorder with POST also works
+        res_post = self.mutate("POST", "/api/sounds/reorder", json={"soundIds": initial_ids})
+        self.assertEqual(res_post.status_code, 200)
+        self.assertEqual([s["id"] for s in res_post.json["sounds"]], initial_ids)
+
+        # Invalid requests
+        self.assertEqual(self.mutate("PUT", "/api/sounds/reorder", json={"soundIds": ["fart"]}).status_code, 400)
+        self.assertEqual(self.mutate("PUT", "/api/sounds/reorder", json={"soundIds": ["non-existent", "b", "c"]}).status_code, 400)
+        self.assertEqual(self.mutate("PUT", "/api/sounds/reorder", json={}).status_code, 400)
 
 
 if __name__ == "__main__":

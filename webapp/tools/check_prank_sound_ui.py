@@ -52,7 +52,7 @@ def check_recording_api(browser, base: str) -> None:
             page.route("**/prank_sound/api/search?**", lambda route: route.fulfill(json={"results": []}))
             page.goto(f"{base}/prank_sound")
             page.locator("#ps-add").wait_for(state="visible")
-            assert page.locator(".ps-sound").count() == 7
+            assert page.locator(".ps-sound").count() == 1
             page.locator("#ps-add").click()
             page.locator("#ps-label").fill("Real recording")
             page.locator("#ps-record-tab").click()
@@ -85,7 +85,7 @@ def check_recording_api(browser, base: str) -> None:
             assert context.request.get(f"{base}{audio_url}").status == 404
             page.reload()
             page.locator("#ps-add").wait_for(state="visible")
-            assert page.locator(".ps-sound").count() == 7
+            assert page.locator(".ps-sound").count() == 1
             context.close()
         engine.dispose()
 
@@ -99,9 +99,7 @@ def main() -> None:
         output.setframerate(8000)
         output.writeframes(b"\0\0" * 8000 * 5)
     default_names = [
-        ("fart", "Fart"), ("break", "Breaking"), ("horn", "Air horn"),
-        ("footsteps", "Footsteps"), ("keys", "Keys"),
-        ("phone", "Phone buzz"), ("chair", "Chair scrape"),
+        ("fart", "Fart"),
     ]
     board = [
         {"id": key, "name": name, "kind": "builtin", "builtin": key,
@@ -149,6 +147,11 @@ def main() -> None:
                 ]}
             elif path == "/api/sounds" and request.method == "GET":
                 result = {"sounds": board}
+            elif path == "/api/sounds/reorder":
+                payload = request.post_data_json
+                id_map = {item["id"]: item for item in board}
+                board = [id_map[sound_id] for sound_id in payload["soundIds"] if sound_id in id_map]
+                result = {"ok": True, "sounds": board}
             else:
                 assert request.headers.get("x-csrf-token") == "test-csrf"
                 if fail_save and request.method in ("POST", "PATCH"):
@@ -200,11 +203,11 @@ def main() -> None:
                     content_type="audio/wav", body=audio.getvalue()))
                 page.goto(f"{base}/prank_sound")
                 page.wait_for_function("document.querySelector('#ps-account a') !== null")
-                assert page.locator(".ps-sound").count() == 7
+                assert page.locator(".ps-sound").count() == 1
                 assert not page.locator("#ps-add").is_visible()
                 assert page.locator("#ps-account a").get_attribute("target") == "_top"
-                page.locator('[data-sound="break"]').click()
-                assert page.locator('[data-shattering="true"]').count() == 1
+                page.locator('[data-sound="fart"]').click()
+                page.wait_for_function("document.querySelector('[data-playing=true]') !== null")
                 page.locator("#ps-stop").click()
                 assert page.locator('[data-playing="true"]').count() == 0
 
@@ -240,19 +243,31 @@ def main() -> None:
                 fail_save = True
                 page.locator("#ps-save").click()
                 page.wait_for_function("document.querySelector('#ps-edit-status').textContent.includes('could not be saved')")
-                assert len(board) == 7
+                assert len(board) == 1
                 assert page.locator(".ps-result input").nth(1).is_checked()
                 fail_save = False
                 page.locator("#ps-save").click()
                 page.wait_for_function("!document.querySelector('#ps-editor').open")
-                assert page.locator(".ps-sound").count() == 8
+                assert page.locator(".ps-sound").count() == 2
                 assert page.locator(".ps-credit").count() == 1
                 page.get_by_role("button", name="Play Dog", exact=True).click()
                 page.wait_for_function("document.querySelector('[data-playing=true]') !== null")
                 page.locator("#ps-stop").click()
                 page.reload()
                 page.locator("#ps-add").wait_for(state="visible")
-                assert page.locator(".ps-sound").count() == 8
+                assert page.locator(".ps-sound").count() == 2
+
+                # Test keyboard reordering (Alt+ArrowDown on first sound)
+                first_sound = page.locator(".ps-sound").first
+                first_sound.focus()
+                page.keyboard.press("Alt+ArrowDown")
+                page.wait_for_timeout(300)
+                assert [item["id"] for item in board] == ["custom-1", "fart"]
+                # Reorder back with Alt+ArrowUp
+                page.locator(".ps-sound").last.focus()
+                page.keyboard.press("Alt+ArrowUp")
+                page.wait_for_timeout(300)
+                assert [item["id"] for item in board] == ["fart", "custom-1"]
 
                 page.locator("#ps-manage").click()
                 page.get_by_role("button", name="Edit Fart", exact=True).click()
@@ -268,11 +283,11 @@ def main() -> None:
                 page.locator("#ps-save").click()
                 page.wait_for_function("!document.querySelector('#ps-editor').open")
                 assert board[0]["kind"] == "commons" and board[0]["name"] == "Renamed only"
-                page.get_by_role("button", name="Edit Breaking", exact=True).click()
+                page.get_by_role("button", name="Edit Dog", exact=True).click()
                 page.once("dialog", lambda prompt: prompt.accept())
                 page.locator("#ps-delete").click()
                 page.wait_for_function("!document.querySelector('#ps-editor').open")
-                assert not any(item["id"] == "break" for item in board)
+                assert not any(item["name"] == "Dog" for item in board)
 
                 page.locator("#ps-add").click()
                 page.locator("#ps-label").fill("My recording")
@@ -320,7 +335,7 @@ def main() -> None:
                 page.reload()
                 page.locator("#ps-retry").wait_for(state="visible")
                 assert not page.locator("#ps-add").is_visible()
-                assert page.locator(".ps-sound").count() == 7
+                assert page.locator(".ps-sound").count() == 1
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 assert not errors, errors
                 check_recording_api(browser, base)

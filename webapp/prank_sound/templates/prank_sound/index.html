@@ -19,7 +19,7 @@
   <header class="ps-intro">
     <p class="ps-kicker">Pocket soundboard</p>
     <h1>Pick a prank sound</h1>
-    <p class="ps-lede">Tap a square to play it. Choose your moment wisely.</p>
+    <p class="ps-lede">Tap a square to play it, or hold down and drag to rearrange. Choose your moment wisely.</p>
   </header>
 
   <section class="ps-toolbar" aria-label="Your soundboard">
@@ -42,46 +42,10 @@
   </section>
 
   <section class="ps-grid" aria-label="Prank sounds">
-    <button class="ps-sound" type="button" data-sound="fart" aria-label="Play fart sound">
+    <button class="ps-sound" type="button" data-sound="fart" data-sound-id="fart" aria-label="Play fart sound">
       <span class="ps-symbol" aria-hidden="true">PFFT</span>
       <span class="ps-name">Fart</span>
       <span class="ps-hint">A rude little rumble</span>
-    </button>
-    <button class="ps-sound" type="button" data-sound="break" aria-label="Play breaking glass sound">
-      <span class="ps-glass" aria-hidden="true">
-        <span class="ps-crack"></span>
-        <i class="ps-shard"></i><i class="ps-shard"></i><i class="ps-shard"></i>
-        <i class="ps-shard"></i><i class="ps-shard"></i><i class="ps-shard"></i>
-        <i class="ps-shard"></i><i class="ps-shard"></i>
-      </span>
-      <span class="ps-symbol" aria-hidden="true">CRASH</span>
-      <span class="ps-name">Breaking</span>
-      <span class="ps-hint">Impact, crack and falling shards</span>
-    </button>
-    <button class="ps-sound" type="button" data-sound="horn" aria-label="Play air horn sound">
-      <span class="ps-symbol" aria-hidden="true">HONK</span>
-      <span class="ps-name">Air horn</span>
-      <span class="ps-hint">Impossible to ignore</span>
-    </button>
-    <button class="ps-sound" type="button" data-sound="footsteps" aria-label="Play footsteps sound">
-      <span class="ps-symbol" aria-hidden="true">STEP</span>
-      <span class="ps-name">Footsteps</span>
-      <span class="ps-hint">Someone is coming closer</span>
-    </button>
-    <button class="ps-sound" type="button" data-sound="keys" aria-label="Play keys sound">
-      <span class="ps-symbol" aria-hidden="true">CLINK</span>
-      <span class="ps-name">Keys</span>
-      <span class="ps-hint">A pocketful of metal</span>
-    </button>
-    <button class="ps-sound" type="button" data-sound="phone" aria-label="Play phone buzz sound">
-      <span class="ps-symbol" aria-hidden="true">BZZT</span>
-      <span class="ps-name">Phone buzz</span>
-      <span class="ps-hint">A notification on the table</span>
-    </button>
-    <button class="ps-sound" type="button" data-sound="chair" aria-label="Play chair scrape sound">
-      <span class="ps-symbol" aria-hidden="true">SCRAPE</span>
-      <span class="ps-name">Chair scrape</span>
-      <span class="ps-hint">Furniture shifting nearby</span>
     </button>
   </section>
   <p id="ps-empty" class="ps-empty" hidden>Your soundboard is empty. Add a sound to make it yours.</p>

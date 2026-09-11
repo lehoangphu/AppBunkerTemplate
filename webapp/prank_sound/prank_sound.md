@@ -13,7 +13,8 @@ This document describes the app in enough detail to rebuild it from scratch.
 
 ## 1. User experience
 
-The root page opens directly on a two-column grid of square buttons:
+The root page opens directly on a two-column grid of square buttons. Guests start with 1 working
+sample sound (Fart). Additional synthesized effects and custom sounds can be added.
 
 | Button | Synthesized effect |
 | --- | --- |
@@ -31,25 +32,24 @@ the user gesture browsers require before creating or resuming a Web Audio contex
 native `<button>` elements, so keyboard activation and focus behavior work without custom event
 handling.
 
-The Breaking tile also flashes a radial crack and eight small shard shapes while its audio plays.
-This is a decorative cue (`aria-hidden`) rather than a second control. It is contained inside the
-tile, cannot intercept a press, and becomes a static short-lived crack for reduced-motion users.
-
-The page follows the Clawpilot light/dark palette. Its first script reads the optional
-`scoutTheme=light|dark` query parameter, otherwise follows the operating-system preference, and
-sets `html[data-theme]` before the app stylesheet is loaded.
+**Hold down and drag to rearrange:** Users can hold down on any tile for 250ms and drag it to
+rearrange the board order. A subtle lift elevation and haptic pulse indicate the card is held. As the
+card is dragged over other tiles, the grid rearranges live. Releasing commits the new order and persists
+it immediately (via `PUT /api/sounds/reorder` when signed in, or `localStorage` when in guest mode).
+A click suppressor prevents accidental sound triggering upon drag release. For accessibility, focused
+tiles can also be reordered using `Alt + Arrow` keys with live polite announcements to screen readers.
 
 ### Private lists and editing
 
 The shared Google sign-in is the only login; the app creates no separate credentials or accounts.
-On the first successful list use for each Google `sub`, the server creates the seven defaults once.
-They have stable IDs/synth identifiers `fart`, `break`, `horn`, `footsteps`, `keys`, `phone`, `chair`.
-Removing all seven leaves a genuinely empty board on subsequent loads and other devices.
+On the first successful list use for each Google `sub`, the server initializes the user with just 1
+working sample sound (`fart`). Users can then add more sounds from Wikimedia Commons or by recording.
+Removing all sounds leaves a genuinely empty board on subsequent loads and other devices.
 
 **Add sound** opens an editor with a name and two audio sources. **Edit sounds** reveals an
 **Edit / replace audio** control for every tile. Saving only a new name keeps its audio; choosing a
 new source replaces the audio under the same tile ID. Delete removes the selected tile permanently.
-New sounds append in creation order; there is no drag-to-reorder contract.
+New sounds append in creation order, and tiles can be rearranged at any time by holding and dragging.
 
 - **Internet sounds:** describe a sound, preview Commons results, choose one, and save. Each result
   and saved Commons tile displays the work title/source link, artist/required credit, and license
@@ -104,6 +104,7 @@ Platform wiring:
 | `POST` | `/prank_sound/api/sounds` | `201 {"sound": {...}}`; adds one sound |
 | `PATCH` | `/prank_sound/api/sounds/<id>` | `200 {"sound": {...}}`; renames and/or replaces audio |
 | `DELETE` | `/prank_sound/api/sounds/<id>` | `200 {"ok": true}`; deletes permanently |
+| `PUT` | `/prank_sound/api/sounds/reorder` | `200 {"ok": true, "sounds": [...]}`; reorders sound positions |
 | `GET` | `/prank_sound/api/sounds/<id>/audio` | Owner-only recording bytes, `200` or ranged `206`; conditional `304` |
 | `GET` | `/prank_sound/api/search?q=...` | `200 {"results": [...]}`, up to 12 vetted Commons results |
 
@@ -356,7 +357,7 @@ It never writes to the production database or searches Wikimedia.
 ## 8. Known gaps
 
 - Effects are intentionally synthetic and may sound slightly different across browser audio engines.
-- There is no shared/public board, tile reordering, audio trimming, transcoding, looping, or bulk import.
+- There is no shared/public board, audio trimming, transcoding, looping, or bulk import.
 - Commons audio remains publicly hosted: the saved **list** is private, not the upstream audio.
   Playback contacts Wikimedia directly, subject to its availability/privacy terms. The app snapshots
   attribution and verifies at save time, not on every playback; files/metadata can change later.

@@ -64,15 +64,69 @@
     return paragraph;
   }
 
+  const BUILTIN_METADATA = {
+    fart: { symbol: "PFFT", name: "Fart", hint: "A rude little rumble" },
+    break: {
+      symbol: "CRASH", name: "Breaking", hint: "Impact, crack and falling shards",
+      shards: true,
+    },
+    horn: { symbol: "HONK", name: "Air horn", hint: "Impossible to ignore" },
+    footsteps: { symbol: "STEP", name: "Footsteps", hint: "Someone is coming closer" },
+    keys: { symbol: "CLINK", name: "Keys", hint: "A pocketful of metal" },
+    phone: { symbol: "BZZT", name: "Phone buzz", hint: "A notification on the table" },
+    chair: { symbol: "SCRAPE", name: "Chair scrape", hint: "Furniture shifting nearby" },
+  };
+
+  function createBuiltinTile(key) {
+    if (defaults.has(key)) return defaults.get(key).cloneNode(true);
+    const meta = BUILTIN_METADATA[key] || { symbol: "AUDIO", name: key, hint: "" };
+    const button = document.createElement("button");
+    button.className = "ps-sound";
+    button.type = "button";
+    button.dataset.sound = key;
+    button.dataset.soundId = key;
+    button.setAttribute("aria-label", `Play ${meta.name} sound`);
+    if (meta.shards) {
+      const glass = document.createElement("span");
+      glass.className = "ps-glass";
+      glass.setAttribute("aria-hidden", "true");
+      const crack = document.createElement("span");
+      crack.className = "ps-crack";
+      glass.append(crack);
+      for (let i = 0; i < 8; i += 1) {
+        const shard = document.createElement("i");
+        shard.className = "ps-shard";
+        glass.append(shard);
+      }
+      button.append(glass);
+    }
+    const symbol = document.createElement("span");
+    symbol.className = "ps-symbol";
+    symbol.setAttribute("aria-hidden", "true");
+    symbol.textContent = meta.symbol;
+    const name = document.createElement("span");
+    name.className = "ps-name";
+    name.textContent = meta.name;
+    button.append(symbol, name);
+    if (meta.hint) {
+      const hint = document.createElement("span");
+      hint.className = "ps-hint";
+      hint.textContent = meta.hint;
+      button.append(hint);
+    }
+    return button;
+  }
+
   function renderBoard() {
     stopAudio();
     grid.replaceChildren();
     for (const sound of sounds) {
       const card = document.createElement("div");
       card.className = "ps-card";
+      card.dataset.soundId = sound.id;
       let tile;
-      if (sound.kind === "builtin" && defaults.has(sound.builtin)) {
-        tile = defaults.get(sound.builtin).cloneNode(true);
+      if (sound.kind === "builtin") {
+        tile = createBuiltinTile(sound.builtin);
       } else {
         tile = document.createElement("button");
         tile.className = "ps-sound";
@@ -86,6 +140,7 @@
         tile.append(icon, name);
         tile.dataset.audioUrl = sound.audioUrl;
       }
+      tile.dataset.soundId = sound.id;
       tile.querySelector(".ps-name").textContent = sound.name;
       tile.setAttribute("aria-label", `Play ${sound.name}`);
       tile.setAttribute("aria-pressed", "false");
@@ -482,5 +537,177 @@
       }
     }
   });
+  function getItem(el) {
+    if (!el || !(el instanceof Element)) return null;
+    return el.closest(".ps-grid > .ps-card, .ps-grid > .ps-sound");
+  }
+
+  function getGridSoundIds() {
+    return Array.from(grid.children).map((child) => {
+      const tile = child.matches(".ps-sound") ? child : child.querySelector(".ps-sound");
+      return tile ? (tile.dataset.soundId || tile.dataset.sound) : null;
+    }).filter(Boolean);
+  }
+
+  async function saveReorder() {
+    const currentIds = getGridSoundIds();
+    if (config && config.authenticated) {
+      const idMap = new Map(sounds.map((s) => [s.id, s]));
+      const ordered = [];
+      for (const id of currentIds) {
+        if (idMap.has(id)) ordered.push(idMap.get(id));
+      }
+      sounds = ordered;
+      try {
+        await api("/api/sounds/reorder", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ soundIds: sounds.map((s) => s.id) }),
+        });
+      } catch (_err) {
+        byId("status").textContent = "Could not save sound order. Reloading...";
+        loadBoard();
+      }
+    } else {
+      try {
+        localStorage.setItem("ps-guest-order", JSON.stringify(currentIds));
+      } catch (_) {}
+    }
+  }
+
+  let holdTimer = 0;
+  let dragItem = null;
+  let dragOriginIndex = -1;
+  let isDragging = false;
+  let justDragged = false;
+  let startX = 0;
+  let startY = 0;
+  let activePointerId = null;
+
+  grid.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    if (event.target.closest(".ps-action")) return;
+    const item = getItem(event.target);
+    if (!item) return;
+
+    window.clearTimeout(holdTimer);
+    dragItem = item;
+    dragOriginIndex = Array.from(grid.children).indexOf(item);
+    startX = event.clientX;
+    startY = event.clientY;
+    isDragging = false;
+    activePointerId = event.pointerId;
+
+    holdTimer = window.setTimeout(() => {
+      if (!dragItem) return;
+      isDragging = true;
+      dragItem.classList.add("ps-dragging");
+      grid.classList.add("ps-grid-reordering");
+      try {
+        dragItem.setPointerCapture(activePointerId);
+      } catch (_) {}
+      if (navigator.vibrate) navigator.vibrate(40);
+      const name = dragItem.querySelector(".ps-name")?.textContent || "sound";
+      byId("status").textContent = `Dragging ${name}. Drag over another sound to rearrange.`;
+    }, 250);
+  });
+
+  grid.addEventListener("pointermove", (event) => {
+    if (!dragItem) return;
+    if (!isDragging) {
+      if (Math.hypot(event.clientX - startX, event.clientY - startY) > 8) {
+        window.clearTimeout(holdTimer);
+        holdTimer = 0;
+        dragItem = null;
+      }
+      return;
+    }
+    event.preventDefault();
+    dragItem.style.pointerEvents = "none";
+    const overEl = document.elementFromPoint(event.clientX, event.clientY);
+    dragItem.style.pointerEvents = "";
+
+    const targetItem = overEl ? getItem(overEl) : null;
+    if (targetItem && targetItem !== dragItem && grid.contains(targetItem)) {
+      const children = Array.from(grid.children);
+      const fromIndex = children.indexOf(dragItem);
+      const toIndex = children.indexOf(targetItem);
+      if (fromIndex !== -1 && toIndex !== -1 && fromIndex !== toIndex) {
+        if (fromIndex < toIndex) {
+          grid.insertBefore(dragItem, targetItem.nextSibling);
+        } else {
+          grid.insertBefore(dragItem, targetItem);
+        }
+        if (navigator.vibrate) navigator.vibrate(20);
+        const name = dragItem.querySelector(".ps-name")?.textContent || "sound";
+        byId("status").textContent = `Moving ${name} to position ${toIndex + 1}.`;
+      }
+    }
+  });
+
+  function finishDrag() {
+    window.clearTimeout(holdTimer);
+    holdTimer = 0;
+    if (isDragging && dragItem) {
+      justDragged = true;
+      window.setTimeout(() => { justDragged = false; }, 350);
+      dragItem.classList.remove("ps-dragging");
+      grid.classList.remove("ps-grid-reordering");
+      try {
+        if (activePointerId !== null) dragItem.releasePointerCapture(activePointerId);
+      } catch (_) {}
+
+      const newIndex = Array.from(grid.children).indexOf(dragItem);
+      const name = dragItem.querySelector(".ps-name")?.textContent || "sound";
+      if (newIndex !== dragOriginIndex && newIndex !== -1) {
+        byId("status").textContent = `Moved ${name} to position ${newIndex + 1}.`;
+        saveReorder();
+      } else {
+        byId("status").textContent = "Ready when you are.";
+      }
+    }
+    dragItem = null;
+    isDragging = false;
+    activePointerId = null;
+  }
+
+  grid.addEventListener("pointerup", finishDrag);
+  grid.addEventListener("pointercancel", finishDrag);
+
+  grid.addEventListener("click", (event) => {
+    if (justDragged) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+
+  grid.addEventListener("keydown", (event) => {
+    if (!event.altKey) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" &&
+        event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const tile = event.target.closest(".ps-sound");
+    if (!tile) return;
+    const item = getItem(tile);
+    if (!item) return;
+    const children = Array.from(grid.children);
+    const index = children.indexOf(item);
+    if (index === -1) return;
+    event.preventDefault();
+    if ((event.key === "ArrowLeft" || event.key === "ArrowUp") && index > 0) {
+      grid.insertBefore(item, children[index - 1]);
+      tile.focus();
+      const name = tile.querySelector(".ps-name")?.textContent || "sound";
+      byId("status").textContent = `Moved ${name} to position ${index}.`;
+      saveReorder();
+    } else if ((event.key === "ArrowRight" || event.key === "ArrowDown") && index < children.length - 1) {
+      grid.insertBefore(item, children[index + 1].nextSibling);
+      tile.focus();
+      const name = tile.querySelector(".ps-name")?.textContent || "sound";
+      byId("status").textContent = `Moved ${name} to position ${index + 2}.`;
+      saveReorder();
+    }
+  });
+
   loadBoard();
 })();

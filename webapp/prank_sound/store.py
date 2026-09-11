@@ -14,14 +14,16 @@ MAX_SOUNDS = 40
 MAX_RECORDING_BYTES = 5 * 1024 * 1024
 MAX_RECORDING_SECONDS = 30
 DEFAULTS = (
-    ("fart", "Fart"), ("break", "Breaking"), ("horn", "Air horn"),
-    ("footsteps", "Footsteps"), ("keys", "Keys"), ("phone", "Phone buzz"),
-    ("chair", "Chair scrape"),
+    ("fart", "Fart"),
 )
 _locks = tuple(threading.RLock() for _ in range(64))
 _public_columns = tuple(
     col for col in schema.sounds.c if col.name not in {"audio", "mime"}
 )
+
+
+class InvalidInput(Exception):
+    pass
 
 
 class MissingSound(Exception):
@@ -129,3 +131,21 @@ def get_audio(owner, sound_id):
         if row is None or not row.audio:
             raise MissingSound()
         return row.audio, row.mime
+
+
+def reorder_sounds(owner, sound_ids):
+    with _owner(owner) as connection:
+        rows = connection.execute(
+            select(schema.sounds.c.id).where(schema.sounds.c.owner_sub == owner)
+        ).scalars().all()
+        existing_ids = set(rows)
+        if set(sound_ids) != existing_ids or len(sound_ids) != len(existing_ids):
+            raise InvalidInput("Sound IDs must match existing sounds.")
+        for pos, sound_id in enumerate(sound_ids):
+            connection.execute(
+                schema.sounds.update().where(_where(owner, sound_id)).values(position=pos)
+            )
+        return [dict(row) for row in connection.execute(
+            select(*_public_columns).where(schema.sounds.c.owner_sub == owner)
+            .order_by(schema.sounds.c.position, schema.sounds.c.id)
+        ).mappings()]
