@@ -50,7 +50,7 @@ def private_api():
     g.prank_sound_owner = _user()
     if not g.prank_sound_owner:
         return _error("Sign in with Google to use your private sounds.", 401)
-    if request.method in {"POST", "PATCH", "DELETE"}:
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         saved = session.get(_CSRF_KEY, {})
         provided = request.headers.get("X-CSRF-Token", "")
         if (not isinstance(saved, dict) or saved.get("owner") != g.prank_sound_owner
@@ -64,9 +64,10 @@ def private_api():
 
 
 @bp.errorhandler(InvalidInput)
+@bp.errorhandler(store.InvalidInput)
 @bp.errorhandler(BadRequest)
 def invalid_input(exc):
-    return _error(str(exc) if isinstance(exc, InvalidInput) else "Invalid request body.", 400)
+    return _error(str(exc) if isinstance(exc, (InvalidInput, store.InvalidInput)) else "Invalid request body.", 400)
 
 
 @bp.errorhandler(RequestEntityTooLarge)
@@ -220,6 +221,24 @@ def _values(partial=False):
 @bp.get("/api/sounds")
 def sounds():
     return jsonify(sounds=[_serialize(row) for row in store.list_sounds(g.prank_sound_owner)])
+
+
+@bp.route("/api/sounds/reorder", methods=["PUT", "POST"])
+def reorder_sounds():
+    if not request.is_json:
+        raise InvalidInput("Send a JSON object.")
+    payload = request.get_json()
+    if not isinstance(payload, dict):
+        raise InvalidInput("Send a JSON object.")
+    ids = payload.get("soundIds")
+    if ids is None:
+        ids = payload.get("ids")
+    if not isinstance(ids, list) or not ids:
+        raise InvalidInput("Provide soundIds as a non-empty list.")
+    if not all(isinstance(x, str) for x in ids):
+        raise InvalidInput("soundIds must contain valid ID strings.")
+    ordered = store.reorder_sounds(g.prank_sound_owner, ids)
+    return jsonify(ok=True, sounds=[_serialize(row) for row in ordered])
 
 
 @bp.post("/api/sounds")

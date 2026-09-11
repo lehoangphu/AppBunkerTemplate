@@ -120,7 +120,7 @@ def _candidate(page):
         return None
     try:
         parsed = urlsplit(audio_url)
-        tracking = parse_qsl(parsed.query, max_num_fields=8, strict_parsing=True)
+        tracking = parse_qsl(parsed.query, max_num_fields=8, strict_parsing=True) if parsed.query else []
     except ValueError:
         return None
     if (parsed.scheme != "https" or parsed.netloc != "upload.wikimedia.org"

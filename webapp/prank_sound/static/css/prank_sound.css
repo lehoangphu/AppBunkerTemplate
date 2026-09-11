@@ -286,9 +286,48 @@ body {
 .ps-primary { background: var(--cp-accent); color: var(--cp-accent-fg); }
 .ps-danger { color: var(--cp-danger); }
 .ps-action:disabled { opacity: 0.55; cursor: not-allowed; }
-.ps-card { min-width: 0; }
+.ps-card {
+  position: relative;
+  min-width: 0;
+  touch-action: manipulation;
+  transition: transform 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
+}
 .ps-card > .ps-sound { width: 100%; }
 .ps-card > .ps-action { width: 100%; margin-top: 0.5rem; }
+
+.ps-grid-reordering {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ps-card.ps-held > .ps-sound,
+.ps-sound.ps-held {
+  border-color: var(--cp-accent);
+  box-shadow: 0 4px 16px var(--cp-accent-soft), 0 0 0 2px var(--cp-accent);
+  transform: scale(1.02);
+}
+
+.ps-card.ps-dragging,
+.ps-sound.ps-dragging {
+  opacity: 0.88;
+  transform: scale(1.05);
+  box-shadow: 0 16px 36px var(--cp-shadow), 0 0 0 2px var(--cp-accent);
+  z-index: 20;
+  cursor: grabbing !important;
+  touch-action: none;
+}
+
+.ps-card.ps-dragging > .ps-sound,
+.ps-sound.ps-dragging {
+  cursor: grabbing !important;
+}
+
+.ps-card.ps-drag-target > .ps-sound,
+.ps-sound.ps-drag-target {
+  border-color: var(--cp-accent);
+  background: var(--cp-accent-soft);
+  transform: scale(0.96);
+}
 .ps-name { overflow-wrap: anywhere; }
 .ps-credit { margin: 0.5rem 0; font-size: 0.8rem; overflow-wrap: anywhere; color: var(--cp-text-soft); }
 .ps-app a { color: var(--cp-link); }

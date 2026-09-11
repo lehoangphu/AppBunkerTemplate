@@ -305,6 +305,7 @@
     button.setAttribute("aria-pressed", "false");
   });
   grid.addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
     const button = event.target.closest(".ps-sound");
     if (button && grid.contains(button)) play(button);
   });
