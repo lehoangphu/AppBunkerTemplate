@@ -611,39 +611,70 @@ _CONFIGURATION_STARS = (
 
 
 def _configuration_analysis(chart: dict) -> dict:
-    """Return a fact-only 1.4.1 check for the requested five-star formulation.
+    """Return a deterministic, evidence-first 1.4.1 inspection for the five-star formulation.
 
-    The source-locked ruleset currently authorizes the four-star structural family, not a
-    qualified five-star named configuration.  Keep this separate from interpretation so section
-    1.4 can show the requested inspection without manufacturing a strength or disruption verdict.
+    This section increases depth but remains source-locked: it reports positions, ring markers,
+    ngũ hành mechanics and structural pressure signs, without turning those facts into a named-rank
+    verdict for the five-star set.
     """
-    placements = []
+    from . import foundation
+    from . import star_traits
+    from . import tuvi
+
+    def _branch_base(branch_name: str) -> str:
+        return str(branch_name or "").strip().rstrip("+-")
+
+    def _ring_entry(palace: dict, ring_names: set[str]) -> str:
+        for item in palace.get("stars") or ():
+            if item.get("kind") == "vòng" and str(item.get("name") or "") in ring_names:
+                return str(item.get("name") or "")
+        return ""
+
+    relation_labels = {
+        foundation.RELATION_MENH_SINH_CUC: "sao sinh hành cung",
+        foundation.RELATION_CUC_SINH_MENH: "hành cung sinh sao",
+        foundation.RELATION_MENH_KHAC_CUC: "sao khắc hành cung",
+        foundation.RELATION_CUC_KHAC_MENH: "hành cung khắc sao",
+        foundation.RELATION_TUONG_HOA: "đồng hành",
+    }
+
+    ring_thai_tue = set(tuvi.THAI_TUE_NAMES)
+    ring_loc_ton = set(tuvi.BAC_SI_NAMES)
+    ring_trang_sinh = set(tuvi.TRANG_SINH_NAMES)
+    sat_tinh = {
+        "Kình Dương", "Đà La", "Hỏa Tinh", "Linh Tinh", "Địa Không", "Địa Kiếp",
+        "Kiếp Sát", "Thiên Không", "Hóa Kỵ", "Thiên Hình", "Bạch Hổ", "Đại Hao", "Tiểu Hao",
+    }
+
     by_star = {}
+    palaces_by_name = {}
     for palace in chart.get("palaces") or ():
+        palace_name = str(palace.get("name") or "")
+        if palace_name:
+            palaces_by_name[palace_name] = palace
         for star in palace.get("stars") or ():
             name = str(star.get("name") or "").strip()
             for canonical, short in _CONFIGURATION_STARS:
                 if name == canonical or name.startswith(canonical + " "):
-                    placement = {
+                    by_star.setdefault(canonical, {
                         "star": canonical,
                         "short": short,
-                        "palace": palace.get("name", ""),
-                        "branch": palace.get("branchName", ""),
-                        "kind": star.get("kind", ""),
-                    }
-                    placements.append(placement)
-                    by_star.setdefault(canonical, placement)
+                        "palace": palace_name,
+                        "branch": str(palace.get("branchName") or ""),
+                        "kind": str(star.get("kind") or ""),
+                        "state": str(star.get("state") or "").strip(),
+                    })
                     break
 
     ordered = []
     for canonical, short in _CONFIGURATION_STARS:
-        placement = by_star.get(canonical)
-        ordered.append(placement or {
+        ordered.append(by_star.get(canonical) or {
             "star": canonical,
             "short": short,
             "palace": "Chưa ghi nhận trong dữ liệu lá số",
             "branch": "",
             "kind": "",
+            "state": "",
         })
 
     present = [item for item in ordered if item["palace"] != "Chưa ghi nhận trong dữ liệu lá số"]
@@ -651,17 +682,83 @@ def _configuration_analysis(chart: dict) -> dict:
         f'{item["star"]}: {item["palace"]}' + (f' ({item["branch"]})' if item["branch"] else "")
         for item in ordered
     )
+
+    principal_states = []
+    for item in present:
+        if item.get("state"):
+            principal_states.append(f'{item["star"]}: {item["state"]} tại {item["palace"]} ({item["branch"]})')
+    principal_state_text = "; ".join(principal_states) or "Chưa có đủ trạng thái chính tinh để đối chiếu."
+
+    triad_rows = []
+    for palace_name in ("Mệnh", "Tài Bạch", "Quan Lộc"):
+        palace = palaces_by_name.get(palace_name) or {}
+        branch = str(palace.get("branchName") or "")
+        triad_rows.append({
+            "palace": palace_name,
+            "branch": branch,
+            "thaiTue": _ring_entry(palace, ring_thai_tue),
+            "locTon": _ring_entry(palace, ring_loc_ton),
+            "trangSinh": _ring_entry(palace, ring_trang_sinh),
+        })
+    triad_text = "; ".join(
+        f'{row["palace"]} ({row["branch"]}): Thái Tuế={row["thaiTue"] or "-"}, '
+        f'Lộc Tồn={row["locTon"] or "-"}, Trường Sinh={row["trangSinh"] or "-"}'
+        for row in triad_rows
+    ) or "Chưa đủ dữ liệu tam hợp Mệnh–Tài–Quan."
+
+    traits_table = star_traits.lookup()
+    ngu_hanh_lines = []
+    menh_element = str(((chart.get("banMenh") or {}).get("element")) or "")
+    for item in present:
+        branch = _branch_base(item.get("branch") or "")
+        branch_element = board.BRANCH_ELEMENT.get(branch, "")
+        star_element, _nature = star_traits.traits_for(item["star"], traits_table)
+        if not branch_element or not star_element:
+            continue
+        relation = foundation.element_relation(star_element, branch_element)
+        ngu_hanh_lines.append(
+            f'{item["star"]} ({star_element}) tại {item["palace"]} ({branch_element}): '
+            f'{relation_labels.get(relation, "đối chiếu ngũ hành")}'
+        )
+    if menh_element and present:
+        for item in present:
+            star_element, _nature = star_traits.traits_for(item["star"], traits_table)
+            if not star_element:
+                continue
+            relation = foundation.element_relation(star_element, menh_element)
+            ngu_hanh_lines.append(
+                f'{item["star"]} ({star_element}) so với Bản Mệnh {menh_element}: '
+                f'{relation_labels.get(relation, "đối chiếu ngũ hành")}'
+            )
+    ngu_hanh_text = "; ".join(ngu_hanh_lines) or "Chưa đủ dữ kiện hành sao/hành cung để lập bảng đối chiếu ngũ hành."
+
+    disruption_hits = []
+    for palace in chart.get("palaces") or ():
+        palace_name = str(palace.get("name") or "")
+        branch = str(palace.get("branchName") or "")
+        for star in palace.get("stars") or ():
+            star_name = str(star.get("name") or "")
+            if star_name in sat_tinh:
+                disruption_hits.append(f"{star_name} tại {palace_name} ({branch})")
+            if star_name.startswith("Tuần") or star_name.startswith("Triệt"):
+                disruption_hits.append(f"{star_name} tại {palace_name} ({branch})")
+    disruption_text = "; ".join(disruption_hits) if disruption_hits else "Không thấy dấu hiệu Tuần/Triệt hoặc sát tinh trong dữ liệu hiện có."
+
     return {
         "number": "1.4.1",
         "title": "Nhận diện cách cục đặc biệt: Tử Phủ Vũ Tướng Liêm",
-        "summary": "Đọc theo từng bước từ dữ kiện vị trí; không suy ra phẩm chất từ tên bộ sao.",
+        "summary": "Đọc sâu theo chuỗi chứng cứ (vị trí, trạng thái, tam hợp, ngũ hành, lực phá), không suy diễn thành xếp loại cách cục.",
         "steps": [
             {"label": "Bước 1 — Nhận diện bộ sao", "value": "Tử Vi, Thiên Phủ, Vũ Khúc, Thiên Tướng và Liêm Trinh."},
-            {"label": "Bước 2 — Đối chiếu vị trí", "value": location_text or "Chưa có dữ liệu vị trí để đối chiếu."},
-            {"label": "Bước 3 — Kiểm tra quy tắc nguồn", "value": "Các vị trí trên được giữ như dữ kiện cấu trúc; chưa có quy tắc nguồn được phê duyệt cho việc xếp loại riêng tổ hợp năm sao này."},
-            {"label": "Kết luận", "value": f"Đã ghi nhận {len(present)}/{len(_CONFIGURATION_STARS)} sao trong dữ liệu lá số. Chưa xếp loại tổ hợp từ dữ kiện hiện có."},
+            {"label": "Bước 2 — Đối chiếu vị trí 12 cung", "value": location_text or "Chưa có dữ liệu vị trí để đối chiếu."},
+            {"label": "Bước 3 — Trích trạng thái chính tinh tại cung đóng", "value": principal_state_text},
+            {"label": "Bước 4 — Kiểm tra tam hợp Mệnh–Tài–Quan theo vòng", "value": triad_text},
+            {"label": "Bước 5 — Đối chiếu ngũ hành sao/cung và sao/Bản Mệnh", "value": ngu_hanh_text},
+            {"label": "Bước 6 — Quét lực phá (Tuần/Triệt, sát tinh)", "value": disruption_text},
+            {"label": "Kết luận", "value": f"Đã ghi nhận {len(present)}/{len(_CONFIGURATION_STARS)} sao trong dữ liệu lá số. Bản 1.4.1 hiện chỉ chốt dữ kiện cấu trúc, chưa xếp loại riêng tổ hợp năm sao."},
         ],
         "placements": ordered,
+        "triad": triad_rows,
         "qualified": False,
     }
 

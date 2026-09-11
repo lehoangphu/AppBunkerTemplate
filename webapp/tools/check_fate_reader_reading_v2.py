@@ -316,8 +316,9 @@ def main() -> int:
     configuration = patterns_node.get("configuration") or {}
     check(16, "1.4 carries the separate 1.4.1 configuration analysis",
           configuration.get("number") == "1.4.1"
-          and len(configuration.get("steps") or []) == 4
-          and configuration.get("qualified") is False)
+          and len(configuration.get("steps") or []) == 7
+          and configuration.get("qualified") is False
+          and len(configuration.get("triad") or []) == 3)
     check(17, "configuration analysis lists all five requested stars",
           [item.get("star") for item in configuration.get("placements") or []]
           == ["Tử Vi", "Thiên Phủ", "Vũ Khúc", "Thiên Tướng", "Liêm Trinh"])

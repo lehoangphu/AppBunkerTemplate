@@ -9676,18 +9676,20 @@ contain the same astrology, arranged differently and delivered differently.
 The only thing V2 owns that V1 does not is **which factors are read together**, and that is data:
 `product_synthesis.AXIS_FRAMES`.
 
-### The 1.4.1 configuration check — fact-only and source-locked
+### The 1.4.1 configuration check — evidence-first, still source-locked
 
 The 1.4 overview node includes a separate `1.4.1` block for the requested **Tử Phủ Vũ Tướng Liêm**
-formulation. `reading_v2._configuration_analysis()` lists each requested star and its palace/branch
-from the chart, then records the inspection steps and an explicit withholding conclusion. It does not
-infer strength, disruption, enhancement, or life outcomes from the name. The current source-locked
-ruleset authorizes the four-star structural family (`Tử Vi`, `Thiên Phủ`, `Vũ Khúc`, `Thiên Tướng`)
-as structural evidence only; it has no approved qualification rule for this five-star formulation.
-The block is attached to the `overview:patterns` node, rendered by `fate_reader_v2.js` after the 1.4
-synthesis and before its placement evidence, and included by `_node_rows()` in `user_pdf.py` so the
-visible page and PDF keep the same 1.4.1 order. It is not part of Khối 0 and is only present when the
-reader opens the 1.4 card, following the page's lazy-node contract.
+formulation. `reading_v2._configuration_analysis()` now runs a 7-step deterministic evidence chain:
+(1) identify the five stars, (2) list each star's palace/branch placement, (3) extract each resident
+chính tinh's published state (`Miếu/Vượng/...`), (4) read the Mệnh–Tài–Quan triad's ring markers
+(Thái Tuế / Bác Sĩ / Trường Sinh), (5) compare ngũ hành star↔palace and star↔Bản Mệnh via the
+canonical element cycles, (6) sweep Tuần/Triệt plus listed pressure stars, then (7) conclude with
+coverage only (how many of 5 stars are present). It still withholds named-rank qualification and life
+outcome language because no approved qualification rule exists for this five-star formulation. The
+block is attached to `overview:patterns`, rendered by `fate_reader_v2.js` after the 1.4 synthesis and
+before placement evidence, and included by `_node_rows()` in `user_pdf.py`, so page and PDF preserve
+the same 1.4.1 order. It is not part of Khối 0 and appears only when the reader opens card 1.4 under
+the lazy-node contract.
 
 ### The axis and palace synthesis — additive to the approved policy
 

@@ -54,9 +54,11 @@ automatically.
 ## Work and recovery
 
 The worker loads [the one-task contract](execute.md) only for claimed work. The task AI inspects
-the actual instruction, all attachments and required repository instructions, builds and ships,
-writes its structured result, then **ends normally**. The supervisor owns heartbeats, notification,
-queue completion and returning to wait; the AI does none of those.
+the actual instruction, all attachments and required repository instructions, **finishes the full
+shipping path** (including pushing to `main` when that repository deploys from `main`), writes its
+structured result, then **ends normally**. A claim is not completion: scheduled-worker mode must run
+the assigned task through merge/deploy verification or report a real blocker. The supervisor owns
+heartbeats, notification, queue completion and returning to wait; the AI does none of those.
 
 Failures, missing results and uncertain execution pause the worker; **no automatic AI retries**.
 Inspect `status` and the retained task evidence before explicit recovery:
