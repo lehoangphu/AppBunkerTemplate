@@ -71,6 +71,7 @@ from . import periods
 from . import product_crosscheck
 from . import product_interpretation as pi
 from . import product_synthesis as ps
+from . import relations
 from . import synthesis_roles as sr
 from . import user_reading as ur
 
@@ -79,7 +80,7 @@ MODE_V2 = "READING_STRUCTURE_V2"
 #: Bumped when the *shape* of this composition changes — a part, a node kind, a payload key. It is
 #: not a semantic identity and never participates in one: ``semanticSnapshotId`` still says what the
 #: chart means, and this says how it was arranged.
-STRUCTURE_VERSION = "FR_READING_STRUCTURE_V2_v2.1"
+STRUCTURE_VERSION = "FR_READING_STRUCTURE_V2_v2.2"
 
 #: Two sentences are the same statement at or above this similarity. See :func:`_near`.
 NEAR_RATIO = 0.90
@@ -611,24 +612,52 @@ _CONFIGURATION_STARS = (
 
 
 def _configuration_analysis(chart: dict) -> dict:
-    """Return a deterministic, evidence-first 1.4.1 inspection for the five-star formulation.
+    """Return the ten-check, evidence-first 1.4.1 inspection for the five-star formulation.
 
-    This section increases depth but remains source-locked: it reports positions, ring markers,
-    ngũ hành mechanics and structural pressure signs, without turning those facts into a named-rank
-    verdict for the five-star set.
+    The reference checklist is deliberately implemented as a read model, not as a second astrology
+    engine. Every row below is assembled from chart data already computed by ``tuvi`` or from the
+    canonical foundation/star catalogues. The result can therefore explain *why* the five-star
+    structure deserves a deeper reading while still refusing an unsourced school-specific ranking.
     """
     from . import foundation
     from . import star_traits
     from . import tuvi
 
     def _branch_base(branch_name: str) -> str:
-        return str(branch_name or "").strip().rstrip("+-")
+        return str(branch_name or "").strip().strip("+-")
 
     def _ring_entry(palace: dict, ring_names: set[str]) -> str:
         for item in palace.get("stars") or ():
             if item.get("kind") == "vòng" and str(item.get("name") or "") in ring_names:
                 return str(item.get("name") or "")
         return ""
+
+    def _branch_index(palace: dict) -> int | None:
+        try:
+            return int(palace.get("branch"))
+        except (TypeError, ValueError):
+            return None
+
+    def _polarity(palace: dict) -> str:
+        branch = _branch_index(palace)
+        if branch is None:
+            return ""
+        # The canonical branch order starts at Tý (Dương) and alternates Âm/Dương.
+        return "Dương" if branch % 2 == 0 else "Âm"
+
+    def _find_star(name: str) -> dict | None:
+        for palace in chart.get("palaces") or ():
+            for item in palace.get("stars") or ():
+                raw = str(item.get("name") or "").strip()
+                if raw == name or raw.startswith(name + " "):
+                    return {"star": name, "palace": palace, "item": item}
+        return None
+
+    def _triad_text(rows: list[dict], key: str, label: str) -> str:
+        return "; ".join(
+            f'{row["palace"]} ({row["branch"] or "?"}): {label}={row.get(key) or "-"}'
+            for row in rows
+        ) or "Chưa đủ dữ liệu tam hợp Mệnh–Tài–Quan."
 
     relation_labels = {
         foundation.RELATION_MENH_SINH_CUC: "sao sinh hành cung",
@@ -652,6 +681,7 @@ def _configuration_analysis(chart: dict) -> dict:
         palace_name = str(palace.get("name") or "")
         if palace_name:
             palaces_by_name[palace_name] = palace
+        branch = _branch_index(palace)
         for star in palace.get("stars") or ():
             name = str(star.get("name") or "").strip()
             for canonical, short in _CONFIGURATION_STARS:
@@ -661,8 +691,9 @@ def _configuration_analysis(chart: dict) -> dict:
                         "short": short,
                         "palace": palace_name,
                         "branch": str(palace.get("branchName") or ""),
+                        "branchIndex": branch,
                         "kind": str(star.get("kind") or ""),
-                        "state": str(star.get("state") or "").strip(),
+                        "state": str(star.get("bright") or star.get("state") or "").strip(),
                     })
                     break
 
@@ -696,22 +727,48 @@ def _configuration_analysis(chart: dict) -> dict:
         triad_rows.append({
             "palace": palace_name,
             "branch": branch,
+            "branchIndex": _branch_index(palace),
+            "polarity": _polarity(palace),
             "thaiTue": _ring_entry(palace, ring_thai_tue),
             "locTon": _ring_entry(palace, ring_loc_ton),
             "trangSinh": _ring_entry(palace, ring_trang_sinh),
         })
-    triad_text = "; ".join(
-        f'{row["palace"]} ({row["branch"]}): Thái Tuế={row["thaiTue"] or "-"}, '
-        f'Lộc Tồn={row["locTon"] or "-"}, Trường Sinh={row["trangSinh"] or "-"}'
-        for row in triad_rows
-    ) or "Chưa đủ dữ liệu tam hợp Mệnh–Tài–Quan."
+    triad_text = _triad_text(triad_rows, "thaiTue", "Thái Tuế")
+
+    menh_branch = _branch_index(palaces_by_name.get("Mệnh") or {})
+    triad_branch_set = set()
+    if menh_branch is not None:
+        triad_branch_set = {menh_branch, *relations.trine_partners(menh_branch)}
+    triad_names = {row["palace"] for row in triad_rows}
+    in_triad = [item for item in present if item.get("palace") in triad_names]
+    resident_in_triad = [item for item in in_triad if item.get("kind") == "chính"]
+    same_trine = len(present) == len(_CONFIGURATION_STARS) and len(resident_in_triad) == len(_CONFIGURATION_STARS)
+    triad_branch_label = "–".join(
+        row["branch"] for name in ("Mệnh", "Quan Lộc", "Tài Bạch")
+        for row in triad_rows if row["palace"] == name and row["branch"]
+    )
+    formation_text = (
+        f'Đủ cả 5 sao chính tinh trong tam hợp Mệnh–Tài–Quan '
+        f'({triad_branch_label}): '
+        "đây là một cấu trúc liên kết theo trục, không phải năm sao rải rác trên toàn bàn."
+        if same_trine else
+        f'Mới ghi nhận {len(in_triad)}/{len(_CONFIGURATION_STARS)} sao chính tinh trong tam hợp '
+        "Mệnh–Tài–Quan; cần giữ trạng thái này là chưa đủ cấu trúc năm sao."
+    )
+    formation = {
+        "complete": same_trine,
+        "residentCount": len(resident_in_triad),
+        "triadBranches": [row["branch"] for row in triad_rows if row["branch"]],
+        "triadPalaces": [row["palace"] for row in triad_rows],
+        "text": formation_text,
+    }
 
     traits_table = star_traits.lookup()
     ngu_hanh_lines = []
     menh_element = str(((chart.get("banMenh") or {}).get("element")) or "")
     for item in present:
         branch = _branch_base(item.get("branch") or "")
-        branch_element = board.BRANCH_ELEMENT.get(branch, "")
+        branch_element = _branch_base(board.BRANCH_ELEMENT.get(branch, ""))
         star_element, _nature = star_traits.traits_for(item["star"], traits_table)
         if not branch_element or not star_element:
             continue
@@ -730,9 +787,64 @@ def _configuration_analysis(chart: dict) -> dict:
                 f'{item["star"]} ({star_element}) so với Bản Mệnh {menh_element}: '
                 f'{relation_labels.get(relation, "đối chiếu ngũ hành")}'
             )
+    menh_cuc = foundation.menh_cuc_relation(chart)
+    menh_cuc_text = ""
+    if menh_cuc:
+        menh_cuc_text = (
+            f'{menh_cuc.label_vi} (Cục {menh_cuc.cuc_element} — Bản Mệnh {menh_cuc.menh_element}).'
+        )
     ngu_hanh_text = "; ".join(ngu_hanh_lines) or "Chưa đủ dữ kiện hành sao/hành cung để lập bảng đối chiếu ngũ hành."
+    if menh_cuc_text:
+        ngu_hanh_text = menh_cuc_text + " " + ngu_hanh_text
+
+    profile = foundation.yin_yang_profile(chart)
+    triad_polarity_text = "; ".join(
+        f'{row["palace"]} tại {row["branch"]}: {row["polarity"] or "chưa xác định"}'
+        for row in triad_rows
+    )
+    if profile:
+        yin_yang_text = (
+            f'Can năm {profile.year_stem} thuộc {"Dương" if profile.year_stem_polarity.value == "DUONG" else "Âm"}; '
+            f'{"nam" if profile.gender.value == "NAM" else "nữ"} mệnh; đại vận đi '
+            f'{"thuận" if profile.decade_direction.value == "THUAN" else "nghịch"}. '
+            f'Tam hợp Mệnh–Tài–Quan: {triad_polarity_text or "chưa đủ dữ liệu"}.'
+        )
+    else:
+        yin_yang_text = "Chưa đủ dữ liệu can năm và giới tính để đối chiếu Âm/Dương."
+
+    sun = _find_star("Thái Dương")
+    moon = _find_star("Thái Âm")
+    sun_moon_parts = []
+    if sun:
+        sun_moon_parts.append(
+            f'Thái Dương {sun["item"].get("bright", "")} tại {sun["palace"].get("name", "")} '
+            f'({sun["palace"].get("branchName", "")})'.strip()
+        )
+    if moon:
+        sun_moon_parts.append(
+            f'Thái Âm {moon["item"].get("bright", "")} tại {moon["palace"].get("name", "")} '
+            f'({moon["palace"].get("branchName", "")})'.strip()
+        )
+    same_sun_moon = bool(sun and moon and sun["palace"] is moon["palace"])
+    natal_luc = next((item for item in chart.get("tuHoa") or () if item.get("label") == "Hóa Lộc"), None)
+    if same_sun_moon:
+        sun_moon_parts.append("hai sao đồng cung")
+    if natal_luc and natal_luc.get("star") == "Thái Âm":
+        sun_moon_parts.append(
+            f'Hóa Lộc (Thái Âm) tại {natal_luc.get("palace", "")} ({natal_luc.get("branchName", "")})'
+        )
+    sun_moon_text = "; ".join(sun_moon_parts) or "Chưa đủ dữ liệu Thái Âm và Thái Dương để đối chiếu."
 
     disruption_hits = []
+    pressure_rows = []
+    for palace_name in ("Mệnh", "Tài Bạch", "Quan Lộc"):
+        palace = palaces_by_name.get(palace_name) or {}
+        hits = []
+        for star in palace.get("stars") or ():
+            star_name = str(star.get("name") or "")
+            if star_name in sat_tinh or star_name.startswith("Tuần") or star_name.startswith("Triệt"):
+                hits.append(star_name)
+        pressure_rows.append({"palace": palace_name, "branch": palace.get("branchName", ""), "stars": hits})
     for palace in chart.get("palaces") or ():
         palace_name = str(palace.get("name") or "")
         branch = str(palace.get("branchName") or "")
@@ -744,21 +856,113 @@ def _configuration_analysis(chart: dict) -> dict:
                 disruption_hits.append(f"{star_name} tại {palace_name} ({branch})")
     disruption_text = "; ".join(disruption_hits) if disruption_hits else "Không thấy dấu hiệu Tuần/Triệt hoặc sát tinh trong dữ liệu hiện có."
 
+    pressure_text = "; ".join(
+        f'{row["palace"]} ({row["branch"]}): {", ".join(row["stars"]) or "không ghi nhận"}'
+        for row in pressure_rows
+    )
+    direct_cuts = [
+        f'{row["palace"]} ({row["branch"]}) có {", ".join(row["stars"])}'
+        for row in pressure_rows if any(s in ("Tuần", "Triệt") for s in row["stars"])
+    ]
+    cut_text = (
+        "Có Tuần/Triệt án trực tiếp tại " + "; ".join(direct_cuts) + "."
+        if direct_cuts else
+        "Không có Tuần/Triệt án trực tiếp lên ba cung Mệnh–Tài–Quan trong dữ liệu này."
+    )
+
+    support_names = {"Tuần", "Triệt", *sat_tinh}
+    support_rows = []
+    pairs = {
+        frozenset(("Đào Hoa", "Hồng Loan")): "Đào Hoa–Hồng Loan",
+        frozenset(("Tả Phụ", "Hữu Bật")): "Tả Phụ–Hữu Bật",
+        frozenset(("Văn Xương", "Văn Khúc")): "Văn Xương–Văn Khúc",
+        frozenset(("Thiên Khôi", "Thiên Việt")): "Thiên Khôi–Thiên Việt",
+    }
+    triad_star_set = set()
+    for row in triad_rows:
+        palace = palaces_by_name.get(row["palace"]) or {}
+        chosen = []
+        for item in palace.get("stars") or ():
+            name = str(item.get("name") or "")
+            if item.get("kind") != "phụ" or name in support_names or name.startswith("L."):
+                continue
+            chosen.append(name)
+            triad_star_set.add(name)
+        support_rows.append({"palace": row["palace"], "branch": row["branch"], "stars": chosen[:6]})
+    pair_names = [label for group, label in pairs.items() if group <= triad_star_set]
+    support_text = "; ".join(
+        f'{row["palace"]} ({row["branch"]}): {", ".join(row["stars"]) or "không có sao phụ nổi bật được chọn"}'
+        for row in support_rows
+    )
+    if pair_names:
+        support_text += ". Bộ sao đôi ghi nhận: " + ", ".join(pair_names) + "."
+    hoa_text = "; ".join(
+        f'{item.get("label", "")} {item.get("star", "")} tại {item.get("palace", "")} ({item.get("branchName", "")})'
+        + (" — trong trục Mệnh–Tài–Quan" if item.get("branch") in triad_branch_set else "")
+        for item in chart.get("tuHoa") or ()
+    )
+    if hoa_text:
+        support_text += " Tứ Hóa bản mệnh: " + hoa_text + "."
+
+    conclusion_bits = []
+    if same_trine:
+        conclusion_bits.append("5/5 chính tinh nằm trên cùng tam hợp Mệnh–Tài–Quan")
+    else:
+        conclusion_bits.append(f'{len(in_triad)}/5 chính tinh nằm trên tam hợp Mệnh–Tài–Quan')
+    if all(item.get("state") and item.get("state") != "Hãm" for item in present):
+        conclusion_bits.append("các sao đã có trạng thái được ghi nhận không rơi vào Hãm")
+    if not direct_cuts:
+        conclusion_bits.append("ba cung trục không bị Tuần/Triệt án trực tiếp")
+    else:
+        conclusion_bits.append("trục có điểm cần cân nhắc do Tuần/Triệt án trực tiếp")
+    conclusion_text = (
+        "Kết luận cấu trúc: " + "; ".join(conclusion_bits) + ". "
+        "Đây là nền chứng cứ để luận Mệnh–Tài–Quan theo một trục liên kết; các vòng và sao phụ "
+        "bổ sung sắc thái, còn lực cắt phải được cân cùng chính tinh thay vì đọc tách rời. "
+        "Khối này xác nhận cấu trúc và mức độ đầy đủ của dữ kiện, không tự gắn nhãn xếp hạng học phái."
+    )
+
+    def _step(label: str, facts: str, reading: str) -> dict:
+        """Keep the evidence and its reading attached so the UI cannot show a bare inventory."""
+        return {"label": label, "value": f"{facts} Cách đọc: {reading}"}
+
     return {
         "number": "1.4.1",
         "title": "Nhận diện cách cục đặc biệt: Tử Phủ Vũ Tướng Liêm",
-        "summary": "Đọc sâu theo chuỗi chứng cứ (vị trí, trạng thái, tam hợp, ngũ hành, lực phá), không suy diễn thành xếp loại cách cục.",
+        "summary": "Đọc theo checklist 10 bước: xác định đủ cấu trúc, rồi lần lượt cân vị trí, ngũ hành, Âm/Dương, Nhật Nguyệt, ba vòng, lực cắt và sao hỗ trợ.",
         "steps": [
-            {"label": "Bước 1 — Nhận diện bộ sao", "value": "Tử Vi, Thiên Phủ, Vũ Khúc, Thiên Tướng và Liêm Trinh."},
-            {"label": "Bước 2 — Đối chiếu vị trí 12 cung", "value": location_text or "Chưa có dữ liệu vị trí để đối chiếu."},
-            {"label": "Bước 3 — Trích trạng thái chính tinh tại cung đóng", "value": principal_state_text},
-            {"label": "Bước 4 — Kiểm tra tam hợp Mệnh–Tài–Quan theo vòng", "value": triad_text},
-            {"label": "Bước 5 — Đối chiếu ngũ hành sao/cung và sao/Bản Mệnh", "value": ngu_hanh_text},
-            {"label": "Bước 6 — Quét lực phá (Tuần/Triệt, sát tinh)", "value": disruption_text},
-            {"label": "Kết luận", "value": f"Đã ghi nhận {len(present)}/{len(_CONFIGURATION_STARS)} sao trong dữ liệu lá số. Bản 1.4.1 hiện chỉ chốt dữ kiện cấu trúc, chưa xếp loại riêng tổ hợp năm sao."},
+            _step("Bước 1 — Xác định đúng vị trí của 5 sao",
+                   formation_text + " " + (location_text or "Chưa có dữ liệu vị trí để đối chiếu.")
+                   + " Độ sáng: " + principal_state_text,
+                   "đọc năm sao như một chuỗi Mệnh–Quan–Tài liên kết, không tách thành năm sao rải rác."),
+            _step("Bước 2 — Xét ngũ hành giữa sao, cung, Cục và Bản Mệnh", ngu_hanh_text,
+                   "giữ cả chiều sinh và khắc trong cùng một đoạn; quan hệ ngũ hành là cơ chế cần cân, không tự biến thành nhãn tốt/xấu."),
+            _step("Bước 3 — Xét Âm Dương của sao, cung và tuổi", yin_yang_text,
+                   "nếu trục cốt lõi nằm trên các chi Dương trong khi chủ thể là Âm nữ, vai trò xã hội có thể biểu hiện chủ động hơn cảm giác bên trong; đây là tương phản cần kiểm chứng, không phải phán tính cách một chiều."),
+            _step("Bước 4 — Kiểm tra Thái Âm và Thái Dương", sun_moon_text,
+                   "Nhật Nguyệt là lớp môi trường và nguồn lực bên ngoài cần được cân cùng trục chính, không được bỏ qua khi đánh giá độ đầy đủ của cấu trúc."),
+            _step("Bước 5 — Xem tam hợp Mệnh–Tài–Quan trong vòng Thái Tuế", triad_text,
+                   "vòng này cho biết trục quyền lực vận hành thiên về trực diện hay qua trí, quan hệ và cách xử lý tình thế; phải đọc như một sắc thái của trục, không thay cho chính tinh."),
+            _step("Bước 6 — Xem tam hợp của vòng Lộc Tồn", _triad_text(triad_rows, "locTon", "Lộc Tồn/Bác Sĩ"),
+                   "xác định cách nguồn lực được vận động qua ba cung, thay vì mặc định rằng có một dòng tài lộc thụ động chỉ vì tên vòng có chữ Lộc."),
+            _step("Bước 7 — Xem tam hợp của vòng Trường Sinh", _triad_text(triad_rows, "trangSinh", "Trường Sinh"),
+                   "đọc nhịp phát triển, suy giảm và chuyển pha của trục; vòng này bổ sung nhịp vận hành, không tự quyết định kết quả đời sống."),
+            _step("Bước 8 — Kiểm tra Sát tinh, Kỵ, Hình, Không và ám tinh",
+                   pressure_text + (". Toàn bàn: " + disruption_text if disruption_text else ""),
+                   "đặt áp lực đúng vào cung mà nó chạm: Mệnh là cách ra quyết định, Quan là biến động cấu trúc và con người, Tài là yêu cầu kiểm soát rủi ro; không chuyển thành dự báo sự kiện."),
+            _step("Bước 9 — Kiểm tra Tuần và Triệt", cut_text,
+                   "nếu ba cung lõi không bị án trực tiếp thì chính tinh được đọc nguyên vị trí, nhưng ảnh hưởng của các cung bị cắt ở tam hợp/xung chiếu vẫn phải giữ đúng mức giảm đã quy ước."),
+            _step("Bước 10 — Xét cát tinh, trung tinh và các bộ sao đôi",
+                   support_text or "Chưa đủ dữ liệu sao hỗ trợ để đối chiếu.",
+                   "dùng sao đôi và tứ hóa để tinh chỉnh cách biểu hiện của trục, không để chúng lấn át thứ tự chính tinh → tứ hóa → lực cắt → sao phụ."),
+            {"label": "Kết luận", "value": conclusion_text},
         ],
         "placements": ordered,
         "triad": triad_rows,
+        "formation": formation,
+        "pressure": pressure_rows,
+        "support": support_rows,
+        "sunMoon": {"samePalace": same_sun_moon, "text": sun_moon_text},
         "qualified": False,
     }
 

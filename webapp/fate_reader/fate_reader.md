@@ -9676,20 +9676,27 @@ contain the same astrology, arranged differently and delivered differently.
 The only thing V2 owns that V1 does not is **which factors are read together**, and that is data:
 `product_synthesis.AXIS_FRAMES`.
 
-### The 1.4.1 configuration check — evidence-first, still source-locked
+### The 1.4.1 configuration check — ten-step, evidence-first and still source-locked
 
 The 1.4 overview node includes a separate `1.4.1` block for the requested **Tử Phủ Vũ Tướng Liêm**
-formulation. `reading_v2._configuration_analysis()` now runs a 7-step deterministic evidence chain:
-(1) identify the five stars, (2) list each star's palace/branch placement, (3) extract each resident
-chính tinh's published state (`Miếu/Vượng/...`), (4) read the Mệnh–Tài–Quan triad's ring markers
-(Thái Tuế / Bác Sĩ / Trường Sinh), (5) compare ngũ hành star↔palace and star↔Bản Mệnh via the
-canonical element cycles, (6) sweep Tuần/Triệt plus listed pressure stars, then (7) conclude with
-coverage only (how many of 5 stars are present). It still withholds named-rank qualification and life
-outcome language because no approved qualification rule exists for this five-star formulation. The
-block is attached to `overview:patterns`, rendered by `fate_reader_v2.js` after the 1.4 synthesis and
-before placement evidence, and included by `_node_rows()` in `user_pdf.py`, so page and PDF preserve
-the same 1.4.1 order. It is not part of Khối 0 and appears only when the reader opens card 1.4 under
-the lazy-node contract.
+formulation. `reading_v2._configuration_analysis()` now follows the ten-check reference sequence:
+(1) verify the five resident chính tinh are actually on the Mệnh–Tài–Quan trine and show their exact
+placements, (2) compare star, palace, Cục and Bản Mệnh ngũ hành, (3) compare Âm/Dương of the birth
+year, gender and three core branches, (4) inspect Nhật Nguyệt and any Hóa Lộc link, (5) read the
+Thái Tuế ring across the trine, (6) read the Lộc Tồn/Bác Sĩ ring, (7) read the Trường Sinh ring,
+(8) localise Sát tinh, Hóa Kỵ, Thiên Hình, Không/Kiếp and the listed pressure markers, (9) check
+whether Tuần/Triệt directly covers the core trine, and (10) list supporting stars, useful paired
+stars and the natal four transformations. A separate conclusion joins those observations into a
+structural statement, while `qualified` remains false: no named-rank or life-outcome verdict is
+invented without an approved qualification rule for this five-star formulation.
+
+The block is assembled only from the chart's computed placements, `foundation.py`'s canonical
+relations, `star_traits.py`'s catalogue and the three published ring tables. It is attached to
+`overview:patterns`, rendered by `fate_reader_v2.js` after the 1.4 synthesis and before placement
+evidence, and included by `_node_rows()` in `user_pdf.py`, so page and PDF preserve the same 1.4.1
+order. It is not part of Khối 0 and appears only when the reader opens card 1.4 under the lazy-node
+contract. The acceptance suite locks the ten labels, the fixture's complete Tý–Thìn–Thân trine and
+the presence of all requested intersections.
 
 ### The axis and palace synthesis — additive to the approved policy
 

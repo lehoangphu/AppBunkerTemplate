@@ -316,8 +316,9 @@ def main() -> int:
     configuration = patterns_node.get("configuration") or {}
     check(16, "1.4 carries the separate 1.4.1 configuration analysis",
           configuration.get("number") == "1.4.1"
-          and len(configuration.get("steps") or []) == 7
+          and len(configuration.get("steps") or []) == 11
           and configuration.get("qualified") is False
+          and (configuration.get("formation") or {}).get("complete") is True
           and len(configuration.get("triad") or []) == 3)
     check(17, "configuration analysis lists all five requested stars",
           [item.get("star") for item in configuration.get("placements") or []]
@@ -326,8 +327,22 @@ def main() -> int:
         str(value) for step in configuration.get("steps") or []
         for value in (step.get("label", ""), step.get("value", ""))
     ).lower()
-    check(18, "configuration analysis withholds unsupported qualification language",
-          not any(term in config_text for term in ("đắc", "phá cách", "mạnh", "yếu", "giàu", "quý")))
+    check(18, "configuration analysis keeps qualification source-locked",
+          not any(term in config_text for term in ("đắc cách", "phá cách", "cách mạnh", "cách yếu", "giàu", "quý")))
+    check(19, "configuration analysis follows the ten-check reference sequence",
+          [step.get("label", "") for step in configuration.get("steps") or []][:10]
+          == [f"Bước {i} — " + label for i, label in enumerate((
+              "Xác định đúng vị trí của 5 sao", "Xét ngũ hành giữa sao, cung, Cục và Bản Mệnh",
+              "Xét Âm Dương của sao, cung và tuổi", "Kiểm tra Thái Âm và Thái Dương",
+              "Xem tam hợp Mệnh–Tài–Quan trong vòng Thái Tuế", "Xem tam hợp của vòng Lộc Tồn",
+              "Xem tam hợp của vòng Trường Sinh",
+              "Kiểm tra Sát tinh, Kỵ, Hình, Không và ám tinh", "Kiểm tra Tuần và Triệt",
+              "Xét cát tinh, trung tinh và các bộ sao đôi"), start=1)],
+          ", ".join(step.get("label", "") for step in configuration.get("steps") or []))
+    check(20, "configuration analysis exposes the key reference intersections",
+          all(term in config_text for term in ("tý–thìn–thân", "miếu", "vượng", "cục sinh mệnh",
+                                                "âm dương", "thái âm", "thái tuế", "lộc tồn",
+                                                "trường sinh", "tuần", "cát tinh")))
     axis_numbers = [card["number"] for card in parts["phan-2"]["cards"]]
     check(16, "Phần 2 is exactly five life axes 2.1–2.5",
           axis_numbers == ["2.1", "2.2", "2.3", "2.4", "2.5"], ", ".join(axis_numbers))
