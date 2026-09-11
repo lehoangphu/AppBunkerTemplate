@@ -1,4 +1,4 @@
-"""Platform-wide Google sign-in, shared by every app.
+"""Platform-wide Apple and Google sign-in, shared by every app.
 
 Every app in this repo runs inside the one Flask process on the one origin, so a single signed
 session cookie set at ``/`` is sent to every app path automatically. That is the whole mechanism
@@ -8,15 +8,16 @@ The login control itself lives in the shared ``base.html`` (and the home masthea
 every app without each app knowing anything about auth. Apps read the signed-in user through the
 ``current_user`` template global injected here.
 
-Degradation follows the house rule: when ``GOOGLE_CLIENT_ID`` / ``GOOGLE_CLIENT_SECRET`` are unset
-the whole capability disables itself — the button is hidden, ``/auth/*`` returns a tidy 503, and
-every app still loads exactly as before. Nothing else in the site depends on being signed in.
+Degradation follows the house rule: when the configured provider credentials are unset, that
+provider disables itself and the other provider can still be used. If both are unset, the button is
+hidden, the provider endpoints return a tidy 503, and every app still loads exactly as before.
 """
 
 from __future__ import annotations
 
 import os
 import secrets
+import time
 from urllib.parse import urlparse
 
 import requests
@@ -41,6 +42,9 @@ _GOOGLE_METADATA_URL = "https://accounts.google.com/.well-known/openid-configura
 # carrying Google's public keys. We still check audience and issuer ourselves below.
 _GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
 _GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
+_APPLE_JWKS_URL = "https://appleid.apple.com/auth/keys"
+_APPLE_ISSUER = "https://appleid.apple.com"
+_apple_jwks_cache: tuple[float, dict] | None = None
 
 # The key under which the signed-in user is kept in the Flask session.
 _SESSION_KEY = "user"
@@ -52,6 +56,11 @@ bp = Blueprint("auth", __name__, url_prefix="/auth")
 def is_configured() -> bool:
     """True when Google credentials are present, so sign-in can actually work."""
     return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
+
+
+def is_apple_configured() -> bool:
+    """True when the native Apple login audience is configured for this app."""
+    return bool(os.environ.get("APPLE_CLIENT_ID", "").strip())
 
 
 def _native_audiences() -> set[str]:
@@ -151,7 +160,7 @@ def init_app(app) -> None:
     @app.context_processor
     def _inject_user():
         # Available to every template, so base.html can render the button on every app.
-        return {"current_user": current_user(), "auth_enabled": is_configured()}
+        return {"current_user": current_user(), "auth_enabled": is_configured() or is_apple_configured()}
 
 
 @bp.route("/login")
@@ -255,6 +264,73 @@ def native():
     return jsonify(ok=True, user=session[_SESSION_KEY])
 
 
+def _apple_client_id() -> str:
+    return os.environ.get("APPLE_CLIENT_ID", "").strip()
+
+
+def _apple_signing_key(token: str):
+    """Return Apple's RSA key for a token header, refreshing the short-lived JWKS cache."""
+    import jwt
+
+    global _apple_jwks_cache
+    header = jwt.get_unverified_header(token)
+    kid = header.get("kid")
+    if not kid or header.get("alg") != "RS256":
+        return None
+    now = time.time()
+    if _apple_jwks_cache is None or now - _apple_jwks_cache[0] >= 3600:
+        try:
+            response = requests.get(_APPLE_JWKS_URL, timeout=10)
+            response.raise_for_status()
+            _apple_jwks_cache = (now, response.json())
+        except (requests.RequestException, ValueError):
+            current_app.logger.warning("Apple signing-key fetch failed", exc_info=True)
+            return None
+    for key in (_apple_jwks_cache[1].get("keys") or []):
+        if key.get("kid") == kid and key.get("kty") == "RSA":
+            return jwt.algorithms.RSAAlgorithm.from_jwk(key)
+    return None
+
+
+def _verify_apple_identity_token(token: str) -> dict | None:
+    """Verify a native Sign in with Apple identity token and return its claims."""
+    import jwt
+
+    try:
+        key = _apple_signing_key(token)
+        if key is None:
+            return None
+        claims = jwt.decode(
+            token, key=key, algorithms=["RS256"],
+            audience=_apple_client_id(), issuer=_APPLE_ISSUER,
+        )
+    except (jwt.PyJWTError, TypeError, ValueError):
+        current_app.logger.warning("Apple identity-token verification failed", exc_info=True)
+        return None
+    return claims if claims.get("sub") else None
+
+
+@bp.route("/apple/native", methods=["POST"])
+def apple_native():
+    """Establish the shared session from a native Sign in with Apple identity token."""
+    if not is_apple_configured():
+        return jsonify(error="Sign in with Apple is not configured"), 503
+    supplied = request.get_json(silent=True) or {}
+    token = supplied.get("identity_token")
+    if not token:
+        return jsonify(error="missing identity_token"), 400
+    claims = _verify_apple_identity_token(token)
+    if claims is None:
+        return jsonify(error="invalid identity_token"), 401
+    email = claims.get("email") or supplied.get("email")
+    name = supplied.get("name") or email or "Apple user"
+    session[_SESSION_KEY] = {
+        "sub": "apple:" + claims["sub"], "email": email,
+        "name": name, "picture": None,
+    }
+    return jsonify(ok=True, user=session[_SESSION_KEY])
+
+
 @bp.route("/logout", methods=["POST", "GET"])
 def logout():
     """Sign out everywhere by dropping the shared session, then return to the current page."""
@@ -266,4 +342,7 @@ def logout():
 @bp.route("/me")
 def me():
     """JSON view of the auth state, for any app that wants to react to it client-side."""
-    return jsonify(enabled=is_configured(), authenticated=current_user() is not None, user=current_user())
+    return jsonify(
+        enabled=is_configured() or is_apple_configured(),
+        authenticated=current_user() is not None, user=current_user(),
+    )

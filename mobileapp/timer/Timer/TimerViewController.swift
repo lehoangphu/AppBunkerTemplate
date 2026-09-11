@@ -2,7 +2,7 @@ import UIKit
 import WebKit
 
 /// The whole app: a `WKWebView` onto the deployed Timer, plus the native glue a browser cannot give
-/// it — Google Sign-In (`AuthCoordinator`) and a screen that stays awake while a chain runs.
+/// it — native Apple/Google sign-in (`AuthCoordinator`) and a screen that stays awake while a chain runs.
 final class TimerViewController: UIViewController {
 
     private var webView: WKWebView!
@@ -199,10 +199,10 @@ extension TimerViewController: WKNavigationDelegate {
 
         switch url.path {
         case "/auth/login":
-            // Google's OAuth cannot run in a WebView; sign in natively instead.
+            // OAuth cannot run in a WebView; offer the native Google and Apple flows instead.
             let next = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "next" })?.value
-            auth.signIn(next: next ?? AppConfig.baseURL.path)
+            auth.presentSignInChoices(next: next ?? AppConfig.baseURL.path)
             decisionHandler(.cancel)
 
         case "/auth/logout":

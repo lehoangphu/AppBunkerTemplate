@@ -31,3 +31,7 @@ GOOGLE_IOS_REVERSED_CLIENT_ID = com.googleusercontent.apps.000000000000-xxxxxxxx
 // serverClientID so the sign-in also yields a server auth code addressed to the backend. The ID
 // token audience is still the iOS client above; see mobileapp/timer/README.md.
 GOOGLE_WEB_CLIENT_ID = 000000000000-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy.apps.googleusercontent.com
+
+// The App ID used as the audience for the native Sign in with Apple identity token. Enable the
+// Sign in with Apple capability for this bundle id in the Apple Developer account.
+APPLE_CLIENT_ID = org.appbunker.timer

@@ -2,8 +2,9 @@ import UIKit
 import WebKit
 import GoogleSignIn
 import OSLog
+import AuthenticationServices
 
-/// Native Google Sign-In, stitched into the site's existing shared Flask session.
+/// Native Apple and Google sign-in, stitched into the site's existing shared Flask session.
 ///
 /// Why this exists at all: Google refuses to run its OAuth consent screen inside an embedded
 /// WebView (it answers `disallowed_useragent`), so the site's own "Sign in with Google" link — a
@@ -29,11 +30,13 @@ import OSLog
 /// is deliberately not marked `@MainActor`: the SDK's completions are untyped closures, and
 /// annotating the class would make calling back into it an isolation error under strict concurrency
 /// without making it any safer than it already is.
-final class AuthCoordinator {
+final class AuthCoordinator: NSObject {
 
     private static let logger = Logger(subsystem: "org.appbunker.timer", category: "authentication")
     private unowned let webView: WKWebView
     private unowned let presenter: UIViewController
+    private var appleAuthorizationController: ASAuthorizationController?
+    private var appleNext: String?
 
     init(webView: WKWebView, presenter: UIViewController) {
         self.webView = webView
@@ -42,8 +45,17 @@ final class AuthCoordinator {
 
     // MARK: Sign in
 
+    /// Show equivalent native login choices when the WebView asks for OAuth.
+    func presentSignInChoices(next: String) {
+        let choices = SignInChoiceViewController(
+            onApple: { [weak self] in self?.signInWithApple(next: next) },
+            onGoogle: { [weak self] in self?.signInWithGoogle(next: next) }
+        )
+        presenter.present(choices, animated: true)
+    }
+
     /// Run the native sign-in and, on success, establish the web session and go to `next`.
-    func signIn(next: String) {
+    private func signInWithGoogle(next: String) {
         guard AppConfig.isSignInConfigured else {
             report(
                 "Sign-in is not configured in this build.",
@@ -70,6 +82,17 @@ final class AuthCoordinator {
             }
             self.handOff(user: user, next: next, announceFailure: true)
         }
+    }
+
+    private func signInWithApple(next: String) {
+        appleNext = next
+        let request = ASAuthorizationAppleIDProvider().createRequest()
+        request.requestedScopes = [.fullName, .email]
+        let controller = ASAuthorizationController(authorizationRequests: [request])
+        controller.delegate = self
+        controller.presentationContextProvider = self
+        appleAuthorizationController = controller
+        controller.performRequests()
     }
 
     /// Re-establish a session silently at launch when the user has signed in before.
@@ -224,6 +247,43 @@ final class AuthCoordinator {
         return String(array.dropFirst().dropLast())   // ["..."] -> "..."
     }
 
+    private func establishAppleSession(
+        identityToken: String,
+        email: String?,
+        name: String?,
+        next: String?
+    ) {
+        guard let tokenLiteral = jsStringLiteral(identityToken) else { return }
+        let emailLiteral = email.flatMap(jsStringLiteral) ?? "null"
+        let nameLiteral = name.flatMap(jsStringLiteral) ?? "null"
+        let navigate: String
+        if let safe = Self.safeNext(next), let nextLiteral = jsStringLiteral(safe) {
+            navigate = "window.location.replace(\(nextLiteral));"
+        } else {
+            navigate = "window.location.reload();"
+        }
+        let js = """
+        const r = await fetch('/auth/apple/native', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ identity_token: \(tokenLiteral), email: \(emailLiteral), name: \(nameLiteral) })
+        });
+        if (!r.ok) { return 'HTTP ' + r.status + ' ' + (await r.text()).slice(0, 200); }
+        \(navigate)
+        return null;
+        """
+        webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let value):
+                if let detail = value as? String { self.report("The site rejected the sign-in.", detail: detail) }
+            case .failure(let error):
+                self.report("Could not complete the sign-in.", detail: error.localizedDescription)
+            }
+        }
+    }
+
     private func report(_ message: String, detail: String?) {
         let alert = UIAlertController(
             title: message,
@@ -238,4 +298,99 @@ final class AuthCoordinator {
         let nsError = error as NSError
         return "\(error.localizedDescription) (\(nsError.domain) \(nsError.code))"
     }
+}
+
+extension AuthCoordinator: ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        presenter.view.window ?? UIWindow(frame: .zero)
+    }
+
+    func authorizationController(
+        controller: ASAuthorizationController,
+        didCompleteWithAuthorization authorization: ASAuthorization
+    ) {
+        guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let data = credential.identityToken,
+              let token = String(data: data, encoding: .utf8) else {
+            report("Apple did not return an identity token.", detail: nil)
+            return
+        }
+        let name = [credential.fullName?.givenName, credential.fullName?.familyName]
+            .compactMap { $0 }
+            .joined(separator: " ")
+        establishAppleSession(
+            identityToken: token,
+            email: credential.email,
+            name: name.isEmpty ? nil : name,
+            next: appleNext
+        )
+        appleNext = nil
+        appleAuthorizationController = nil
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        let nsError = error as NSError
+        if nsError.domain != ASAuthorizationError.errorDomain || nsError.code != ASAuthorizationError.canceled.rawValue {
+            report("Could not sign in with Apple.", detail: Self.errorDetail(error))
+        }
+        appleNext = nil
+        appleAuthorizationController = nil
+    }
+}
+
+private final class SignInChoiceViewController: UIViewController {
+    private let onApple: () -> Void
+    private let onGoogle: () -> Void
+
+    init(onApple: @escaping () -> Void, onGoogle: @escaping () -> Void) {
+        self.onApple = onApple
+        self.onGoogle = onGoogle
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .pageSheet
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        let title = UILabel()
+        title.text = "Sign in to Meditation Timers"
+        title.font = .preferredFont(forTextStyle: .title2)
+        title.textAlignment = .center
+        let subtitle = UILabel()
+        subtitle.text = "Choose an account to save your timer chains."
+        subtitle.textColor = .secondaryLabel
+        subtitle.numberOfLines = 0
+        subtitle.textAlignment = .center
+        let apple = ASAuthorizationAppleIDButton(type: .signIn, style: .black)
+        apple.cornerRadius = 8
+        apple.addTarget(self, action: #selector(appleTapped), for: .touchUpInside)
+        let google = UIButton(type: .system)
+        google.setTitle("Sign in with Google", for: .normal)
+        google.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+        google.heightAnchor.constraint(equalToConstant: 50).isActive = true
+        google.addTarget(self, action: #selector(googleTapped), for: .touchUpInside)
+        let close = UIButton(type: .close)
+        close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [title, subtitle, apple, google])
+        stack.axis = .vertical
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(close)
+        view.addSubview(stack)
+        close.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+            close.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+    }
+
+    @objc private func appleTapped() { dismiss(animated: true, completion: onApple) }
+    @objc private func googleTapped() { dismiss(animated: true, completion: onGoogle) }
+    @objc private func closeTapped() { dismiss(animated: true) }
 }

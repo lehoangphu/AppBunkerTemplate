@@ -1,8 +1,8 @@
 # Meditation Timers — iOS
 
 A thin native shell around the deployed [Timer](../../webapp/timer) web app, with the native glue a
-browser cannot provide: **Google Sign-In into the site's shared session**, and a **screen that stays
-awake while a chain runs**.
+browser cannot provide: **Sign in with Apple or Google into the site's shared session**, and a
+**screen that stays awake while a chain runs**.
 
 It does not re-implement the timer. Everything you see is `https://appbunker.org/timer` in a
 `WKWebView`; this project exists for the three things that page cannot do for itself.
@@ -12,7 +12,7 @@ It does not re-implement the timer. Everything you see is `https://appbunker.org
 | Platform | iOS 16+, iPhone |
 | Language | Swift 5.9, UIKit, no storyboards |
 | Bundle id | `org.appbunker.timer` |
-| Dependency | [GoogleSignIn-iOS](https://github.com/google/GoogleSignIn-iOS) 7.1+ via SPM |
+| Dependency | [GoogleSignIn-iOS](https://github.com/google/GoogleSignIn-iOS) 7.1+ via SPM; Apple AuthenticationServices |
 
 ## Why a native shell at all
 
@@ -33,7 +33,14 @@ played by the page, so the shell claims an `AVAudioSession` in `.playback` at la
 
 ## Setup
 
-### 1. Google Cloud Console
+### 1. Apple Developer account
+
+In Certificates, Identifiers & Profiles, enable **Sign in with Apple** for the App ID
+`org.appbunker.timer`. The Xcode target already declares the capability and presents Apple's official
+authorization button. Keep `APPLE_CLIENT_ID=org.appbunker.timer` in `Config.xcconfig` and configure the
+same audience on the server if you use a different bundle identifier.
+
+### 2. Google Cloud Console
 
 Create an **iOS** OAuth client (APIs & Services → Credentials → Create credentials → OAuth client ID
 → iOS) with bundle id `org.appbunker.timer`. It has **no client secret** — iOS clients are public.
@@ -45,20 +52,21 @@ You now have two client ids that both matter:
 | **iOS** | `GOOGLE_IOS_CLIENT_ID` | this app's `Config.xcconfig`, and the backend's env |
 | **Web** (the site's existing `GOOGLE_CLIENT_ID`) | `serverClientID` | this app's `Config.xcconfig` |
 
-### 2. Backend
+### 3. Backend
 
 The backend must accept the audience this app's tokens carry. Set on the App Service and in the
 repo-root `.env`:
 
 ```
 GOOGLE_IOS_CLIENT_ID=<the iOS client id>
+APPLE_CLIENT_ID=org.appbunker.timer
 ```
 
 See [the audience note](#the-audience-trap) for why this is a set rather than one value, and
 `webapp/auth.py::_native_audiences` for the implementation. Leaving it unset changes nothing for the
 web and Android flows.
 
-### 3. Build
+### 4. Build
 
 The Xcode project is **generated**, not committed — a `.pbxproj` is unreviewable in a diff and
 conflicts on every touch. The spec is [`project.yml`](project.yml).
@@ -85,16 +93,15 @@ build from Xcode; do not use `CODE_SIGNING_ALLOWED=NO`.
 ## How sign-in works
 
 ```
-tap "Sign in with Google"  (a link to /auth/login in the page)
+tap "Sign in"  (a link to /auth/login in the page)
         │
         ▼  intercepted in decidePolicyFor — never allowed to navigate
-   GIDSignIn native sheet
+   native Apple/Google choice sheet
         │
-        ▼  ID token
-   refreshTokensIfNeeded          ← a restored token may be hours old
+        ▼  Apple identity token or Google ID token
+   verify the token on the backend
         │
-        ▼  evaluateJavaScript, INSIDE the page
-   fetch('/auth/native', { credentials: 'include' })
+        ▼  fetch('/auth/apple/native' or '/auth/native') inside the page
         │
         ▼  Set-Cookie lands in the WebView's own jar
    whole site is signed in, exactly as in a desktop browser
@@ -139,6 +146,7 @@ produces a 401 that reads like a bad credential and is really a mismatched audie
 
 | Behaviour | Status |
 | --------- | ------ |
+| Native Sign in with Apple into the shared session | ✅ |
 | Native Google Sign-In into the shared session | ✅ |
 | Silent re-sign-in on launch | ✅ |
 | Screen held awake while a chain runs | ✅ |
@@ -163,7 +171,7 @@ Timer/
   AppDelegate.swift             launch: Google config, audio session, scene wiring
   AppConfig.swift               Info.plist-backed configuration, allowed hosts
   TimerViewController.swift     the WebView, navigation policy, the wake-lock bridge
-  AuthCoordinator.swift         native sign-in, token refresh, the /auth/native hand-off
+  AuthCoordinator.swift         native Apple/Google sign-in, token hand-offs
   Assets.xcassets/              launch background colour, app icon slot
 ```
 
