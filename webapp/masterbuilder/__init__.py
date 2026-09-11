@@ -33,11 +33,12 @@ bp = Blueprint(
 
 _DOCS_DIR = agentdoc.DOCS_DIR
 
-# The published guides, in nav order. api.md is the HTTP reference; agent.md is the operating
-# prompt a worker session is started with.
+# The published guides, in nav order. api.md is the HTTP reference; agent.md is the scheduled-worker
+# bootstrap; agent_codex.md is the synchronous Codex app task contract.
 _DOCS = {
     "api.md": "API reference",
     "agent.md": "Agent instructions",
+    "agent_codex.md": "Codex app agent",
     "execute.md": "Task execution",
     "worker.md": "Worker operations",
 }
