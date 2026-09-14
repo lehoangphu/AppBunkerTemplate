@@ -32,6 +32,7 @@ from flask import (
     url_for,
 )
 from werkzeug.middleware.proxy_fix import ProxyFix
+import accounts
 
 # Google's OpenID Connect discovery document — Authlib pulls the authorize/token/jwks URLs from it,
 # so we never hardcode endpoints that Google may move.
@@ -163,9 +164,40 @@ def init_app(app) -> None:
         return {"current_user": current_user(), "auth_enabled": is_configured() or is_apple_configured()}
 
 
-@bp.route("/login")
+@bp.route("/login", methods=["GET", "POST"])
 def login():
-    """Kick off the Google OAuth dance, remembering where to land afterwards."""
+    """Authenticate a local username/password account."""
+    if request.method == "POST":
+        supplied = request.form
+        user = accounts.authenticate(
+            supplied.get("username", "").strip(), supplied.get("password", "")
+        )
+        if user is None:
+            return jsonify(error="invalid username or password"), 401
+        session[_SESSION_KEY] = user
+        return redirect(_safe_next(supplied.get("next")))
+    return jsonify(error="use POST with username and password"), 405
+
+
+@bp.route("/signup", methods=["POST"])
+def signup():
+    """Create a local account with a recovery email."""
+    supplied = request.form
+    username = supplied.get("username", "").strip()
+    password = supplied.get("password", "")
+    email = supplied.get("email", "").strip()
+    if len(username) < 3 or len(password) < 8 or "@" not in email:
+        return jsonify(error="username, password, and recovery email are required"), 400
+    if not accounts.create_user(username, password, email):
+        return jsonify(error="username already exists"), 409
+    session[_SESSION_KEY] = {
+        "sub": f"local:{username}", "email": email, "name": username, "picture": None
+    }
+    return redirect(_safe_next(supplied.get("next")))
+
+
+def google_login_legacy():
+    """Retained below for provider migration; local login is the public flow."""
     if not is_configured():
         return jsonify(error="Google sign-in is not configured"), 503
     session["next"] = _safe_next(request.args.get("next"))

@@ -28,7 +28,8 @@ from __future__ import annotations
 # "seconds" on one of those would put a wrong word next to a real number, which is worse than no
 # word at all. ``check_telemetry.py`` compares this table against ``scenarios.SCENARIOS`` and fails
 # on any mismatch, because this is exactly the kind of drift nobody notices by reading.
-CATALOGUE: dict[str, dict[str, tuple[str, str]]] = {
+CATALOGUE: dict[str, dict[str, tuple[str, str]]] = {}
+"""
     "bookreader": {
         "book_uploaded": ("Book uploaded", "ms"),
         "book_opened": ("Book opened", ""),
@@ -113,6 +114,7 @@ CATALOGUE: dict[str, dict[str, tuple[str, str]]] = {
         "conversation_cleared": ("Conversation cleared", ""),
     },
 }
+"""
 
 
 def label_for(slug: str, event: str) -> str:

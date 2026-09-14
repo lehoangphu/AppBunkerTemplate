@@ -16,28 +16,7 @@ import robots
 import scenarios
 from feedback import init_app as init_feedback
 from admin import bp as admin_bp
-from anle import bp as anle_bp
-from bookreader import bp as bookreader_bp
-from bookreader.stream import register_stream as register_bookreader_stream
-from fate_reader import bp as fate_reader_bp
-from legalrally import bp as legalrally_bp
-from masterbuilder import bp as masterbuilder_bp
-from meetingapp import bp as meetingapp_bp
-from memorial import bp as memorial_bp
-from prank_sound import bp as prank_sound_bp
-from secondbrain import bp as secondbrain_bp
-from secondbrain.stream import register_stream as register_secondbrain_stream
-from vy_email_system import bp as vy_email_system_bp
 from registry import SUB_APPS
-from timer import bp as timer_bp
-from translatordemo import bp as translatordemo_bp
-from translatordemo.room import register_room as register_translatordemo_room
-from translatordemo.stream import register_stream as register_translatordemo_stream
-from vietnamese import bp as vietnamese_bp
-from vietnamese.room import register_room as register_vietnamese_room
-from vietnamese.stream import register_stream as register_vietnamese_stream
-from voiceassistant import bp as voiceassistant_bp
-from voiceassistant.stream import register_stream as register_voiceassistant_stream
 
 load_dotenv()
 
@@ -64,21 +43,6 @@ admins.init_app(app)
 # its before_request gate runs ahead of any app's own. See webapp/robots.py.
 robots.init_app(app)
 
-app.register_blueprint(translatordemo_bp)
-app.register_blueprint(vietnamese_bp)
-app.register_blueprint(voiceassistant_bp)
-app.register_blueprint(bookreader_bp)
-app.register_blueprint(legalrally_bp)
-app.register_blueprint(meetingapp_bp)
-app.register_blueprint(masterbuilder_bp)
-app.register_blueprint(anle_bp)
-app.register_blueprint(fate_reader_bp)
-app.register_blueprint(timer_bp)
-app.register_blueprint(memorial_bp)
-app.register_blueprint(prank_sound_bp)
-app.register_blueprint(secondbrain_bp)
-app.register_blueprint(vy_email_system_bp)
-
 # The admin console. Deliberately not a registry app: it must not appear on the launcher, must not
 # be framed, and must not count itself as an app open. See webapp/admin/__init__.py.
 app.register_blueprint(admin_bp)
@@ -103,13 +67,6 @@ scenarios.init_app(app)
 # *single* worker. Raising --workers would split rooms across processes and neither half would hear
 # the other. See AGENTS.md.
 sock = Sock(app)
-register_voiceassistant_stream(sock, "/voiceassistant/stream")
-register_translatordemo_stream(sock, "/translatordemo/gpt/stream")
-register_vietnamese_stream(sock, "/vietnamese/gpt/stream")
-register_translatordemo_room(sock, "/translatordemo/gpt/room")
-register_vietnamese_room(sock, "/vietnamese/gpt/room")
-register_bookreader_stream(sock, "/bookreader/stream")
-register_secondbrain_stream(sock)
 
 # The root page of each registered app, keyed by slug. Serving any of these counts as one "open",
 # which powers the home page's "Most used" ordering. Built once from the registry.

@@ -1,7 +1,0 @@
-<resources>
-    <string name="app_name">AppBunker</string>
-    <string name="signin_not_configured">Native Google sign-in isn\'t configured in this build.</string>
-    <string name="signin_failed">Sign-in was cancelled or failed.</string>
-    <string name="no_connection">No internet connection.</string>
-    <string name="retry">Retry</string>
-</resources>

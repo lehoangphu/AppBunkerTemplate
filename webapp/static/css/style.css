@@ -531,12 +531,89 @@ body.is-app .masthead-open {
   border-color: var(--text);
 }
 
-.auth-google {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+.auth-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(15, 16, 32, 0.45);
 }
 
-.auth-g {
-  flex: none;
+.auth-modal[hidden] { display: none; }
+
+.auth-dialog {
+  position: relative;
+  width: min(100%, 25rem);
+  padding: 1.5rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.2);
+}
+
+.auth-dialog h2 { margin: 0 0 1rem; }
+
+.auth-modal-close {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.75rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.5rem;
+  cursor: pointer;
+}
+
+.auth-tabs {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.auth-tab {
+  padding: 0.45rem 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.auth-tab.is-active { border-bottom-color: var(--text); color: var(--text); }
+
+.auth-modal-form { display: grid; gap: 0.45rem; }
+.auth-modal-form[hidden] { display: none; }
+.auth-modal-form input {
+  padding: 0.35rem 0.5rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.auth-modal-form input:focus {
+  outline: 2px solid var(--accent, var(--text));
+  outline-offset: 1px;
+}
+
+.auth-submit { justify-self: start; margin-top: 0.5rem; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .auth-name {

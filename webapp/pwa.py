@@ -41,17 +41,6 @@ VIEWPORT = (
 # Hand-picked home-screen initials read better than ones auto-derived from a camelCase name; the
 # icon generator uses the same map so the manifest and the PNG never disagree.
 INITIALS: dict[str, str] = {
-    "translatordemo": "TR",
-    "vietnamese": "VI",
-    "voiceassistant": "VA",
-    "bookreader": "BR",
-    "legalrally": "LR",
-    "meetingapp": "MA",
-    "anle": "AN",
-    "fate_reader": "FR",
-    "timer": "TM",
-    "memorial": "MR",
-    "prank_sound": "PS",
     SITE_SLUG: "P",
 }
 
