@@ -1,4 +1,4 @@
-name: Build and deploy Python app to Azure Web App - AppBunker2
+name: Build and deploy Python app to Azure Web App - AppBunkerTemplate
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 env:
-  AZURE_WEBAPP_NAME: AppBunker2
+  AZURE_WEBAPP_NAME: AppBunkerTemplate
   PYTHON_VERSION: '3.14'
 
 permissions:
@@ -80,7 +80,6 @@ jobs:
       - name: Warm up and verify the deployed app
         env:
           APP_URL: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
-          CUSTOM_URL: https://appbunker.org
         run: |
           APP_URL="${APP_URL%/}"
           CUSTOM_URL="${CUSTOM_URL%/}"
@@ -105,4 +104,3 @@ jobs:
           test -n "$APP_URL"
           warm "$APP_URL/health"
           warm "$APP_URL/"
-          warm "$CUSTOM_URL/"
