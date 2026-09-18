@@ -1,24 +1,24 @@
 ---
 name: add-new-appbunker
-description: Provision and deploy a new AppBunker instance on Azure and GitHub. Use whenever the user asks to create, duplicate, provision, or add a new AppBunker webapp (e.g. given a name like "AppBunkerPeter" or "AppBunkerXYZ"). Creates the GitHub repository from template repo AppBunkerTemplate, registers it in AppBunkerTemplate for automatic AGENTS.md push sync, creates the Azure Web App under plan ASP-PhuWebApp-b74c, creates a matching PostgreSQL database on phuwebappdatabase, configures connection strings, copies environment variables from the reference webapp AppBunkerTemplate, configures GitHub Actions OIDC deployment, and verifies the live webapp.
+description: Provision and deploy a new AppBunker instance on Azure and GitHub. Use whenever the user asks to create, duplicate, provision, or add a new AppBunker webapp (e.g. given a name like "AppBunkerPeter" or "AppBunkerXYZ"). Creates the GitHub repository from template repo AppBunkerTemplate, registers it in AppBunkerTemplate for automatic AGENTS.md push sync, creates the Azure Web App under plan ASP-PhuWebApp-b74c, creates a matching PostgreSQL database on phuwebappdatabase, configures connection strings, copies environment variables from the reference webapp, configures GitHub Actions OIDC deployment, and verifies the live webapp.
 ---
 
 # Add New AppBunker Instance Runbook
 
-This skill provisions a complete, independent AppBunker instance from the **`AppBunkerTemplate`** template repository (`lehoangphu/AppBunkerTemplate`), deployed to Azure App Service with its own PostgreSQL database, cloned environment variables from the **`AppBunkerTemplate`** reference web app, and automated GitHub Actions CI/CD.
+This skill provisions a complete, independent AppBunker instance from the **`AppBunkerTemplate`** template repository (`lehoangphu/AppBunkerTemplate`), deployed to Azure App Service with its own PostgreSQL database, cloned environment variables, and automated GitHub Actions CI/CD.
 
 It also registers the new repository in `AppBunkerTemplate/.github/sync-targets.json` so updates to `AGENTS.md` in `AppBunkerTemplate` are automatically pushed to this instance.
 
 ## Inputs & Naming Conventions
 
-Given a new AppBunker name (e.g. `<NewAppName>`, such as `AppBunkerPeter` or `AppBunkerCom`):
+Given a new AppBunker name (e.g. `<NewAppName>`, such as `AppBunkerPeter`):
 
 | Variable | Value / Formula | Example |
 |---|---|---|
-| `APP_NAME` | Given name | `AppBunkerCom` |
+| `APP_NAME` | Given name | `AppBunkerPeter` |
 | `TEMPLATE_REPO` | `lehoangphu/AppBunkerTemplate` | `lehoangphu/AppBunkerTemplate` |
-| `GH_REPO` | `lehoangphu/<APP_NAME>` | `lehoangphu/AppBunkerCom` |
-| `DB_NAME` | `<lower_case_app_name>database` | `appbunkercomdatabase` |
+| `GH_REPO` | `lehoangphu/<APP_NAME>` | `lehoangphu/AppBunkerPeter` |
+| `DB_NAME` | `<lower_case_app_name>database` | `appbunkerpeterdatabase` |
 | `RESOURCE_GROUP` | `PhuWebApp` | `PhuWebApp` |
 | `LOCATION` | `westus3` | `westus3` |
 | `APP_SERVICE_PLAN` | `ASP-PhuWebApp-b74c` | `ASP-PhuWebApp-b74c` |
@@ -26,7 +26,7 @@ Given a new AppBunker name (e.g. `<NewAppName>`, such as `AppBunkerPeter` or `Ap
 | `DB_USER` | `hinop` | `hinop` |
 | `DB_PASS` | `Adgjl125` | `Adgjl125` |
 | `REF_APP` | `AppBunkerTemplate` | `AppBunkerTemplate` |
-| `MANAGED_IDENTITY` | `<APP_NAME>-identity` | `AppBunkerCom-identity` |
+| `MANAGED_IDENTITY` | `<APP_NAME>-identity` | `AppBunkerPeter-identity` |
 
 ---
 
@@ -129,10 +129,10 @@ Given a new AppBunker name (e.g. `<NewAppName>`, such as `AppBunkerPeter` or `Ap
 
 ---
 
-## Step 4: Copy Application Settings & Secrets from AppBunkerTemplate
+## Step 4: Copy Application Settings & Secrets
 
 1. **Export settings from the reference web app (`AppBunkerTemplate`) and apply to `<APP_NAME>`**:
-   Run a short Python script to fetch settings from `AppBunkerTemplate`, sanitize database references, and apply them:
+   Run a short Python script to fetch settings, sanitize database references, and apply them:
    ```python
    import json, subprocess
 
@@ -146,8 +146,8 @@ Given a new AppBunker name (e.g. `<NewAppName>`, such as `AppBunkerPeter` or `Ap
    for s in settings:
        name = s["name"]
        val = s["value"]
-       if "appbunkertemplate" in val.lower() and "postgres" in val.lower():
-           val = val.replace("appbunkertemplate", target_db_name)
+       if name in {"DATABASE_URL", "AZURE_POSTGRESQL_CONNECTIONSTRING", "CUSTOMCONNSTR_AZURE_POSTGRESQL_CONNECTIONSTRING"}:
+           continue
        payload.append({"name": name, "value": val, "slotSetting": False})
 
    with open("temp_settings.json", "w", encoding="utf-8") as f:
@@ -229,7 +229,6 @@ Given a new AppBunker name (e.g. `<NewAppName>`, such as `AppBunkerPeter` or `Ap
    - Change `name` to: `Build and deploy Python app to Azure Web App - <APP_NAME>`
    - Change `AZURE_WEBAPP_NAME` to: `<APP_NAME>`
    - Remove `CUSTOM_URL: https://appbunker.org` and `warm "$CUSTOM_URL/"` line so warmup tests only the new app URL.
-   - Remove `.github/workflows/sync-agents-md.yml` if present (child repos are sync targets, not the template publisher).
    - Commit and push to `main`:
      ```powershell
      git add .github/workflows/azure-webapps-python.yml
