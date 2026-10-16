@@ -32,6 +32,28 @@ do not add site navigation or a second masthead.
 
 ## Build a new app
 
+Design every app to feel like a polished native phone app, adapting the pattern to the app’s purpose
+and the shared shell.
+
+- Give each main task a focused screen. Use a small, stable tab bar for primary experiences and
+  dedicated pages or dismissible sheets for details and settings. Keep navigation predictable,
+  support Back, and preserve task state when switching screens.
+- Minimize scrolling. Fit primary controls and navigation within the phone’s visible viewport,
+  preferring focused screens over one long dashboard. Use bounded scrolling for genuinely long
+  lists, chat, text and settings; never clip content or make required actions unreachable to force
+  a no-scroll layout.
+- Design for touch. Use clearly labeled controls with touch targets of at least 44 by 44 CSS pixels,
+  space adjacent actions, and keep frequent actions easy to reach with one hand. Show pressed,
+  selected, disabled and loading states; do not depend on hover.
+- Use coordinated colors, balanced spacing and readable typography. Maintain readable contrast and
+  communicate status with text or icons as well as color.
+- Handle safe areas, dynamic viewport height, the software keyboard, portrait and landscape, and
+  installed PWA mode. Keep the layout usable on desktop and with enlarged text, keyboard navigation
+  and screen readers; manage and restore focus when opening and closing sheets.
+- Review the main task, navigation, empty/loading/error states and recovery at small phone sizes.
+  Check horizontal overflow, unnecessary document scrolling, hidden controls and awkward tap
+  targets. Document the app’s screen flow and UX decisions in its rebuild specification.
+
 Use a lowercase slug with underscores for spaces. For an app named `xyz`:
 
 | Concern | Location or value |
