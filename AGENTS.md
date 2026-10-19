@@ -264,9 +264,10 @@ failures receive a longer cooldown; invalid caller requests are not retried on t
 same change that introduces it. Keep secret values blank in the example. Read secrets only on the
 server, and expose non-secret status through `/config`.
 
-The deployment workflow packages the contents of `webapp/` from inside that directory. Keep
-`requirements.txt` and `app.py` at that package root, keep the WSGI object as `app`, and do not move
-app code to the repository root. The production process uses one worker with threads because
+The deployment workflow packages the contents of `webapp/` from inside that directory and enables
+`SCM_DO_BUILD_DURING_DEPLOYMENT=1` so App Service's Oryx build installs the Python requirements.
+Keep `requirements.txt` and `app.py` at that package root, keep the WSGI object as `app`, and do not
+move app code to the repository root. The production process uses one worker with threads because
 in-process realtime state must stay together; do not change that concurrency model without moving
 state to a shared backplane first.
 
