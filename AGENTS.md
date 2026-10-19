@@ -24,7 +24,9 @@ webapp/
 
 All app-specific files belong under `webapp/<app_name>/`. Keep `.env` at the repository root. It is
 git-ignored and must never be placed inside `webapp/`, because everything under `webapp/` is shipped
-to the server.
+to the server. Every new app must also have a distinctive, purpose-specific icon family; initials or
+a shared placeholder are not finished app artwork. Keep its editable source and generated app assets
+inside that app, and wire them into the browser, Apple touch and installable PWA experiences.
 
 The home page is a launcher. It lists registered apps and frames a selected app in an iframe. An app
 must also work when opened directly at its own URL, so app templates extend the bare shared shell and
@@ -145,13 +147,35 @@ SubApp(
 The registry is the source of truth. The launcher catalog automatically records first-seen dates
 and opens, and provides Latest, Popular and search views. Do not add a second app list elsewhere.
 
-### 5. Add the rebuild document
+### 5. Create a distinctive app icon family
+
+Every app needs a clean, recognizable mark that communicates its purpose. Use one simple pictogram
+and a coordinated, high-contrast palette. Avoid generic initials, shared placeholder marks, fine
+detail, and text that becomes illegible at favicon size. Preserve user-selected artwork unless the
+user asks to replace it; keep the editable source at `webapp/xyz/static/icons/icon.svg` and all app
+icon assets inside `webapp/xyz/`.
+
+Generate and use a complete family: `favicon.ico` (16/32/48), `favicon-16.png`, `favicon-32.png`,
+`icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, and opaque `apple-touch-icon.png` (180×180).
+Keep the important mark within the central mask-safe area (about 40% radius); maskable and Apple
+artwork needs a full-bleed opaque background. Make the app's browser favicon, Apple touch icon, and
+PWA manifest refer to these app-owned assets. Do not rely on the shared initials generator or leave a
+later generic favicon tag overriding the app's icon. If the shared PWA wiring does not serve the
+app-owned files yet, update it as part of adding the app rather than adding unused artwork. A later
+user-requested icon replacement should update the source and every generated variant without
+changing the app's manifest identity or scope.
+
+Verify the actual icon URLs through the app's static route and its manifest; inspect the mark at 16px,
+32px, installed-app size, and within maskable/Apple crops. Confirm that direct app pages and launcher
+navigation keep the correct app identity.
+
+### 6. Add the rebuild document
 
 Create `webapp/xyz/xyz.md` with the app’s file map, architecture, routes and exact parameters,
 status codes, tables, environment variables, capability flags, degradation behaviour and known
 gaps. Keep the external documentation mirror identical when the app contract changes.
 
-### 6. Verify the app
+### 7. Verify the app
 
 Run the checks appropriate to the change:
 
