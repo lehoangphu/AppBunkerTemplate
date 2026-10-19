@@ -77,6 +77,15 @@ jobs:
           slot-name: Production
           package: release.zip
 
+      - name: Restart the deployed App Service
+        run: |
+          RESOURCE_GROUP="$(az webapp list --query "[?name=='${AZURE_WEBAPP_NAME}'].resourceGroup | [0]" --output tsv)"
+          if [ -z "$RESOURCE_GROUP" ]; then
+            echo "::error::Could not find App Service $AZURE_WEBAPP_NAME in the authenticated Azure subscription"
+            exit 1
+          fi
+          az webapp restart --name "$AZURE_WEBAPP_NAME" --resource-group "$RESOURCE_GROUP"
+
       - name: Warm up and verify the deployed app
         env:
           APP_URL: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
@@ -104,3 +113,11 @@ jobs:
           test -n "$APP_URL"
           warm "$APP_URL/health"
           warm "$APP_URL/"
+          warm "$APP_URL/masterbuilder"
+
+          expected_apps="$(cd webapp && .venv/bin/python -c 'from registry import SUB_APPS; print(len(SUB_APPS))')"
+          deployed_apps="$(curl --fail --silent --show-error "$APP_URL/health" | webapp/.venv/bin/python -c 'import json, sys; print(json.load(sys.stdin).get("apps", ""))')"
+          if [ "$deployed_apps" != "$expected_apps" ]; then
+            echo "::error::Deployed app count is $deployed_apps; expected $expected_apps"
+            exit 1
+          fi
