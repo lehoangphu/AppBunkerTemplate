@@ -1,0 +1,16 @@
+[Unit]
+Description=MasterBuilder persistent worker (user service)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/REPLACE
+ExecStart="/ABSOLUTE/PATH/TO/python3" "/ABSOLUTE/PATH/TO/repository/webapp/masterbuilder/worker/worker.py" run --config "/home/REPLACE/.config/masterbuilder/config.json"
+Restart=on-failure
+RestartSec=30
+KillMode=control-group
+TimeoutStopSec=45
+UMask=0077
+
+[Install]
+WantedBy=default.target

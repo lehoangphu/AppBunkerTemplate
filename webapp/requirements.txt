@@ -17,3 +17,5 @@ PyJWT==2.10.1
 fpdf2==2.8.7
 Markdown==3.7
 qrcode==8.2
+agent-framework-core==1.18.0
+agent-framework-openai==1.14.3

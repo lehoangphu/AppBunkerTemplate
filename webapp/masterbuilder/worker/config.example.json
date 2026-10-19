@@ -1,0 +1,19 @@
+{
+  "baseUrl": "https://your-host.example/masterbuilder",
+  "agentId": "replace-with-stable-host-worker-id",
+  "name": "Replace with host display name",
+  "model": "replace-with-actual-model-routing-key",
+  "repoPath": "/absolute/path/to/repository",
+  "gitRef": "origin/main",
+  "gitRemote": "origin",
+  "gitPinned": false,
+  "gitTimeoutSeconds": 120,
+  "stateDir": "/Users/REPLACE/Library/Application Support/MasterBuilder/worker-one",
+  "workspacesDir": "/Users/REPLACE/MasterBuilder Workspaces",
+  "envFile": "/absolute/path/to/repository/.env",
+  "agentCommand": ["/ABSOLUTE/PATH/TO/noninteractive-adapter"],
+  "executionTimeoutSeconds": 7200,
+  "heartbeatSeconds": 20,
+  "httpTimeoutSeconds": 30,
+  "waitSeconds": 120
+}
