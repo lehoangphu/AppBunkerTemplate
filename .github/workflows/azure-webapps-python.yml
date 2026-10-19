@@ -86,6 +86,14 @@ jobs:
           fi
           az webapp restart --name "$AZURE_WEBAPP_NAME" --resource-group "$RESOURCE_GROUP"
 
+      - name: Inspect App Service runtime configuration
+        run: |
+          RESOURCE_GROUP="$(az webapp list --query "[?name=='${AZURE_WEBAPP_NAME}'].resourceGroup | [0]" --output tsv)"
+          az webapp show --name "$AZURE_WEBAPP_NAME" --resource-group "$RESOURCE_GROUP" \
+            --query '{kind:kind,linuxFxVersion:siteConfig.linuxFxVersion}' --output json
+          az webapp config appsettings list --name "$AZURE_WEBAPP_NAME" --resource-group "$RESOURCE_GROUP" --output json |
+            python3 -c 'import json, sys; settings = {item["name"]: item.get("value", "") for item in json.load(sys.stdin)}; keys = ("WEBSITE_RUN_FROM_PACKAGE", "SCM_DO_BUILD_DURING_DEPLOYMENT", "ENABLE_ORYX_BUILD"); print(json.dumps({key: ("1" if settings.get(key) == "1" else "unset" if not settings.get(key) else "external URL configured (redacted)" if key == "WEBSITE_RUN_FROM_PACKAGE" and settings[key].startswith(("http://", "https://")) else "configured (redacted)" if key == "WEBSITE_RUN_FROM_PACKAGE" else settings[key]) for key in keys}, indent=2))'
+
       - name: Warm up and verify the deployed app
         env:
           APP_URL: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
