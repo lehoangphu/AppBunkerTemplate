@@ -5,8 +5,10 @@ platform. The deployment package lives under `webapp/`; shared services such as 
 database access, Azure Speech and realtime pools, feedback, telemetry, PWA support, and the admin
 surface stay at that level.
 
-There are currently no product app entries. To create one, follow the complete workflow in
-[`AGENTS.md`](AGENTS.md): create `webapp/<app_name>/`, implement a Flask blueprint and namespaced
+MasterBuilder is included as the first product blueprint. It provides the task queue and dashboard
+at `/masterbuilder`; its worker fleet reads `MASTERBUILDER_PRODUCTION_URL` from the selected env
+file when it needs the deployed queue endpoint. To create another app, follow the complete workflow
+in [`AGENTS.md`](AGENTS.md): create `webapp/<app_name>/`, implement a Flask blueprint and namespaced
 templates, register it in `webapp/app.py`, and add its `SubApp` metadata to `webapp/registry.py`.
 Keep app-specific code, assets, tables, and documentation inside the new app folder.
 

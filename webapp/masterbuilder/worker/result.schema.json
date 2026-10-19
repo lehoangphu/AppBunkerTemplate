@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MasterBuilder task result",
+  "type": "object",
+  "properties": {
+    "status": {"type": "string", "enum": ["completed", "blocked", "failed"]},
+    "report": {"type": "string", "minLength": 1},
+    "prUrl": {"type": ["string", "null"]},
+    "mergeCommit": {"type": ["string", "null"]},
+    "deploymentUrl": {"type": ["string", "null"]},
+    "liveUrl": {"type": ["string", "null"]},
+    "creditsUsed": {"type": ["number", "null"]},
+    "tokensUsed": {"type": ["integer", "null"]}
+  },
+  "required": ["status", "report", "prUrl", "mergeCommit", "deploymentUrl", "liveUrl", "creditsUsed", "tokensUsed"],
+  "additionalProperties": false
+}

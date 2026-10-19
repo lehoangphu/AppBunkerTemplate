@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 
@@ -22,10 +24,30 @@ class SubApp:
     short_name: str = ""
     theme_color: str = ""
     owner: str = ""
+    admins: tuple[str, ...] = ()
+
+    def is_admin_or_owner(self, email: str | None) -> bool:
+        """Whether ``email`` may manage this app's MasterBuilder tasks."""
+        if not email or not isinstance(email, str):
+            return False
+        clean = email.strip().lower()
+        if self.owner and self.owner.strip().lower() == clean:
+            return True
+        return any(admin.strip().lower() == clean for admin in self.admins)
 
 
 # Apps that predate app-ownership are grandfathered to the platform's original owner.
 GRANDFATHER_OWNER = "lehoangphu@gmail.com"
 
 
-SUB_APPS: list[SubApp] = []
+SUB_APPS: list[SubApp] = [
+    SubApp(
+        name="MasterBuilder",
+        description="A task queue and dashboard for supervised coding agents.",
+        url="/masterbuilder",
+        tag="In development",
+        short_name="MasterBuilder",
+        theme_color="#0f766e",
+        owner=GRANDFATHER_OWNER,
+    ),
+]
