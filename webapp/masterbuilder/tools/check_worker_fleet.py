@@ -25,7 +25,54 @@ class FleetChecks(unittest.TestCase):
     def test_windows_default_root_is_visible_outside_desktop_sandboxes(self):
         with patch.object(fleet.os, "name", "nt"), \
              patch.object(fleet.Path, "home", return_value=Path("C:/Users/builder")):
-            self.assertEqual(fleet.default_root(), Path("C:/Users/builder/.masterbuilder"))
+            self.assertEqual(fleet.default_root().parent, Path("C:/Users/builder/.masterbuilder/instances"))
+
+    def test_separate_checkouts_have_separate_fleets_and_services(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch.object(fleet, "ROOT", root / "first"):
+                first = fleet.default_root()
+            with patch.object(fleet, "ROOT", root / "second"):
+                second = fleet.default_root()
+            self.assertNotEqual(first, second)
+            self.assertNotEqual(fleet.service_name("mb-luna-01", first),
+                                fleet.service_name("mb-luna-01", second))
+
+    def test_existing_fleet_rejects_another_queue_or_repository_before_starting(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            repo = root / "repo"
+            repo.mkdir()
+            env = root / "worker.env"
+            env.write_text("MASTERBUILDER_PRODUCTION_URL=https://new.example/masterbuilder\n")
+            path = root / "fleet.json"
+            config = {"schemaVersion": 1, "baseUrl": "https://old.example/masterbuilder",
+                      "repoPath": str(repo), "envFile": str(env),
+                      "stateRoot": str(root / "state"), "workspacesDir": str(root / "workspaces"), "pools": []}
+            path.write_text(json.dumps(config))
+            args = fleet.make_parser().parse_args(["up", "--repo", str(repo)])
+            with self.assertRaisesRegex(fleet.FleetError, "queue does not match"):
+                fleet.load_fleet(path, args, root)
+            config["envFile"] = None
+            path.write_text(json.dumps(config))
+            args = fleet.make_parser().parse_args(["up", "--repo", str(repo), "--base-url", "https://new.example/masterbuilder"])
+            with self.assertRaisesRegex(fleet.FleetError, "queue does not match"):
+                fleet.load_fleet(path, args, root)
+            args = fleet.make_parser().parse_args(["up", "--repo", str(root / "other")])
+            with self.assertRaisesRegex(fleet.FleetError, "another repository"):
+                fleet.load_fleet(path, args, root)
+            self.assertEqual(json.loads(path.read_text()), config)
+
+    def test_new_fleet_uses_selected_environment_queue(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            repo = root / "repo"
+            repo.mkdir()
+            env = root / "worker.env"
+            env.write_text("MASTERBUILDER_PRODUCTION_URL=https://new.example/masterbuilder/\n")
+            args = fleet.make_parser().parse_args(["up", "--repo", str(repo), "--env-file", str(env)])
+            config = fleet.load_fleet(root / "fleet.json", args, root)
+            self.assertEqual(config["baseUrl"], "https://new.example/masterbuilder")
 
     def test_profile_validation_caps_waiters_and_rejects_bad_runtime(self):
         self.assertEqual(fleet.validate_pool(self.profile())["workers"], 1)

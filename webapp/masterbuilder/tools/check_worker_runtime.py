@@ -648,6 +648,15 @@ class RuntimeChecks(unittest.TestCase):
                 with self.assertRaises(runtime.WorkerError):
                     runtime.load_config(self.config)
 
+    def test_queue_mismatch_is_rejected_before_registration(self):
+        env = Path(self.cfg["envFile"])
+        env.write_text("MASTERBUILDER_PRODUCTION_URL=https://another.example/masterbuilder\n")
+        with self.assertRaisesRegex(runtime.WorkerError, "queue does not match"):
+            runtime.load_config(self.config)
+        self.assertEqual(self.queue.calls, [])
+        env.write_text("MASTERBUILDER_PRODUCTION_URL=" + self.cfg["baseUrl"] + "/\n")
+        self.assertEqual(runtime.load_config(self.config)["baseUrl"], self.cfg["baseUrl"])
+
     def test_adapter_result_validation_and_service_templates(self):
         for value in ({}, {"status": "completed"}, {"status": "blocked"}, {"status": "failed"}):
             with self.assertRaises(runtime.WorkerError):

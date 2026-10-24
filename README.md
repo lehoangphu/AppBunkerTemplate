@@ -14,4 +14,8 @@ Every app must include distinctive, purpose-specific browser and install iconsâ€
 or a shared placeholder. Keep app-specific code, icon artwork, tables, and documentation inside the
 new app folder.
 
+Worker fleets and OS services are isolated per checkout. Configure `MASTERBUILDER_PRODUCTION_URL`
+in the local `.env` before starting a fleet, and set the matching GitHub repository Actions variable
+to enable its queue watchdog. Existing configurations that target another queue are rejected.
+
 The root `AGENTS.md` is part of the template and must remain available to future coding agents.

@@ -44,12 +44,15 @@ class FleetError(Exception):
 
 
 def default_root():
+    # A host can serve several independent deployments. Never inherit another checkout's fleet.
+    repository = os.path.normcase(str(ROOT.resolve()))
+    instance = hashlib.sha256(repository.encode("utf-8")).hexdigest()[:12]
     if os.name == "nt":
         # Desktop app sandboxes can virtualize LOCALAPPDATA. A scheduled task
         # running as the same user then sees a different directory. Keep the
         # per-user fleet in the directly addressable profile instead.
-        return Path.home() / ".masterbuilder"
-    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "masterbuilder"
+        return Path.home() / ".masterbuilder" / "instances" / instance
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "masterbuilder" / "instances" / instance
 
 
 def atomic_json(path, value):
@@ -259,7 +262,7 @@ def validate_pool(pool, allow_empty=False):
 
 def make_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", help="Fleet JSON file (defaults to the local per-user configuration)")
+    parser.add_argument("--config", help="Fleet JSON file (defaults to this checkout's isolated per-user configuration)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="Check local setup without registering, claiming, or invoking an AI")
     models = commands.add_parser("models", help="List models without sending a prompt where the CLI supports it")
@@ -313,11 +316,13 @@ def initial_config(args, config_path, state_root):
         raise FleetError("The configured repository directory does not exist")
     env_file = getattr(args, "env_file", None)
     if not env_file:
-        env_file = os.environ.get("MASTERBUILDER_ENV_FILE") or os.environ.get("COPILOT_ENV_FILE")
+        env_file = os.environ.get("MASTERBUILDER_ENV_FILE")
+    if not env_file and (repo / ".env").is_file():
+        env_file = repo / ".env"
+    if not env_file:
+        env_file = os.environ.get("COPILOT_ENV_FILE")
     if env_file:
         env_file = Path(env_file).expanduser().resolve()
-    elif (repo / ".env").is_file():
-        env_file = repo / ".env"
     docs_mirror = docs_mirror_value()
     configured_base_url = getattr(args, "base_url", None)
     if not configured_base_url and env_file:
@@ -361,6 +366,20 @@ def load_fleet(path, args, state_root):
     if config.get("envFile"):
         env_path = Path(config["envFile"]).expanduser().resolve()
         config["envFile"] = str(env_path)
+    # An existing fleet is immutable with respect to its queue and default repository. In
+    # particular, --base-url/--env-file must never be silently ignored by an `up` command.
+    if getattr(args, "command", None) == "up":
+        requested_repo = Path(getattr(args, "repo", ROOT)).expanduser().resolve()
+        if requested_repo != repo:
+            raise FleetError("Fleet belongs to another repository; use this checkout's default fleet or a separate --config")
+        requested_env = getattr(args, "env_file", None)
+        if requested_env and Path(requested_env).expanduser().resolve() != Path(config.get("envFile") or "").resolve():
+            raise FleetError("Fleet uses a different environment file; create a separate --config")
+    expected_url = getattr(args, "base_url", None) or env_value(config.get("envFile"), "MASTERBUILDER_PRODUCTION_URL")
+    if not expected_url:
+        expected_url = os.environ.get("MASTERBUILDER_PRODUCTION_URL")
+    if expected_url and expected_url.strip().rstrip("/") != config["baseUrl"]:
+        raise FleetError("Fleet queue does not match MASTERBUILDER_PRODUCTION_URL or --base-url; preserve its state and create a separate --config")
     if config.get("docsMirrorDir"):
         mirror = Path(config["docsMirrorDir"]).expanduser().resolve()
         config["docsMirrorDir"] = str(mirror)
@@ -411,8 +430,9 @@ def parse_worker_repo_args(values):
     return result
 
 
-def service_name(worker_id):
-    return "AppBunkerMasterBuilder-" + worker_id
+def service_name(worker_id, state_root=None):
+    instance = hashlib.sha256(os.path.normcase(str(Path(state_root or default_root()).resolve())).encode("utf-8")).hexdigest()[:12]
+    return "AppBunkerMasterBuilder-" + instance + "-" + worker_id
 
 
 def task_xml(worker_id, python, script, config):
@@ -500,7 +520,7 @@ def run(args, timeout=30, input_text=None):
 
 
 def service_action(action, worker_id, python=None, worker_config=None, state_root=None):
-    name = service_name(worker_id)
+    name = service_name(worker_id, state_root)
     system = platform.system()
     if system == "Windows":
         if action == "install":
@@ -546,7 +566,7 @@ def service_action(action, worker_id, python=None, worker_config=None, state_roo
         return
     if system == "Darwin":
         uid = os.getuid()
-        label = "org.appbunker.masterbuilder." + worker_id
+        label = "org.appbunker.masterbuilder." + name.lower()
         directory = home / "Library" / "LaunchAgents"
         path = directory / (label + ".plist")
         launchctl = shutil.which("launchctl") or "launchctl"
@@ -572,7 +592,7 @@ def service_action(action, worker_id, python=None, worker_config=None, state_roo
 
 
 def service_is_installed(worker_id, state_root=None):
-    name = service_name(worker_id)
+    name = service_name(worker_id, state_root)
     system = platform.system()
     if system == "Windows":
         try:
@@ -584,7 +604,7 @@ def service_is_installed(worker_id, state_root=None):
     if system == "Linux":
         return (Path.home() / ".config" / "systemd" / "user" / (name.lower() + ".service")).is_file()
     if system == "Darwin":
-        return (Path.home() / "Library" / "LaunchAgents" / ("org.appbunker.masterbuilder." + worker_id + ".plist")).is_file()
+        return (Path.home() / "Library" / "LaunchAgents" / ("org.appbunker.masterbuilder." + name.lower() + ".plist")).is_file()
     return False
 
 

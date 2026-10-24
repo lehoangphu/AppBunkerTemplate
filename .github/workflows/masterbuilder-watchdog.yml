@@ -40,13 +40,17 @@ permissions:
 
 jobs:
   check:
+    # Each deployment supplies its own queue; a template must never watch the source instance.
+    if: ${{ vars.MASTERBUILDER_PRODUCTION_URL != '' }}
     runs-on: ubuntu-latest
+    env:
+      MASTERBUILDER_PRODUCTION_URL: ${{ vars.MASTERBUILDER_PRODUCTION_URL }}
     steps:
       - name: Ask the queue whether anything is listening
         id: probe
         run: |
           set -uo pipefail
-          URL="https://appbunker.org/masterbuilder/config"
+          URL="${MASTERBUILDER_PRODUCTION_URL%/}/config"
 
           # Three attempts before believing it. A single failed curl is far more likely to be a
           # transient App Service blip than a genuine outage, and a watchdog that cries wolf gets

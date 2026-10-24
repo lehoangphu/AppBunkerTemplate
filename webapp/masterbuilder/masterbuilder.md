@@ -1090,8 +1090,20 @@ below.
 
 `MASTERBUILDER_PRODUCTION_URL` is the deployed queue base URL, including `/masterbuilder`. Local
 worker fleets read it from the selected env file when creating their initial configuration; an
-explicit `--base-url` still takes precedence. Keep it blank in a local template until the deployed
-endpoint is known.
+explicit `--base-url` still takes precedence for initial selection. Existing fleet and worker
+configuration must match the selected env file's production URL before registering or polling.
+The fleet manager also rejects a different repository/env file on an existing fleet's `up` command.
+Queue changes require separate durable state, so retained claims are never silently reassigned.
+
+The default fleet directory is isolated by a hash of the source checkout under the per-user
+`masterbuilder/instances/` directory (`.masterbuilder` on Windows). OS services additionally include
+a hash of their fleet directory to avoid collisions between identical worker IDs. No installation
+automatically adopts the historical global fleet. Use an explicit `--config` to inspect old state.
+Azure Luna credentials only enable app text features; worker model selection comes from the pool's
+explicit CLI profile and does not follow the Azure deployment name.
+
+The GitHub queue watchdog uses the repository Actions variable `MASTERBUILDER_PRODUCTION_URL` and
+is skipped when that variable is absent. It never falls back to another deployment's queue.
 
 ## Auth
 

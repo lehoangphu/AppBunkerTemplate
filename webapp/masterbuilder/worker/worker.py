@@ -112,6 +112,9 @@ def load_config(path):
         raise WorkerError("workspacesDir must be outside repoPath")
     if cfg.get("envFile") and not Path(cfg["envFile"]).is_file():
         raise WorkerError("envFile must already exist")
+    expected_url = env_values(cfg.get("envFile")).get("MASTERBUILDER_PRODUCTION_URL") or os.environ.get("MASTERBUILDER_PRODUCTION_URL")
+    if expected_url and expected_url.strip().rstrip("/") != cfg["baseUrl"]:
+        raise WorkerError("Worker queue does not match MASTERBUILDER_PRODUCTION_URL; use a separate worker configuration and state")
     command = cfg.get("agentCommand")
     if not isinstance(command, list) or not command or any(not isinstance(a, str) or not a or "\0" in a for a in command):
         raise WorkerError("agentCommand must be a nonempty argv array")

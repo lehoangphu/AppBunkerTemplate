@@ -11,6 +11,18 @@ mandatory pre-read for every task.
 
 ## Portable fleet quick start
 
+Set `MASTERBUILDER_PRODUCTION_URL` in the selected env file before setup. The default fleet lives
+under a checkout-specific hash in the per-user `masterbuilder/instances/` directory (`.masterbuilder`
+on Windows). Its OS service names include a hash of the fleet directory, so identical pool/slot
+names in different deployments cannot overwrite each other's services. The old global `fleet.json`
+is never adopted automatically. Pass `--config` before the subcommand to inspect an old fleet.
+If an existing fleet or worker disagrees with the configured production URL, startup fails before
+any registration or queue request. A different repository or env file passed to an existing fleet's
+`up` command also fails. Drain/reconcile old claims and use separate state for a different queue.
+
+The Azure Luna deployment used for title generation and dictation does not register a queue worker.
+A worker's model is the explicitly selected CLI model in its pool profile.
+
 From the trusted application repository checkout, the short operator command is
 `python webapp/masterbuilder/worker/fleet.py up --pool <name> --runtime <codex|copilot|antigravity> --model <exact-cli-model> --workers <count>`.
 Add `--effort <level>` only when that adapter supports it, and select `--permissions unattended`

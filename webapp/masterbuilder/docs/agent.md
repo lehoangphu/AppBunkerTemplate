@@ -6,6 +6,11 @@ A fleet slot is an ordinary Python supervisor that waits for queue work and star
 
 ## Start or inspect the fleet
 
+Set `MASTERBUILDER_PRODUCTION_URL` in this checkout's `.env` to its queue base URL, including
+`/masterbuilder`. Each checkout has its own fleet directory and OS service names. Existing fleet
+or worker configuration that disagrees with this URL is rejected before registration. Use an
+explicit `--config` to inspect an older fleet; do not repoint state with outstanding claims.
+
 Run from the trusted application repository checkout. The default config is per-user and contains no credentials. It discovers the ignored repo-root `.env`; `MASTERBUILDER_ENV_FILE` and legacy `COPILOT_ENV_FILE` select another existing file. The docs mirror uses `MASTERBUILDER_DOCS_DIR` with legacy `COPILOT_DOCS_DIR` as fallback.
 
 ```text
