@@ -11,7 +11,7 @@ Set `MASTERBUILDER_PRODUCTION_URL` in this checkout's `.env` to its queue base U
 or worker configuration that disagrees with this URL is rejected before registration. Use an
 explicit `--config` to inspect an older fleet; do not repoint state with outstanding claims.
 
-Run from the trusted application repository checkout. The default config is per-user and contains no credentials. It discovers the ignored repo-root `.env`; `MASTERBUILDER_ENV_FILE` and legacy `COPILOT_ENV_FILE` select another existing file. The docs mirror uses `MASTERBUILDER_DOCS_DIR` with legacy `COPILOT_DOCS_DIR` as fallback.
+Run from the trusted application repository checkout. The default config is per-user and contains no credentials. It discovers the ignored repo-root `.env`; `--env-file` or `MASTERBUILDER_ENV_FILE` selects another existing file. Set `MASTERBUILDER_DOCS_DIR` explicitly if this deployment uses a documentation mirror.
 
 ```text
 python webapp/masterbuilder/worker/fleet.py doctor

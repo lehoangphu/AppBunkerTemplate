@@ -27,9 +27,6 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[3]
 WORKER = Path(__file__).with_name("worker.py").resolve()
 ADAPTER = Path(__file__).with_name("adapter.py").resolve()
-# The queue endpoint is environment-specific. A local URL is only a safe fallback for development;
-# production workers should set MASTERBUILDER_PRODUCTION_URL in their selected env file.
-DEFAULT_BASE_URL = "http://localhost:8000/masterbuilder"
 RUNTIMES = {"codex": "codex", "copilot": "copilot", "antigravity": "agy"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max", "ultra"}
 POOL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
@@ -103,16 +100,7 @@ def env_value(path, name):
 
 def docs_mirror_value():
     explicit = os.environ.get("MASTERBUILDER_DOCS_DIR")
-    if explicit:
-        return str(Path(explicit).expanduser().resolve())
-    legacy = os.environ.get("COPILOT_DOCS_DIR")
-    if legacy:
-        return str(Path(legacy).expanduser().resolve())
-    one_drive = os.environ.get("OneDrive")
-    if one_drive:
-        return str((Path(one_drive) / "Phu" / "g" / "copilot" / "docs").resolve())
-    legacy_path = Path(r"Q:\g\documentation")
-    return str(legacy_path.resolve()) if legacy_path.is_dir() else None
+    return str(Path(explicit).expanduser().resolve()) if explicit else None
 
 
 def slug(value):
@@ -319,19 +307,19 @@ def initial_config(args, config_path, state_root):
         env_file = os.environ.get("MASTERBUILDER_ENV_FILE")
     if not env_file and (repo / ".env").is_file():
         env_file = repo / ".env"
-    if not env_file:
-        env_file = os.environ.get("COPILOT_ENV_FILE")
     if env_file:
         env_file = Path(env_file).expanduser().resolve()
     docs_mirror = docs_mirror_value()
     configured_base_url = getattr(args, "base_url", None)
     if not configured_base_url and env_file:
         configured_base_url = env_value(str(env_file), "MASTERBUILDER_PRODUCTION_URL")
-    if not configured_base_url:
+    if not configured_base_url and not env_file:
         configured_base_url = os.environ.get("MASTERBUILDER_PRODUCTION_URL")
+    if not configured_base_url:
+        raise FleetError("Set MASTERBUILDER_PRODUCTION_URL in the selected env file or pass --base-url")
     return {
         "schemaVersion": 1,
-        "baseUrl": (configured_base_url or DEFAULT_BASE_URL).rstrip("/"),
+        "baseUrl": configured_base_url.strip().rstrip("/"),
         "repoPath": str(repo),
         "gitRef": "origin/main",
         "gitRemote": "origin",
@@ -354,8 +342,10 @@ def load_fleet(path, args, state_root):
             raise FleetError("Fleet configuration is missing " + key)
         config[key] = str(Path(config[key]).expanduser().resolve()) if key != "baseUrl" else config[key].rstrip("/")
     parsed_url = urllib.parse.urlsplit(config["baseUrl"])
-    if parsed_url.scheme != "https" or not parsed_url.netloc or parsed_url.username or parsed_url.password:
-        raise FleetError("The queue base URL must be HTTPS and contain no credentials")
+    if (parsed_url.scheme != "https" or not parsed_url.hostname or parsed_url.username is not None
+            or parsed_url.password is not None or parsed_url.query or parsed_url.fragment
+            or parsed_url.path != "/masterbuilder"):
+        raise FleetError("The queue base URL must be HTTPS and end in /masterbuilder, without credentials, query or fragment")
     repo = Path(config["repoPath"])
     state = Path(config["stateRoot"])
     workspaces = Path(config["workspacesDir"])
@@ -376,7 +366,7 @@ def load_fleet(path, args, state_root):
         if requested_env and Path(requested_env).expanduser().resolve() != Path(config.get("envFile") or "").resolve():
             raise FleetError("Fleet uses a different environment file; create a separate --config")
     expected_url = getattr(args, "base_url", None) or env_value(config.get("envFile"), "MASTERBUILDER_PRODUCTION_URL")
-    if not expected_url:
+    if not expected_url and not config.get("envFile"):
         expected_url = os.environ.get("MASTERBUILDER_PRODUCTION_URL")
     if expected_url and expected_url.strip().rstrip("/") != config["baseUrl"]:
         raise FleetError("Fleet queue does not match MASTERBUILDER_PRODUCTION_URL or --base-url; preserve its state and create a separate --config")

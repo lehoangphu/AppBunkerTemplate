@@ -1,4 +1,4 @@
-"""Site-wide crawler policy — keep appbunker.org out of search results, and scrapers off it.
+"""Site-wide crawler policy — keep this deployment out of search results, and scrapers off it.
 
 Everything on this origin is a personal prototype: the launcher, every app, and the pages behind
 them. None of it wants to be a search result. This module is the one place that decides who may
@@ -183,7 +183,7 @@ ALWAYS_ALLOWED_PATHS = ("/robots.txt", "/health", "/health/db")
 _FORBIDDEN_BODY = (
     "403 Forbidden\n\n"
     "Automated crawling, indexing and scraping of this site are not permitted.\n"
-    "See https://appbunker.org/robots.txt\n"
+    "See /robots.txt\n"
 )
 
 
@@ -219,7 +219,7 @@ def robots_txt() -> str:
         return "User-agent: *\nDisallow:\n"
 
     lines = [
-        "# appbunker.org is a personal prototype. It is not intended to appear in search",
+        "# This deployment is private to its intended audience. It is not intended to appear in search",
         "# results, be summarised by an answer engine, or be used as training data.",
         "#",
         "# Every response also carries:",

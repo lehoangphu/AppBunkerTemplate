@@ -49,12 +49,12 @@ class ShippingChecks(unittest.TestCase):
         with patch.object(ship, "pr_info", return_value=info), \
              patch.object(ship, "deployment_for", return_value=run), \
              patch.object(ship, "verify_live", return_value=commit):
-            evidence = ship.verify(repo, pr_url, commit, run_url, "https://appbunker.org/example")
+            evidence = ship.verify(repo, pr_url, commit, run_url, "https://deployment.example/example")
         self.assertEqual(evidence["mergeCommit"], commit)
         self.assertEqual(evidence["deployedCommit"], commit)
         with patch.object(ship, "pr_info", return_value={**info, "baseRefName": "feature"}), \
              self.assertRaises(ship.ShipError):
-            ship.verify(repo, pr_url, commit, run_url, "https://appbunker.org/example")
+            ship.verify(repo, pr_url, commit, run_url, "https://deployment.example/example")
 
     def test_merge_response_loss_is_reconciled_before_any_retry(self):
         repo = "lehoangphu/prototype"
@@ -89,7 +89,7 @@ class ShippingChecks(unittest.TestCase):
         evidence = {"pullRequest": "https://github.com/lehoangphu/prototype/pull/12",
                     "mergeCommit": "d" * 40,
                     "deploymentUrl": "https://github.com/lehoangphu/prototype/actions/runs/6789",
-                    "liveUrl": "https://appbunker.org/example",
+                    "liveUrl": "https://deployment.example/example",
                     "deployedCommit": "d" * 40}
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "shipping-evidence.json"

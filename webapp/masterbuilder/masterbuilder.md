@@ -1105,6 +1105,14 @@ explicit CLI profile and does not follow the Azure deployment name.
 The GitHub queue watchdog uses the repository Actions variable `MASTERBUILDER_PRODUCTION_URL` and
 is skipped when that variable is absent. It never falls back to another deployment's queue.
 
+Fleet setup uses the repository's `.env` or an explicit `--env-file` / `MASTERBUILDER_ENV_FILE`.
+The fleet requires an HTTPS base URL ending in `/masterbuilder`. With an env file selected, a
+missing URL must be supplied with `--base-url`; it is never taken from the process environment.
+Documentation mirroring is opt-in via `MASTERBUILDER_DOCS_DIR`. The managed worker passes its
+validated queue URL to task subprocesses. The deprecated root PowerShell waiter requires the
+queue URL and token in its selected env file; its claim files are scoped to that URL. Recover
+older unscoped claims using their original queue before using the new waiter.
+
 ## Auth
 
 Two optional env vars. The first, **`MASTERBUILDER_API_TOKEN`**, guards the API:

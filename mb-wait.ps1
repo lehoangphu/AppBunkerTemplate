@@ -8,16 +8,36 @@ param(
   [int]$DocVersion = 14,
   [int]$MaxSeconds = 900,
   [string]$ClaimDir = ".",
-  [string]$EnvFile = ".env",
-  [string]$Base = "https://appbunker.org/masterbuilder",
+  [string]$EnvFile = (Join-Path $PSScriptRoot '.env'),
+  [string]$Base,
   [switch]$ScheduledWorker
 )
 $ErrorActionPreference = "Stop"
 
-$token = ((Get-Content -LiteralPath $EnvFile |
-  Where-Object { $_ -match '^MASTERBUILDER_API_TOKEN=' }) -replace '^MASTERBUILDER_API_TOKEN=','').Trim()
+$settings = @{}
+foreach ($line in Get-Content -LiteralPath $EnvFile) {
+  if ($line -match '^\s*(?:export\s+)?(MASTERBUILDER_(?:PRODUCTION_URL|API_TOKEN))\s*=\s*(.*)$') {
+    $settings[$Matches[1]] = $Matches[2].Trim().Trim('"', "'")
+  }
+}
+$queue = ([string]$settings['MASTERBUILDER_PRODUCTION_URL']).TrimEnd('/')
+if (-not $queue) { throw 'Set MASTERBUILDER_PRODUCTION_URL in the selected environment file.' }
+if ($Base -and $Base.TrimEnd('/') -cne $queue) { throw '-Base must match MASTERBUILDER_PRODUCTION_URL.' }
+$uri = $null
+if (-not [Uri]::TryCreate($queue, [UriKind]::Absolute, [ref]$uri) -or
+    $uri.Scheme -ne 'https' -or -not $uri.Host -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or
+    $uri.AbsolutePath -cne '/masterbuilder') {
+  throw 'MASTERBUILDER_PRODUCTION_URL must be an HTTPS queue URL ending in /masterbuilder.'
+}
+$Base = $queue
+$token = $settings['MASTERBUILDER_API_TOKEN']
 if (-not $token) { Write-Host "[wait] FATAL: no MASTERBUILDER_API_TOKEN in $EnvFile"; exit 1 }
 $auth = "Authorization: Bearer $token"
+$sha = [System.Security.Cryptography.SHA256]::Create()
+try {
+  $queueId = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Base))).Replace('-', '')
+} finally { $sha.Dispose() }
+$claimPrefix = "mb-claim.$queueId"
 
 function Emit($obj) { $obj | ConvertTo-Json -Depth 12; exit 0 }
 
@@ -33,7 +53,7 @@ function Test-DocVersion([int]$seen) {
   }
 }
 
-foreach ($file in @(Get-ChildItem -LiteralPath $ClaimDir -Filter 'mb-claim.*.json' -File -ErrorAction SilentlyContinue |
+foreach ($file in @(Get-ChildItem -LiteralPath $ClaimDir -Filter "$claimPrefix.*.json" -File -ErrorAction SilentlyContinue |
                     Sort-Object CreationTimeUtc)) {
   $held = $null
   try { $held = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json } catch {
@@ -78,7 +98,7 @@ foreach ($file in @(Get-ChildItem -LiteralPath $ClaimDir -Filter 'mb-claim.*.jso
   Remove-Item -LiteralPath $file.FullName -Force
 }
 
-$claimFile = Join-Path $ClaimDir "mb-claim.$PID.json"
+$claimFile = Join-Path $ClaimDir "$claimPrefix.$PID.json"
 $deadline = (Get-Date).AddSeconds($MaxSeconds)
 $lastVersionCheck = Get-Date
 

@@ -159,7 +159,7 @@ class AdapterChecks(unittest.TestCase):
                     kwargs["stdout"].write(json.dumps({
                         "status": "completed", "report": "claim", "prUrl": "https://github.com/a/b/pull/1",
                         "mergeCommit": "a" * 40, "deploymentUrl": "https://github.com/a/b/actions/runs/1",
-                        "liveUrl": "https://appbunker.org/",
+                        "liveUrl": "https://deployment.example/",
                     }).encode())
                     return subprocess.CompletedProcess(command, 0)
 
@@ -185,7 +185,7 @@ class AdapterChecks(unittest.TestCase):
                 "pullRequest": "https://github.com/a/b/pull/1",
                 "mergeCommit": "a" * 40,
                 "deploymentUrl": "https://github.com/a/b/actions/runs/1",
-                "liveUrl": "https://appbunker.org/secondbrain",
+                "liveUrl": "https://deployment.example/secondbrain",
                 "deployedCommit": "a" * 40,
             }))
             result_path = root / "result.json"
@@ -197,12 +197,12 @@ class AdapterChecks(unittest.TestCase):
 
                 def fake_run(command, **kwargs):
                     if "verify" in command:
-                        self.assertEqual(command[-1], "https://appbunker.org/secondbrain")
+                        self.assertEqual(command[-1], "https://deployment.example/secondbrain")
                         return subprocess.CompletedProcess(command, 0)
                     kwargs["stdout"].write(json.dumps({
                         "status": "completed", "report": "shipped", "prUrl": "https://github.com/a/b/pull/999",
                         "mergeCommit": "b" * 40, "deploymentUrl": "https://github.com/a/b/actions/runs/999",
-                        "liveUrl": "https://appbunker.org/secondbrain/secondbrain",
+                        "liveUrl": "https://deployment.example/secondbrain/secondbrain",
                     }).encode())
                     return subprocess.CompletedProcess(command, 0)
 
@@ -216,7 +216,7 @@ class AdapterChecks(unittest.TestCase):
             self.assertEqual(result["prUrl"], "https://github.com/a/b/pull/1")
             self.assertEqual(result["mergeCommit"], "a" * 40)
             self.assertEqual(result["deploymentUrl"], "https://github.com/a/b/actions/runs/1")
-            self.assertEqual(result["liveUrl"], "https://appbunker.org/secondbrain")
+            self.assertEqual(result["liveUrl"], "https://deployment.example/secondbrain")
             metadata = json.loads((root / "runtime-metadata.json").read_text())
             self.assertTrue(metadata["shippingEvidenceCanonicalized"])
 
@@ -234,7 +234,7 @@ class AdapterChecks(unittest.TestCase):
                 "pullRequest": "https://github.com/a/b/pull/381",
                 "mergeCommit": "c" * 40,
                 "deploymentUrl": "https://github.com/a/b/actions/runs/123",
-                "liveUrl": "https://appbunker.org/stocksim",
+                "liveUrl": "https://deployment.example/stocksim",
                 "deployedCommit": "c" * 40,
             }))
             result_path = root / "result.json"

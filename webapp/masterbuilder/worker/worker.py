@@ -112,7 +112,8 @@ def load_config(path):
         raise WorkerError("workspacesDir must be outside repoPath")
     if cfg.get("envFile") and not Path(cfg["envFile"]).is_file():
         raise WorkerError("envFile must already exist")
-    expected_url = env_values(cfg.get("envFile")).get("MASTERBUILDER_PRODUCTION_URL") or os.environ.get("MASTERBUILDER_PRODUCTION_URL")
+    expected_url = (env_values(cfg["envFile"]).get("MASTERBUILDER_PRODUCTION_URL") if cfg.get("envFile")
+                    else os.environ.get("MASTERBUILDER_PRODUCTION_URL"))
     if expected_url and expected_url.strip().rstrip("/") != cfg["baseUrl"]:
         raise WorkerError("Worker queue does not match MASTERBUILDER_PRODUCTION_URL; use a separate worker configuration and state")
     command = cfg.get("agentCommand")
@@ -657,6 +658,7 @@ class Worker:
         environment = dict(os.environ)
         environment.pop("MASTERBUILDER_API_TOKEN", None)
         environment.update({
+            "MASTERBUILDER_PRODUCTION_URL": self.cfg["baseUrl"],
             "MB_TASK_FILE": str(task_dir / "task.json"), "MB_PROMPT_FILE": str(task_dir / "execute.md"),
             "MB_RESULT_FILE": str(task_dir / "result.json"), "MB_WORKSPACE": str(workspace),
             "MB_MODEL": self.cfg["model"], "MB_TASK_ID": str(self.state["claim"]["taskId"]),
