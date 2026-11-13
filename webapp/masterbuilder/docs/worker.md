@@ -9,6 +9,87 @@ Use [agent.md](agent.md) for the small bootstrap, [execute.md](execute.md) for t
 and [api.md](api.md) §2 for managed protocol 1. Neither this manual nor the API reference is a
 mandatory pre-read for every task.
 
+## From a fresh clone
+
+Follow these steps on each Windows, Linux or macOS machine that will listen. Setup does not require
+Flask, Azure credentials or the web app's Python requirements. It does require a deployed queue,
+its credentials, an authenticated coding CLI and permission to run tasks on this machine.
+
+1. Install Python 3.10 or newer, Git, GitHub CLI (`gh`) and one supported coding CLI: `codex`,
+   `copilot` or `agy`. Authenticate GitHub CLI with `gh auth login` and verify `gh auth status`.
+   Authenticate the chosen coding CLI using its normal login flow; check its `--version` and
+   available models. Configure a Git author identity if this machine does not already have one.
+   The worker account needs repository write/PR/merge access for shipping tasks.
+2. Clone the intended repository and run all commands below from its root. A clone of the same
+   repository connects to the same deployment; a new repository created from the template needs
+   its own provisioned deployment and database first. Cloning does not provision a queue.
+3. Obtain the HTTPS queue URL, including `/masterbuilder`, from the deployment owner. If reading
+   the hosted guide, use its own origin and `/masterbuilder`. An authenticated repository user can
+   also discover the URL from the repository's Actions variable:
+
+   ```text
+   gh repo view --json nameWithOwner --jq .nameWithOwner
+   gh variable get MASTERBUILDER_PRODUCTION_URL --repo OWNER/REPOSITORY
+   ```
+
+   Replace `OWNER/REPOSITORY` with the first command's output. If the URL is still unknown, ask:
+   "What domain is your web app deployed at?" Accept the deployed domain or a full web app URL.
+   Use its HTTPS origin and append `/masterbuilder` once; for example, `your-host.example` becomes
+   `https://your-host.example/masterbuilder`. Confirm `QUEUE_URL/config` belongs to that deployment
+   before starting a worker. The domain supplies no credentials; obtain its queue token separately.
+   Never substitute another installation's address.
+4. Create the ignored root `.env`, or add these entries to the existing file without overwriting
+   other settings. Replace both example values:
+
+   ```dotenv
+   MASTERBUILDER_PRODUCTION_URL=https://your-host.example/masterbuilder
+   MASTERBUILDER_API_TOKEN=TOKEN_FROM_THIS_DEPLOYMENT_OWNER
+   ```
+
+   The owner should configure the same nonempty `MASTERBUILDER_API_TOKEN` on the server and share
+   it privately with worker operators. Do not invent a different local token or put it in a command,
+   repository, log or chat. The supervisor requires a nonempty local token. If using another env
+   file, select it on the first `up` with `--env-file` and its absolute path. For `doctor` before
+   that first `up`, set `MASTERBUILDER_ENV_FILE` in the shell to the same path.
+5. Open `QUEUE_URL/config` (append `/config` to the queue URL). Confirm `persists: true`,
+   `workerProtocolVersion: 1`, and documentation URLs on this deployment's origin. For a protected
+   queue, `apiAuth` must be `true`. Then run the local check:
+
+   ```text
+   python webapp/masterbuilder/worker/fleet.py doctor
+   ```
+
+   Resolve any failed checks. This command does not contact the queue; it cannot prove that the
+   URL or token works, and an empty fleet cannot yet validate a chosen CLI profile.
+6. Choose a pool name unique across **all machines serving this queue**, using at most 40 letters,
+   digits, underscores or hyphens. For example, combine a machine nickname and runtime. Replace
+   `HOST_POOL` and `EXACT_CLI_MODEL` below; choose a model actually available to the selected CLI:
+
+   ```text
+   python webapp/masterbuilder/worker/fleet.py up --pool HOST_POOL --runtime codex --model EXACT_CLI_MODEL --workers 1 --permissions unattended
+   python webapp/masterbuilder/worker/fleet.py status --json
+   ```
+
+   Replace `codex` with `copilot` or `antigravity` for those CLIs. Unattended mode authorizes task
+   edits, commands and shipping without interactive approval; use it only for an authorized worker
+   account. The default restricted mode may pause when a task requires broader access. Pool names
+   create server worker IDs: sharing the same pool name on two machines would collide. Start with
+   one worker; the entire queue supports six simultaneous waiters, including other machines.
+7. Confirm `queue` is the intended URL and `repository` is this clone. For an idle slot, require
+   `serviceInstalled: true`, `worker.running: true`, `worker.ready: true`, `worker.state: waiting`
+   and a recent `worker.lastWaitContact`. A busy slot may instead have a current claim and
+   heartbeats; inspect it rather than launching a duplicate. `started` alone is not proof of a
+   working connection. Inspect `worker.lastError` and the private worker log for failures:
+   `401` means the token differs, `503` means queue/database unavailable, and `404` suggests the
+   wrong URL or an undeployed MasterBuilder route. Connection/DNS/TLS errors mean the host is
+   unreachable. Confirm the machine stays awake and its native service can run for the desired
+   login/logout lifecycle (see platform supervision below).
+
+The first `up` installs the persistent supervisor. After readiness is confirmed, the setup chat can
+end; idle listening uses Python rather than an LLM. Tasks must select the exact registered model.
+Use `python webapp/masterbuilder/worker/fleet.py stop --pool HOST_POOL --drain` to finish active
+work and stop listening. Never repoint another queue's retained state to this deployment.
+
 ## Portable fleet quick start
 
 Set `MASTERBUILDER_PRODUCTION_URL` in the selected env file before setup. The default fleet lives

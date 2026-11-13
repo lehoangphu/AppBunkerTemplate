@@ -1088,6 +1088,14 @@ below.
 
 ## Environment
 
+For new worker machines, `docs/worker.md#from-a-fresh-clone` is the complete setup sequence:
+local tools and CLI authentication, deployment URL discovery, root env/token configuration,
+server/local preflight checks, unique per-machine pool names, native supervision and evidence of
+current wait readiness. `docs/agent.md` version 21 links that sequence; the README and root agent
+guide make it discoverable from a fresh clone. Setup never implicitly provisions another queue.
+If the queue URL is unknown, setup asks for the web app's deployed domain and derives the HTTPS
+origin plus `/masterbuilder`, verifies `/config`, and obtains the token separately.
+
 `MASTERBUILDER_PRODUCTION_URL` is the deployed queue base URL, including `/masterbuilder`. Local
 worker fleets read it from the selected env file when creating their initial configuration; an
 explicit `--base-url` still takes precedence for initial selection. Existing fleet and worker

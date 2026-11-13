@@ -1,38 +1,61 @@
 # MasterBuilder — start a worker
 
-**Instructions version: 20** — updated 2026-09-23.
+**Instructions version: 21** — updated 2026-11-13.
 
-A fleet slot is an ordinary Python supervisor that waits for queue work and starts one new task-scoped CLI agent only after a durable claim. Empty waits, reconnects and status checks make zero AI calls. The task agent reads the shared `AGENTS.md` contract used by Codex, GitHub Copilot and Antigravity.
+A Python supervisor waits for queue work and starts a task-scoped CLI agent only after a durable claim.
+Empty waits, reconnects and status checks make zero AI calls. Task agents follow `AGENTS.md`.
 
 ## Start or inspect the fleet
 
-Set `MASTERBUILDER_PRODUCTION_URL` in this checkout's `.env` to its queue base URL, including
-`/masterbuilder`. Each checkout has its own fleet directory and OS service names. Existing fleet
-or worker configuration that disagrees with this URL is rejected before registration. Use an
-explicit `--config` to inspect an older fleet; do not repoint state with outstanding claims.
+Complete [fresh-clone setup](worker.md#from-a-fresh-clone) first: install Python, Git, GitHub CLI and
+the coding CLI; authenticate both CLIs; obtain this deployment's queue URL and matching token;
+create the ignored root `.env`. Cloning alone provides no credentials. Use a
+pool name unique across all machines on this queue; replace `HOST_POOL` and `EXACT_CLI_MODEL` below.
+If the queue URL is unknown, ask for the web app's deployed domain. Use
+`https://<domain>/masterbuilder`, verify `/config`, and obtain the token separately.
 
-Run from the trusted application repository checkout. The default config is per-user and contains no credentials. It discovers the ignored repo-root `.env`; `--env-file` or `MASTERBUILDER_ENV_FILE` selects another existing file. Set `MASTERBUILDER_DOCS_DIR` explicitly if this deployment uses a documentation mirror.
+Set `MASTERBUILDER_PRODUCTION_URL` (HTTPS, ending in `/masterbuilder`) and `MASTERBUILDER_API_TOKEN`
+in the ignored root `.env`. Existing configurations that disagree with the URL are rejected.
+Each checkout has separate fleet state and services. Never repoint outstanding claims.
+Run from the repository root; `--env-file` or `MASTERBUILDER_ENV_FILE` selects another existing env
+file. Set `MASTERBUILDER_DOCS_DIR` only for a required documentation mirror.
 
 ```text
 python webapp/masterbuilder/worker/fleet.py doctor
-python webapp/masterbuilder/worker/fleet.py up --pool astra --runtime codex --model gpt-6-astra --effort high --workers 1 --permissions unattended
+python webapp/masterbuilder/worker/fleet.py up --pool HOST_POOL --runtime codex --model EXACT_CLI_MODEL --workers 1 --permissions unattended
 python webapp/masterbuilder/worker/fleet.py status --json
-python webapp/masterbuilder/worker/fleet.py scale --pool astra --workers 2
-python webapp/masterbuilder/worker/fleet.py stop --pool astra --drain
+python webapp/masterbuilder/worker/fleet.py scale --pool HOST_POOL --workers 2
+python webapp/masterbuilder/worker/fleet.py stop --pool HOST_POOL --drain
 ```
 
-Use the exact model routing key accepted by the selected CLI. `doctor` makes no queue calls or model prompts. `up` installs/starts per-slot OS supervision; on Windows it uses Task Scheduler for the logged-in account, Linux uses a systemd user unit and macOS uses a LaunchAgent. Host login, sleep and CLI credential availability still govern whether a slot can run. `up` needs an existing `MASTERBUILDER_API_TOKEN` in the environment or selected env file. The queue admits at most six simultaneous long-poll waiters across all clients, so other agents reduce available fleet capacity.
+Use the exact model routing key supported by the CLI. `doctor` is local-only; it cannot prove queue
+connectivity. `up` installs OS supervision: Windows Task Scheduler, Linux systemd user units or
+macOS LaunchAgents. Host login, sleep and credentials govern availability. The queue admits six
+simultaneous waiters across all machines. Choose `copilot` or `antigravity` instead of `codex` when
+appropriate; use `--effort` only with a supporting adapter.
 
-`restricted` is the default permission profile. Use `--permissions unattended` only when the worker account may modify files, run commands, access the network, merge work and deploy without per-action approval. Keep that OS account and its credentials limited to the intended work. Codex and Antigravity use the configured effort when supported; this adapter refuses an effort for Copilot rather than ignoring it.
+`restricted` is the default permission profile. Use `unattended` only when authorized to edit,
+run commands, merge and deploy without per-action approval. Copilot rejects the adapter's effort flag.
 
 ## Work, drain and recovery
 
-The supervisor prepares an isolated worktree after claiming. See [execute.md](execute.md) for the task contract and [worker.md](worker.md) for setup and diagnostics. The task agent implements, validates, follows the authorized shipping path and writes evidence. The supervisor heartbeats, notifies, completes the queue entry and waits.
+The supervisor prepares an isolated worktree and owns heartbeats, notification and completion.
+The agent follows [execute.md](execute.md), implements the task, verifies and writes its result.
+See [worker.md](worker.md) for diagnostics.
 
-For a fleet task, push a task branch and open a PR to `main`. Run `python webapp/masterbuilder/worker/ship.py ship --pr <PULL_REQUEST_HTTPS_URL> --live-url <TASK_ROUTE_HTTPS_URL>` synchronously to completion within the turn (never as a background task). The helper waits for checks and verifies deployment and revision. Once it succeeds, the task is complete: report any unavailable signed-in or interactive production check as a limitation, not `blocked`. Copy its exact evidence fields; never repeat routes.
+When shipping is authorized, push a task branch, open a PR and run `ship.py ship` as documented in
+`execute.md`, synchronously to completion. Copy its verified evidence fields. Report unavailable
+signed-in interaction checks as limitations after successful shipping.
 
-When reporting completion in headless CLI runtimes (such as Antigravity), the task agent's final response must contain **strictly and solely the JSON result object** (optionally in a single ````json fence), with **no preceding or trailing conversational text, thoughts, or progress updates**. Conversational preamble before the JSON fence prevents clean result validation and pauses the worker.
+Headless CLI final responses contain only the JSON result object (optionally fenced), with no
+conversational preamble or trailing text; otherwise result validation pauses the worker.
 
-Scale down or stop with `--drain` to let an active task finish and stop new claims. `--interrupt` persists a stop request and pauses uncertain active work. A Codex CLI response that explicitly identifies a usage-limit exhaustion is retried hourly while the worker keeps the claim heartbeat alive; no model is called during the wait. Other AI failures remain paused for operator recovery. Inspect `status`, retained artifacts, PR, merge, deployment and notification receipts before `resume` or `requeue`.
+Use `--drain` to finish active work and stop new claims. `--interrupt` pauses uncertain work.
+Explicit Codex quota exhaustion retries hourly with heartbeats and no idle model calls. Other
+failures pause for review. Inspect state, artifacts and shipping/notification receipts before
+`resume` or `requeue`.
 
-After setup, verify a current queue wait in `status`, then end the setup AI turn normally. Do not leave a setup conversation or an LLM process running while idle. See [worker recovery](worker.md#pause-stop-and-explicit-recovery).
+After setup, check the queue URL, repository, `serviceInstalled`, `worker.running`, `worker.ready`
+and recent `worker.lastWaitContact` in `status`; `started` alone is not readiness. Then end the
+setup AI turn normally. See
+[worker recovery](worker.md#pause-stop-and-explicit-recovery).

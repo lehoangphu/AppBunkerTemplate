@@ -194,6 +194,17 @@ instead of returning a server error.
 
 ## Shared platform capabilities
 
+### Start a MasterBuilder worker
+
+This deployment has its own queue at `/masterbuilder`. When asked to start a listener on a new
+machine, follow `webapp/masterbuilder/docs/worker.md#from-a-fresh-clone` and
+`webapp/masterbuilder/docs/agent.md`. Obtain this deployment's URL and queue token from its owner,
+configure the ignored root `.env`, and use a unique pool name per machine. Confirm a current queue
+wait with `fleet.py status --json` before reporting that the worker is listening. Cloning alone
+does not authorize starting services or processing tasks.
+If the queue URL is unknown, ask the user for the domain where the web app is deployed. Use
+`https://<domain>/masterbuilder`, verify its `/config` endpoint, and obtain the queue token separately.
+
 Every app can use the shared Flask shell, Google sign-in, PostgreSQL helpers, launcher catalog,
 installable PWA support, feedback widget, admin/telemetry hooks, and the health endpoints. These are
 platform features, not separate app deployments.

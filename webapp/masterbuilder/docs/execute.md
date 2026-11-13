@@ -1,6 +1,6 @@
 # MasterBuilder — execute one claimed task
 
-This is the task execution contract for instructions version **20**. The supervisor supplies a
+This is the task execution contract for instructions version **21**. The supervisor supplies a
 task-scoped worktree and invokes the configured adapter once. You are the task AI, not the queue
 worker. Do not start a waiter, manage heartbeats, notify the owner, complete the queue row, or start
 a replacement AI session.

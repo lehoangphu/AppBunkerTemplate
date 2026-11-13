@@ -18,4 +18,9 @@ Worker fleets and OS services are isolated per checkout. Configure `MASTERBUILDE
 in the local `.env` before starting a fleet, and set the matching GitHub repository Actions variable
 to enable its queue watchdog. Existing configurations that target another queue are rejected.
 
+To connect a worker from a newly cloned machine, follow the
+[fresh-clone setup](webapp/masterbuilder/docs/worker.md#from-a-fresh-clone), then the
+[worker bootstrap](webapp/masterbuilder/docs/agent.md). You need the deployment's queue URL and
+token, plus a locally authenticated coding CLI; cloning does not copy credentials or start services.
+
 The root `AGENTS.md` is part of the template and must remain available to future coding agents.
