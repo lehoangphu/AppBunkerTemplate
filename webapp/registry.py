@@ -42,6 +42,13 @@ GRANDFATHER_OWNER = "lehoangphu@gmail.com"
 
 SUB_APPS: list[SubApp] = [
     SubApp(
+        name="Math Trainer",
+        description="Turn tricky homework into bite-size math missions.",
+        url="/math_trainer",
+        short_name="Math Trainer",
+        theme_color="#5935a8",
+    ),
+    SubApp(
         name="MasterBuilder",
         description="A task queue and dashboard for supervised coding agents.",
         url="/masterbuilder",
