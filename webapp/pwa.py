@@ -79,7 +79,7 @@ def theme_for(slug: str) -> str:
 
 
 def _icons(icon_slug: str) -> list[dict]:
-    base = f"/static/icons/{icon_slug}"
+    base = f"/{icon_slug}/static/icons" if _app_by_slug(icon_slug) else f"/static/icons/{icon_slug}"
     return [
         {"src": f"{base}/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
         {"src": f"{base}/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
@@ -164,6 +164,8 @@ def pwa_context(path: str | None) -> dict:
             "theme_color": SITE_THEME,
             "title": SITE_SHORT,
             "icon_slug": SITE_SLUG,
+            "favicon_url": "/static/icons/prototype/favicon-32.png",
+            "apple_touch_url": "/static/icons/prototype/apple-touch-icon.png",
             "status_bar_style": STATUS_BAR_STYLE,
             "viewport": VIEWPORT,
         }
@@ -174,6 +176,8 @@ def pwa_context(path: str | None) -> dict:
         "theme_color": app.theme_color or DEFAULT_THEME,
         "title": app.short_name or app.name,
         "icon_slug": slug,
+        "favicon_url": f"/{slug}/static/icons/favicon-32.png",
+        "apple_touch_url": f"/{slug}/static/icons/apple-touch-icon.png",
         "status_bar_style": STATUS_BAR_STYLE,
         "viewport": VIEWPORT,
     }

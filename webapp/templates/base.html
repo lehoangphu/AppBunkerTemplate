@@ -23,14 +23,11 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="{{ pwa.status_bar_style }}" />
     <meta name="apple-mobile-web-app-title" content="{{ pwa.title }}" />
-    <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/' ~ pwa.icon_slug ~ '/apple-touch-icon.png') }}" />
+    <link rel="apple-touch-icon" href="{{ pwa.apple_touch_url }}" />
     {% endblock %}
 
     {% block head %}{% endblock %}
-    <link
-      rel="icon"
-      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23111'/><circle cx='16' cy='16' r='5' fill='%23e0301e'/></svg>"
-    />
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ pwa.favicon_url }}" />
   </head>
   <body>
     <div class="shell">
