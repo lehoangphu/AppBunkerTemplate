@@ -60,7 +60,13 @@ jobs:
       # stop installing dependencies entirely, and the app would fail at startup on an import.
       - name: Zip the deployment package
         working-directory: webapp
-        run: zip -r ../release.zip . -x '.venv/*' '*__pycache__*'
+        # ship.py verifies the live main revision through this public, non-secret marker.
+        # Generate it for each build so the package identifies the exact workflow commit.
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          printf '{"sha":"%s"}\n' "$RELEASE_SHA" > static/release.json
+          zip -r ../release.zip . -x '.venv/*' '*__pycache__*'
 
       - name: Log in to Azure with OIDC
         uses: azure/login@v2
