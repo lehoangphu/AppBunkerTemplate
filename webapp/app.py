@@ -17,7 +17,6 @@ import scenarios
 from feedback import init_app as init_feedback
 from admin import bp as admin_bp
 from masterbuilder import bp as masterbuilder_bp
-from math_trainer import bp as math_trainer_bp
 from registry import SUB_APPS
 
 load_dotenv()
@@ -48,7 +47,6 @@ robots.init_app(app)
 # MasterBuilder is a queue and dashboard app. Its worker-facing API remains under its own
 # namespace so it can be extracted or deployed with this template without changing shared routes.
 app.register_blueprint(masterbuilder_bp)
-app.register_blueprint(math_trainer_bp)
 
 # The admin console. Deliberately not a registry app: it must not appear on the launcher, must not
 # be framed, and must not count itself as an app open. See webapp/admin/__init__.py.
