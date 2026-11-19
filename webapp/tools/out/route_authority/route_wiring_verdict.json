@@ -1,0 +1,14 @@
+{
+  "verdict": "ROUTE_AUTHORITY_WIRING_COMPLETE",
+  "productionFlagState": "OFF (unset)",
+  "flagOffPipeline": "OLD_REPORT",
+  "flagOnPipeline": "NEW_FRAMEWORK_V1",
+  "servedRouteUsesFlag": true,
+  "pdfRouteUsesFlag": true,
+  "cacheSafe": true,
+  "semanticDrift": false,
+  "smokeFailures": 0,
+  "testStatus": "PASS",
+  "mutationsKilled": "8/8",
+  "recommendedNextAction": "Rerun the existing CONTROLLED NEW FRAMEWORK CUTOVER prompt unchanged."
+}

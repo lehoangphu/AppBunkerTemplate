@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Math Trainer{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('math_trainer.static', filename='math_trainer.css') }}">{% endblock %}
+{% block content %}
+<main class="mt-app" id="mtApp">
+  <header class="mt-top"><div><span class="mt-eyebrow">TINY STEPS. BIG BRAIN.</span><h1>Math missions <span aria-hidden="true">✦</span></h1></div><button id="parentOpen" class="mt-parent" aria-label="Open parent tools">☰</button></header>
+  <section class="mt-home" id="homeScreen">
+    <div class="mt-welcome"><div><span class="mt-eyebrow">YOUR MISSION BOARD</span><h2>Pick a power-up!</h2><p>Practice a little. Get a lot stronger.</p></div><div class="mt-mascot" aria-hidden="true">🦄</div></div>
+    <div class="mt-filters" role="group" aria-label="Filter skills"><button class="active" data-filter="all">All skills</button><button data-filter="learning">Still learning</button><button data-filter="mastered">Mastered ✓</button></div>
+    <div class="mt-discovery"><label class="mt-search-label" for="skillSearch">Find a skill</label><input id="skillSearch" type="search" placeholder="Search missions" autocomplete="off"><label for="skillSort">Sort</label><select id="skillSort"><option value="recent">Recently added</option><option value="name">A to Z</option><option value="practice">Most practiced</option></select></div>
+    <div class="mt-skill-list" id="skillList" aria-live="polite"></div>
+    <div class="mt-empty" id="emptyState" hidden><div>🌱</div><h3>Your first mission is waiting</h3><p>Ask a grown-up to add a problem photo.</p><button class="mt-primary" data-parent>Make a skill</button></div>
+  </section>
+  <section class="mt-practice" id="practiceScreen" hidden></section>
+  <nav class="mt-tabs" aria-label="Main navigation"><button class="selected" id="homeTab"><span>⌂</span> Missions</button><button id="addTab"><span>＋</span> Grown-ups</button></nav>
+  <dialog class="mt-dialog" id="parentDialog"><form method="dialog"><button class="mt-close" aria-label="Close">×</button></form><span class="mt-eyebrow">PARENT TOOLBOX</span><h2>Make a new skill</h2><p>Snap a workbook problem or choose a photo. We’ll turn it into a kid-sized practice mission.</p><label class="mt-upload" for="photoInput"><span>📸</span><strong>Take a photo or choose one</strong><small>JPG, PNG or WebP · up to 8 MB</small></label><input id="photoInput" type="file" accept="image/*" capture="environment" hidden><div id="photoPreview" class="mt-preview" hidden></div><button id="generateButton" class="mt-primary" disabled>Make my skill ✨</button><div id="parentStatus" class="mt-status" role="status"></div><div class="mt-divider">or create one yourself</div><button id="manualButton" class="mt-secondary">Type a skill by hand</button></dialog>
+  <dialog class="mt-dialog" id="manualDialog"><form method="dialog"><button class="mt-close" aria-label="Close">×</button></form><span class="mt-eyebrow">NEW MISSION</span><h2>Name your skill</h2><label class="mt-field">Fun skill name<input id="manualName" maxlength="70" placeholder="e.g. The Sneaky Number Ninjas"></label><label class="mt-field">What are we practicing?<input id="manualConcept" maxlength="240" placeholder="e.g. Multiply a number by 10"></label><label class="mt-field" for="manualType">Practice question style<select id="manualType"><option value="smart">Multiplication and division</option><option value="area">Rectangle area</option><option value="order">Order of operations</option><option value="digits">Missing number addition</option><option value="algebra">Simplify expressions</option><option value="word">Word problems</option><option value="inverse">Find the mystery number</option></select></label><button id="saveManual" class="mt-primary">Add mission ✓</button></dialog>
+</main>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('math_trainer.static', filename='math_trainer.js') }}" defer></script>{% endblock %}

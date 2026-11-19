@@ -1,0 +1,190 @@
+{
+  "mutations": [
+    {
+      "id": "M1",
+      "claim": "the flag changes /config but not the report route",
+      "killed": true,
+      "evidence": {
+        "off": "OLD_REPORT",
+        "on": "NEW_FRAMEWORK_V1",
+        "offLines": "4f53cda18c2baa0c",
+        "onLines": "9ed6c92e00889776"
+      }
+    },
+    {
+      "id": "M2",
+      "claim": "the page switches but the PDF stays OLD",
+      "killed": true,
+      "evidence": {
+        "pdfFrameworks": [
+          [
+            "A",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "B",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "C",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "D",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "E",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "F",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "G",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "M3",
+      "claim": "the PDF switches but the served report stays OLD",
+      "killed": true,
+      "evidence": {
+        "reportFrameworks": [
+          [
+            "A",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "B",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "C",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "D",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "E",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "F",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ],
+          [
+            "G",
+            "OLD_REPORT",
+            "NEW_FRAMEWORK_V1"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "M4",
+      "claim": "the client chooses the pipeline",
+      "killed": true,
+      "evidence": {
+        "sentinel": "ZZ-CLIENT-ASSEMBLED-SENTINEL",
+        "survivesUnderOld": true,
+        "survivesUnderNew": false
+      }
+    },
+    {
+      "id": "M5",
+      "claim": "a NEW build failure silently falls back to OLD",
+      "killed": true,
+      "evidence": {
+        "raisedAuthorityError": true,
+        "returnedOldDocument": false,
+        "routeStatus": 502,
+        "routeFramework": null
+      }
+    },
+    {
+      "id": "M6",
+      "claim": "an OLD cache entry is served after switching ON",
+      "killed": true,
+      "evidence": {
+        "keys": [
+          [
+            "A",
+            "7d7440b2a1d9",
+            "311f4637ed17"
+          ],
+          [
+            "B",
+            "3dea3aba6fd3",
+            "98da1e26b8b9"
+          ],
+          [
+            "C",
+            "2446406497b6",
+            "ea497c4ad94d"
+          ],
+          [
+            "D",
+            "a91a08ebc56c",
+            "7816f589eae4"
+          ],
+          [
+            "E",
+            "e974f04004b5",
+            "efa8b5f9ef53"
+          ],
+          [
+            "F",
+            "1591eebe8c29",
+            "2b007eca00e0"
+          ],
+          [
+            "G",
+            "cd1e4e2594b9",
+            "c112ba2bcb97"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "M7",
+      "claim": "a NEW cache entry is served after rolling back OFF",
+      "killed": true,
+      "evidence": {
+        "oldKeyUnchanged": true
+      }
+    },
+    {
+      "id": "M8",
+      "claim": "semantic_snapshot_id changes merely because the flag changed",
+      "killed": true,
+      "evidence": {
+        "flagOff": "463fe46fbe7009b7",
+        "flagOn": "463fe46fbe7009b7",
+        "identical": true
+      }
+    }
+  ],
+  "killed": 8,
+  "total": 8,
+  "allKilled": true,
+  "flagOffEquivalenceHolds": true
+}

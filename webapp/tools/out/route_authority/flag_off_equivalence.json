@@ -1,0 +1,78 @@
+{
+  "method": "old document built with the pre-wiring helpers, rendered, and compared over every byte except the render timestamp — see _PDF_CLOCK",
+  "rows": [
+    {
+      "code": "A",
+      "legacyFingerprint": "4dee7ac657970cfc4d3728e03e52676800d85e25d0b578d36b7e5dfd8e575c56",
+      "servedFingerprint": "4dee7ac657970cfc4d3728e03e52676800d85e25d0b578d36b7e5dfd8e575c56",
+      "legacyBytes": 42718,
+      "servedBytes": 42718,
+      "identical": true,
+      "servedFramework": "OLD_REPORT",
+      "clientRowsPreserved": true
+    },
+    {
+      "code": "B",
+      "legacyFingerprint": "984a186679d0cb93e600905b2a61ec8fa3daaa68d819713b2e281cd04cebb33e",
+      "servedFingerprint": "984a186679d0cb93e600905b2a61ec8fa3daaa68d819713b2e281cd04cebb33e",
+      "legacyBytes": 43186,
+      "servedBytes": 43186,
+      "identical": true,
+      "servedFramework": "OLD_REPORT",
+      "clientRowsPreserved": true
+    },
+    {
+      "code": "C",
+      "legacyFingerprint": "3510a30a8d3f4cd2fc80aabc1109120404b647efbdca5d7d03e142b67dd4530d",
+      "servedFingerprint": "3510a30a8d3f4cd2fc80aabc1109120404b647efbdca5d7d03e142b67dd4530d",
+      "legacyBytes": 40809,
+      "servedBytes": 40809,
+      "identical": true,
+      "servedFramework": "OLD_REPORT",
+      "clientRowsPreserved": true
+    },
+    {
+      "code": "D",
+      "legacyFingerprint": "87032cd47b28604b94ca6800afab366880e4d454e5858bd5da089bbed78b79a7",
+      "servedFingerprint": "87032cd47b28604b94ca6800afab366880e4d454e5858bd5da089bbed78b79a7",
+      "legacyBytes": 40790,
+      "servedBytes": 40790,
+      "identical": true,
+      "servedFramework": "OLD_REPORT",
+      "clientRowsPreserved": true
+    },
+    {
+      "code": "E",
+      "legacyFingerprint": "6935b456173eb8b7396b5e76f40b2544e84daeed15d359e3c3ee28dad83d8327",
+      "servedFingerprint": "6935b456173eb8b7396b5e76f40b2544e84daeed15d359e3c3ee28dad83d8327",
+      "legacyBytes": 42591,
+      "servedBytes": 42591,
+      "identical": true,
+      "servedFramework": "OLD_REPORT",
+      "clientRowsPreserved": true
+    },
+    {
+      "code": "F",
+      "legacyFingerprint": "8b2877a2593929eba5e66598e6b8de1577bd064b25eee5e290099e7b88d55b6a",
+      "servedFingerprint": "8b2877a2593929eba5e66598e6b8de1577bd064b25eee5e290099e7b88d55b6a",
+      "legacyBytes": 40796,
+      "servedBytes": 40796,
+      "identical": true,
+      "servedFramework": "OLD_REPORT",
+      "clientRowsPreserved": true
+    },
+    {
+      "code": "G",
+      "legacyFingerprint": "2563a49fe98f5d0b2a6d02127eb9c7cde6a8dced909370c6e6993666c2bea4d8",
+      "servedFingerprint": "2563a49fe98f5d0b2a6d02127eb9c7cde6a8dced909370c6e6993666c2bea4d8",
+      "legacyBytes": 40783,
+      "servedBytes": 40783,
+      "identical": true,
+      "servedFramework": "OLD_REPORT",
+      "clientRowsPreserved": true
+    }
+  ],
+  "allIdentical": true,
+  "allOld": true,
+  "clientRowsPreservedEverywhere": true
+}

@@ -1,0 +1,117 @@
+{
+  "rows": [
+    {
+      "code": "A",
+      "flagOn": false,
+      "configPipeline": "OLD_REPORT",
+      "reportFramework": "OLD_REPORT",
+      "pdfFramework": "OLD_REPORT",
+      "agree": true
+    },
+    {
+      "code": "A",
+      "flagOn": true,
+      "configPipeline": "NEW_FRAMEWORK_V1",
+      "reportFramework": "NEW_FRAMEWORK_V1",
+      "pdfFramework": "NEW_FRAMEWORK_V1",
+      "agree": true
+    },
+    {
+      "code": "B",
+      "flagOn": false,
+      "configPipeline": "OLD_REPORT",
+      "reportFramework": "OLD_REPORT",
+      "pdfFramework": "OLD_REPORT",
+      "agree": true
+    },
+    {
+      "code": "B",
+      "flagOn": true,
+      "configPipeline": "NEW_FRAMEWORK_V1",
+      "reportFramework": "NEW_FRAMEWORK_V1",
+      "pdfFramework": "NEW_FRAMEWORK_V1",
+      "agree": true
+    },
+    {
+      "code": "C",
+      "flagOn": false,
+      "configPipeline": "OLD_REPORT",
+      "reportFramework": "OLD_REPORT",
+      "pdfFramework": "OLD_REPORT",
+      "agree": true
+    },
+    {
+      "code": "C",
+      "flagOn": true,
+      "configPipeline": "NEW_FRAMEWORK_V1",
+      "reportFramework": "NEW_FRAMEWORK_V1",
+      "pdfFramework": "NEW_FRAMEWORK_V1",
+      "agree": true
+    },
+    {
+      "code": "D",
+      "flagOn": false,
+      "configPipeline": "OLD_REPORT",
+      "reportFramework": "OLD_REPORT",
+      "pdfFramework": "OLD_REPORT",
+      "agree": true
+    },
+    {
+      "code": "D",
+      "flagOn": true,
+      "configPipeline": "NEW_FRAMEWORK_V1",
+      "reportFramework": "NEW_FRAMEWORK_V1",
+      "pdfFramework": "NEW_FRAMEWORK_V1",
+      "agree": true
+    },
+    {
+      "code": "E",
+      "flagOn": false,
+      "configPipeline": "OLD_REPORT",
+      "reportFramework": "OLD_REPORT",
+      "pdfFramework": "OLD_REPORT",
+      "agree": true
+    },
+    {
+      "code": "E",
+      "flagOn": true,
+      "configPipeline": "NEW_FRAMEWORK_V1",
+      "reportFramework": "NEW_FRAMEWORK_V1",
+      "pdfFramework": "NEW_FRAMEWORK_V1",
+      "agree": true
+    },
+    {
+      "code": "F",
+      "flagOn": false,
+      "configPipeline": "OLD_REPORT",
+      "reportFramework": "OLD_REPORT",
+      "pdfFramework": "OLD_REPORT",
+      "agree": true
+    },
+    {
+      "code": "F",
+      "flagOn": true,
+      "configPipeline": "NEW_FRAMEWORK_V1",
+      "reportFramework": "NEW_FRAMEWORK_V1",
+      "pdfFramework": "NEW_FRAMEWORK_V1",
+      "agree": true
+    },
+    {
+      "code": "G",
+      "flagOn": false,
+      "configPipeline": "OLD_REPORT",
+      "reportFramework": "OLD_REPORT",
+      "pdfFramework": "OLD_REPORT",
+      "agree": true
+    },
+    {
+      "code": "G",
+      "flagOn": true,
+      "configPipeline": "NEW_FRAMEWORK_V1",
+      "reportFramework": "NEW_FRAMEWORK_V1",
+      "pdfFramework": "NEW_FRAMEWORK_V1",
+      "agree": true
+    }
+  ],
+  "allAgree": true
+}

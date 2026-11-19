@@ -1,0 +1,34 @@
+{
+  "steps": [
+    {
+      "flag": "unset",
+      "configPipeline": "OLD_REPORT",
+      "reportFramework": "OLD_REPORT",
+      "pdfFramework": "OLD_REPORT"
+    },
+    {
+      "flag": "1",
+      "configPipeline": "NEW_FRAMEWORK_V1",
+      "reportFramework": "NEW_FRAMEWORK_V1",
+      "pdfFramework": "NEW_FRAMEWORK_V1"
+    },
+    {
+      "flag": "unset",
+      "configPipeline": "OLD_REPORT",
+      "reportFramework": "OLD_REPORT",
+      "pdfFramework": "OLD_REPORT"
+    }
+  ],
+  "sequence": [
+    "OLD_REPORT",
+    "NEW_FRAMEWORK_V1",
+    "OLD_REPORT"
+  ],
+  "expected": [
+    "OLD_REPORT",
+    "NEW_FRAMEWORK_V1",
+    "OLD_REPORT"
+  ],
+  "rollbackWorks": true,
+  "codeRevertRequired": false
+}

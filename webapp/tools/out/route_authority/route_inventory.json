@@ -1,0 +1,315 @@
+{
+  "routes": [
+    {
+      "rule": "/fate_reader/",
+      "methods": [
+        "GET"
+      ],
+      "endpoint": "fate_reader.index",
+      "usesAuthorityRouter": false,
+      "file": "__init__.py"
+    },
+    {
+      "rule": "/fate_reader/api/aspect-detail",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.aspect_detail",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/chart",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.chart",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/chat",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.chat",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/compare",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.compare_charts",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/compare-targets",
+      "methods": [
+        "GET"
+      ],
+      "endpoint": "fate_reader.compare_targets",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/compare/detail",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.compare_detail",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/dai-van",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.dai_van",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/dai-van/detail",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.dai_van_detail",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/dai-van/part",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.dai_van_part",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/dai-van/periods",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.dai_van_periods",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/export-pdf",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.export_pdf",
+      "usesAuthorityRouter": true,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/interpret",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.interpret",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/interpret/group",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.interpret_group",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/report",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.authoritative_report",
+      "usesAuthorityRouter": true,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/saved",
+      "methods": [
+        "GET"
+      ],
+      "endpoint": "fate_reader.saved_list",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/saved",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.saved_create",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/saved/<chart_id>",
+      "methods": [
+        "GET"
+      ],
+      "endpoint": "fate_reader.saved_get",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/saved/<chart_id>",
+      "methods": [
+        "DELETE"
+      ],
+      "endpoint": "fate_reader.saved_delete",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/saved/<chart_id>",
+      "methods": [
+        "PATCH"
+      ],
+      "endpoint": "fate_reader.saved_rename",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/saved/<chart_id>/progress",
+      "methods": [
+        "PUT"
+      ],
+      "endpoint": "fate_reader.saved_progress",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/share-email",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.share_email",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/synthesis",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.synthesis_records",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/translate",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.translate_chart",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/validate",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.validate_reading",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/voice",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.voice",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/composition",
+      "methods": [
+        "GET"
+      ],
+      "endpoint": "fate_reader.composition_definition",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/config",
+      "methods": [
+        "GET"
+      ],
+      "endpoint": "fate_reader.config",
+      "usesAuthorityRouter": true,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/speech/token",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.speech_token",
+      "usesAuthorityRouter": false,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/static/<path:filename>",
+      "methods": [
+        "GET"
+      ],
+      "endpoint": "fate_reader.static",
+      "usesAuthorityRouter": false,
+      "file": "blueprints.py"
+    }
+  ],
+  "reportRoutes": [
+    {
+      "rule": "/fate_reader/api/report",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.authoritative_report",
+      "usesAuthorityRouter": true,
+      "file": "api.py"
+    },
+    {
+      "rule": "/fate_reader/api/export-pdf",
+      "methods": [
+        "POST"
+      ],
+      "endpoint": "fate_reader.export_pdf",
+      "usesAuthorityRouter": true,
+      "file": "api.py"
+    }
+  ],
+  "reportRoutesUsingRouter": [
+    "/fate_reader/api/report",
+    "/fate_reader/api/export-pdf"
+  ],
+  "reportRoutesNotUsingRouter": [],
+  "flagReferences": [
+    {
+      "file": "fate_reader/authority.py",
+      "line": 4,
+      "text": "flag worked, and it changed nothing: ``FATE_READER_NEW_FRAMEWORK`` reached exactly one production"
+    },
+    {
+      "file": "fate_reader/authority.py",
+      "line": 48,
+      "text": "NEW_FRAMEWORK_FLAG = \"FATE_READER_NEW_FRAMEWORK\""
+    }
+  ],
+  "flagReadingModules": [
+    "fate_reader/authority.py"
+  ],
+  "routingDecisionOwner": "fate_reader/authority.py:active_pipeline"
+}
