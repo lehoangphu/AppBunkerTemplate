@@ -17,6 +17,8 @@ import scenarios
 from feedback import init_app as init_feedback
 from admin import bp as admin_bp
 from masterbuilder import bp as masterbuilder_bp
+from presentation1 import bp as presentation1_bp
+from presentation1.stream import register_stream as register_presentation1_stream
 from registry import SUB_APPS
 
 load_dotenv()
@@ -47,6 +49,7 @@ robots.init_app(app)
 # MasterBuilder is a queue and dashboard app. Its worker-facing API remains under its own
 # namespace so it can be extracted or deployed with this template without changing shared routes.
 app.register_blueprint(masterbuilder_bp)
+app.register_blueprint(presentation1_bp)
 
 # The admin console. Deliberately not a registry app: it must not appear on the launcher, must not
 # be framed, and must not count itself as an app open. See webapp/admin/__init__.py.
@@ -72,6 +75,7 @@ scenarios.init_app(app)
 # *single* worker. Raising --workers would split rooms across processes and neither half would hear
 # the other. See AGENTS.md.
 sock = Sock(app)
+register_presentation1_stream(sock)
 
 # The root page of each registered app, keyed by slug. Serving any of these counts as one "open",
 # which powers the home page's "Most used" ordering. Built once from the registry.

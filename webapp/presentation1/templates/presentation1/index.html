@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Presentation1 · What can $150 build?{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('presentation1.static',filename='css/presentation1.css',v='harness-intro-2') }}">{% endblock %}
+{% block auth_chrome %}{% endblock %}{% block site_footer %}{% endblock %}
+{% block content %}
+<main class="p1 app-root" id="p1-app">
+  <canvas id="p1-atmosphere" aria-hidden="true"></canvas>
+  <header class="p1-header">
+    <a class="p1-brand" href="/presentation1/" aria-label="Presentation1 home"><img src="{{ url_for('presentation1.static',filename='icons/icon.svg') }}" alt=""><span>Presentation1<small>YOUR VOICE. YOUR STAGE.</small></span></a>
+    <div class="p1-header-actions"><button id="p1-rehearse" type="button">Rehearse</button><button id="p1-fullscreen" type="button" aria-label="Toggle fullscreen">⛶</button></div>
+  </header>
+  <p id="p1-notice" class="p1-notice" role="status" hidden></p>
+  <section class="p1-stage" aria-label="Presentation slide">
+    <article id="p1-slide" class="p1-slide" tabindex="0" aria-label="Current slide">
+      <div class="p1-slide-top"><span id="p1-deck-label"></span><span id="p1-slide-count"></span></div>
+      <div class="p1-slide-content" id="p1-slide-content">
+        <div class="p1-narrative"><span id="p1-state-label"></span><h1 id="p1-title"></h1><div id="p1-body"></div></div>
+        <div id="p1-visual" hidden></div>
+        {% set activation_url = 'https://microsoft.sharepoint.com/teams/AELBootCamp/SitePages/Activating-Your-Azure-Visual-Studio-FTE-Subscription.aspx' %}
+        <a id="p1-activation-link" class="p1-action-link" href="{{ activation_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open activation instructions (opens in a new tab)">
+          <span>Open activation instructions ↗</span>
+          <span class="p1-activation-url">{{ activation_url }}</span>
+        </a>
+      </div>
+      <div class="p1-slide-bottom"><span>SMALL CREDIT. REAL POSSIBILITIES.</span><span class="p1-orbit" aria-hidden="true">✦</span></div>
+    </article>
+  </section>
+  <footer class="p1-controls">
+    <nav class="p1-navigation" aria-label="Slide navigation"><button id="p1-prev" type="button" aria-label="Previous slide or reveal">←</button><button id="p1-notes" type="button">Script & captions</button><button id="p1-next" type="button" aria-label="Next slide or reveal">→</button></nav>
+    <div class="p1-session"><span id="p1-status" role="status">Ready to present</span><span id="p1-silence">Audio off</span></div>
+    <div class="p1-control-row"><button id="p1-start" class="p1-primary" type="button">Start presenting</button><button id="p1-mic" type="button" disabled aria-pressed="false">Mic off</button><div class="p1-mode" role="group" aria-label="Slide control mode"><button id="p1-auto" type="button" aria-pressed="true">Auto</button><button id="p1-manual" type="button" aria-pressed="false">Manual</button></div></div>
+    <p id="p1-hint">Auto follows your script. Say “Hey Copilot” to ask a question.</p><button id="p1-quiet" type="button" hidden>Back to silent listening</button>
+  </footer>
+
+  <dialog id="p1-rehearsal" aria-labelledby="p1-rehearsal-title">
+    <header><h2 id="p1-rehearsal-title">Teach your presentation</h2><button type="button" data-close aria-label="Close rehearsal">✕</button></header>
+    <p>Record a practice run. Press → at every slide or visual reveal. Your voice, changes and spoken cues stay together.</p>
+    <div class="p1-record-actions"><button id="p1-record" class="p1-primary" type="button">Record new rehearsal</button><button id="p1-pause" type="button" hidden>Pause recording</button><button id="p1-finish" type="button" hidden>Finish rehearsal</button></div>
+    <p id="p1-record-status" role="status"></p><button id="p1-mark-next" type="button" hidden>Mark next slide / reveal →</button>
+    <label class="p1-field">Saved rehearsals<select id="p1-takes" aria-label="Saved rehearsal"><option value="">No rehearsal yet</option></select></label>
+    <audio id="p1-take-audio" controls preload="metadata" hidden></audio>
+    <button id="p1-watch-take" type="button" hidden>Watch rehearsal with slides</button>
+    <label class="p1-check"><input id="p1-replay" type="checkbox" checked> Replay the recorded slide and reveal changes</label>
+    <p id="p1-take-summary"></p><p id="p1-backup-status" role="status"></p>
+    <div class="p1-record-actions"><button id="p1-activate-cues" class="p1-primary" type="button" disabled>Use learned cues for live</button><a id="p1-download-take" class="p1-action-link" hidden>Download audio</a><button id="p1-restore-take" type="button" hidden>Restore this rehearsal’s deck</button><button id="p1-delete-take" type="button" disabled>Delete rehearsal</button></div>
+    <label class="p1-check"><input id="p1-use-profile" type="checkbox" disabled> Follow my learned cues during Auto</label><p id="p1-profile-status"></p>
+    <details><summary>Review or adjust spoken cues</summary><p>A cue is what you said just before pressing Next. Short or repeated cues use the prepared script instead. Edit any cue here before choosing Use learned cues.</p><div id="p1-cue-list"></div></details>
+    <details><summary>Recording privacy</summary><p>Audio is saved in this browser, not published. GPT-Live receives microphone audio while learning captions. Recording can continue if the connection fails, but new spoken cues may be unavailable. Download important rehearsals before clearing browser data. Copilot stays silent throughout rehearsal.</p></details>
+  </dialog>
+
+  <dialog id="p1-editor" aria-labelledby="p1-editor-title">
+    <header><h2 id="p1-editor-title">Slides & script</h2><button type="button" data-close aria-label="Close editor">✕</button></header>
+    <p>Each entry is a slide or one progressive reveal. Your deck is saved on this browser.</p>
+    <div class="p1-editor-nav"><select id="p1-edit-slide" aria-label="Slide to edit"></select><button id="p1-add" type="button">Add part</button><button id="p1-delete" type="button">Remove</button></div>
+    <form id="p1-edit-form"><label>Slide title<input id="p1-edit-title" maxlength="120" required></label><label>On the slide<textarea id="p1-edit-body" rows="3" maxlength="2500"></textarea></label><label>What you will say<textarea id="p1-edit-script" rows="5" maxlength="5000"></textarea></label><label>Animation for this slide part<select id="p1-edit-transition"><option value="">Use presentation default</option></select></label><label>Opening cue<input id="p1-edit-cue" maxlength="180" placeholder="At least three distinctive words"><small>Rehearse to teach a different change point. Editing the script invalidates old learned cues.</small></label><p id="p1-edit-error" role="alert"></p><div class="p1-editor-actions"><button id="p1-export" type="button">Download deck & cues</button><button class="p1-primary" type="submit">Use this deck</button></div><button id="p1-import" type="button">Open a downloaded deck</button><input id="p1-import-file" type="file" accept=".json,application/json" hidden><button id="p1-default-deck" type="button">Load the Azure credit presentation</button></form>
+    <details><summary>Account & privacy</summary><p>Presentation and rehearsal data are private to this browser. The deck and microphone audio are sent to GPT-Live while connected. Anyone heard by the microphone can influence tracking. Keep this page open while presenting.</p>{% if auth_enabled %}{% if current_user %}<p>Signed in as {{ current_user.get('email', 'your account') }}.</p>{% else %}<a href="{{ url_for('auth.login',next='/presentation1/') }}" target="_top">Sign in</a>{% endif %}{% endif %}<a href="/privacy" target="_blank" rel="noopener">Privacy policy</a></details>
+  </dialog>
+
+  <dialog id="p1-script" aria-labelledby="p1-script-title"><header><h2 id="p1-script-title">Presenter notes</h2><button type="button" data-close aria-label="Close notes">✕</button></header><h3 id="p1-note-title"></h3><p id="p1-note-script" class="p1-note-script"></p><p id="p1-note-cue"></p><button id="p1-note-next" type="button" hidden>Mark next slide / reveal →</button><button id="p1-edit" type="button">Edit deck</button><details><summary>Slide animations</summary><label>Default for every slide<select id="p1-animation"></select></label><p>Shared words travel to their new positions. Other words fly out or in with a gentle start and finish. Choose a softer style here, or override one part in Edit deck. Reduced-motion preferences always take priority.</p></details><h3>Heard so far</h3><p id="p1-caption" class="p1-captions">Captions appear after Start.</p><h3>Copilot’s answer</h3><p id="p1-answer" class="p1-captions">Silent until you say “Hey Copilot”.</p><details><summary>Model & pricing notes</summary><p id="p1-fact-notes"></p><div id="p1-sources"></div></details></dialog>
+  <script id="p1-bootstrap" type="application/json">{{ bootstrap|tojson }}</script>
+</main>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('presentation1.static',filename='js/presentation1.js',v='setup-trim-1') }}"></script>{% endblock %}
