@@ -93,11 +93,12 @@ function appDemo(group){
   const button=node("button","",label);
   button.type="button";
   button.setAttribute("aria-pressed","false");
+  const url=new URL(path,"https://appbunker.org").href;
   button.onclick=()=>{
-   if(frame.getAttribute("src")===path)return;
+   if(frame.getAttribute("src")===url)return;
    for(const option of controls.children)option.setAttribute("aria-pressed",String(option===button));
    frame.title=label+" live demo";
-   frame.src=path;
+   frame.src=url;
   };
   return button;
  });

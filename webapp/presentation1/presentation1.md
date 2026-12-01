@@ -414,3 +414,6 @@ MasterBuilder administrators, queue URL, worker state and direct deployment targ
 configurable for this instance. Direct shipping uses the instance's `AZURE_SUBSCRIPTION_ID`,
 `AZURE_RESOURCE_GROUP`, `AZURE_WEBAPP_NAME` and `MASTERBUILDER_PRODUCTION_URL`, and never
 installs the source project's StockSim job. See `docs/engineering/deployment.md`.
+
+
+The template deployment loads both demo slides from https://appbunker.org. The template only hosts a subset of the apps, so the live demo URLs explicitly use the production origin.
