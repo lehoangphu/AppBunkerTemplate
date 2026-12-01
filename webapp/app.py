@@ -14,6 +14,7 @@ import db
 import pwa
 import robots
 import scenarios
+import freshness
 from feedback import init_app as init_feedback
 from admin import bp as admin_bp
 from masterbuilder import bp as masterbuilder_bp
@@ -24,6 +25,7 @@ from registry import SUB_APPS
 load_dotenv()
 
 app = Flask(__name__)
+freshness.init_app(app)
 
 # Two different callers push against this cap. The realtime PCM endpoints read the request body into
 # memory, so it must sit comfortably above realtime.MAX_AUDIO_BYTES (30s of 24 kHz mono PCM); the

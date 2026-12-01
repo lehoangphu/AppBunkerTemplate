@@ -22,7 +22,7 @@ The dashboard has three tabs plus an admin-only **Users** tab. **Task builder** 
 instruction** box. The picker is **owner-scoped** — it lists only the apps the signed-in user owns
 (from `registry.SUB_APPS`, filtered by `SubApp.owner == current_user().email`), plus a "Create a new
 app…" choice that reveals a free-text field. **Admin accounts** (listed in
-the configured platform admin (`MASTERBUILDER_ADMIN_EMAILS`, or the registry grandfather owner) are
+`masterbuilder.api.ADMIN_EMAILS`, currently `lehoangphu@gmail.com`, matched case-insensitively) are
 the exception: they see **every** app in the picker, plus a hardcoded `AppBunker` option for generic
 work spanning the platform, and may file a task against any of them. **Signed
 out** (with Google sign-in configured) the
@@ -73,7 +73,7 @@ are available to signed-in normal/admin users; demo users can still view the que
 it. When it is not configured, the existing open dashboard behavior remains.
 
 The admin-only **admin** tab lists every persisted account and the pending upgrade requests. The
-sole configured administrator can approve a pending request, atomically promoting its
+sole administrator (`lehoangphu@gmail.com`) can approve a pending request, atomically promoting its
 demo account to normal; approved requests remain available through the admin API's audit response.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
@@ -221,14 +221,14 @@ So the report is stored and shown here too:
 The dashboard copy was originally justified as a convenience for someone who would rather not open
 their inbox. On 2026-08-18 it stopped being a convenience and became the reliable half of the pair.
 
-An owner filed a task saying the system had not sent any email when a queued task finished. It
+An owner filed a task saying the system had not sent any email when a Fate Reader task finished. It
 had: the worker's own session log shows two sends, at 16:32:53Z and 17:33:33Z, both returning ACS
 `status: Succeeded` with message ids `a00f75ff-…` and `53569b8a-…`. Neither reached the owner.
 Nothing in the platform could tell the two explanations apart, because:
 
 - **The historical client sent outside MasterBuilder.** That has been replaced by server-side
   `mailer.py` and, for managed workers, journaled notification receipts.
-- **Speech `Succeeded` means accepted, not delivered**, and the primary resource had no diagnostic
+- **ACS `Succeeded` means accepted, not delivered**, and the `ACSPAY` resource had no diagnostic
   settings and no Event Grid subscription, so nothing recorded delivery.
 - **The sender is an Azure-managed test subdomain with no mailbox**, so a rejection bounces to
   nowhere and reaches no human.
@@ -236,7 +236,7 @@ Nothing in the platform could tell the two explanations apart, because:
 Three layers of silence stacked on one another, and the visible result was an owner and a worker
 holding contradictory accounts with no evidence between them. Two things came out of it:
 
-1. **Diagnostic logging is enabled on the configured primary resource** into Log Analytics, so per-recipient
+1. **Diagnostic logging is enabled on `ACSPAY`** into Log Analytics, so per-recipient
    `DeliveryStatus` now exists. `AGENTS.md` has the query and the workspace id.
 2. Managed claims retain the ACS message ID in **receipt metadata**, without changing the report
    shared by queue and email. Say *accepted*, not *delivered*, unless delivery was verified.
@@ -254,7 +254,7 @@ none of this code controls; the stored report cannot. **When the two disagree, t
 right** — so a report that is merely a summary of the email, rather than the same text, throws away
 the only account that is guaranteed to survive.
 
-## The owner email is sent by this app now, over the configured primary and backup resources
+## The owner email is sent by this app now, over two ACS resources
 
 `mailer.py` + `POST /api/tasks/{id}/notify`. This reverses the "MasterBuilder never sends email
 itself" design noted above, and the reason is narrow enough to state in one sentence:
@@ -263,7 +263,8 @@ itself" design noted above, and the reason is narrow enough to state in one sent
 
 The worker used to send the §6 notification with the machine's `send-email` skill, which reads a
 single `ACS_EMAIL_CONNECTION_STRING`. It has one Azure Communication Services resource and no idea
-that `ACS_EMAIL_BACKUP_CONNECTION_STRING` exists. So a resource-level outage meant the
+that `ACS_EMAIL_BACKUP_CONNECTION_STRING` exists. So a resource-level outage — the ordinary kind
+here, since the subscription holding `phublogACS2` is disabled and read-only — meant the
 notification did not go out at all, and because the email is the *last* step of a task, nothing
 downstream noticed. That is the same shape as every other failure in this app's history: a silence
 with no observer.
@@ -351,7 +352,7 @@ calls is shared with the Talk-to-edit formatter, so both features use the one v1
 ## Talk to edit — dictate a task instruction
 
 > **Where the code lives (changed).** The recogniser described in this section was moved out of
-> `masterbuilder.js` into the platform module **`webapp/static/js/dictation.js`**, so another app's
+> `masterbuilder.js` into the platform module **`webapp/static/js/dictation.js`**, so Fate Reader's
 > *Hỏi đáp với AI* box could run on the same engine instead of growing a second copy of it. Nothing
 > below changed in behaviour: same continuous recognition, same 4-minute token re-mint, same
 > English/Vietnamese identification, same headset preference and mid-dictation switch, same waveform
@@ -361,7 +362,7 @@ calls is shared with the Talk-to-edit formatter, so both features use the one v1
 > The argument for sharing it is the platform's own, one layer down: `speech_pool.py` exists because
 > four apps each read `AZURE_SPEECH_KEY` themselves, so one dead resource silently took the voice out
 > of all of them and each reported it as a local failure. A browser-side copy per app has exactly
-> that shape — another app's chat already carried a drifted partial copy of this engine, with no
+> that shape — Fate Reader's V1 chat already carried a drifted partial copy of this engine, with no
 > waveform, no live transcript and no headset handling, which is what that drift looks like.
 >
 > What stayed in this app is what is this app's: the button's copy, and what the words are *for* —
@@ -547,8 +548,13 @@ formatter and the task-title generator — go through it, so the failover is the
 rather than something either has to remember. The two endpoints are byte compatible (same v1
 Responses body, same deployment name), so failing over swaps endpoint and key and nothing else.
 
-The Luna deployment is configured through the canonical `AZURE_OPENAI_LUNA_*` variables only. A
-separate `AZURE_OPENAI_LUNA_BACKUP_*` set supplies transport failover when it is available.
+The distinction that matters: **the `AZURE_OPENAI_TERRA_*` names in `_ENDPOINT_VARS` are not a
+failover.** They are the same endpoint and key on the same resource, kept only so a rename could land
+gradually — and `_first_set` picks the first *configured* name, so with luna set it never tries them
+anyway. That stopped being academic when the subscription holding main luna was disabled: main
+shares one resource and one key with both realtime deployments and FLUX, every one of them returned
+`401` at once, and this module lost dictation and titles while a healthy backup sat configured and
+unused in another subscription.
 
 Three rules the transport enforces:
 
@@ -689,7 +695,7 @@ must exist in **both** `en` and `vi` — so run it after touching either file.
 Every app has an **owner**: the Google account (email) responsible for it. `SubApp.owner` in
 `registry.py` carries it. Apps built through MasterBuilder inherit the email of whoever filed the
 task (captured in `payload.owner` and set on the new app's `SubApp`); every app that predates
-ownership is grandfathered to `registry.GRANDFATHER_OWNER`. When a worker
+ownership is grandfathered to `registry.GRANDFATHER_OWNER` (`lehoangphu@gmail.com`). When a worker
 builds a new app from a task, it must set `owner=<payload.owner>` on the app's `SubApp`.
 
 **`POST /api/tasks` enforces owner matching server-side** (in addition to the picker's client-side
@@ -698,12 +704,12 @@ scoping, which is convenience only). With Google sign-in configured:
 - **not signed in** → `403 forbidden` ("Sign in to add a task.") — a task must have an owner;
 - **an existing registry app** → the signed-in email must equal that app's `SubApp.owner` or be
   listed in `SubApp.admins`, else `403 forbidden` ("You can only add tasks for apps you own.", with `app` in the body).
-  You cannot file work against an app you do not own or administer. App administrators see their
-  assigned apps in the picker and may file tasks to update them;
+  You cannot file work against an app you do not own or administer. App administrators (e.g.
+  `Thainam83vn@gmail.com` and `Tazingdong@gmail.com` for `StockSim`, or `Peter.lethien@gmail.com` for `Music Note Learning` and `Reading grade 2`) see their administered apps in the picker and may file tasks to update them;
 - **a new app** (`payload.createApp`) → always allowed; the signer becomes its owner.
 
-**Admins bypass the app-match check.** An account returned by `api.is_admin` (configured through
-`MASTERBUILDER_ADMIN_EMAILS`, with the registry grandfather owner as fallback) may file a task
+**Admins bypass the app-match check.** An account in `masterbuilder.api.ADMIN_EMAILS`
+(currently `lehoangphu@gmail.com`, matched case-insensitively via `api.is_admin`) may file a task
 against **any** app. When an admin files against an existing app, `payload.owner` is stamped with
 that **app's** registered owner (so the app owner is the one credited/notified), not the admin's
 email; for a new or unknown app the admin becomes the owner. A signed-in admin also sees every app
@@ -757,8 +763,14 @@ webapp/masterbuilder/
 ../tools/check_masterbuilder_files.py  # dev-only: a task carries files of any type; `pictures` stays images-only for old clients; unknown types are named from the extension; the limits fit inside the 32 MB request cap
 ../tools/check_masterbuilder_confirm_model.py  # dev-only Playwright check: the confirmation overlay's model dropdown offers what Advanced offers, opens on it, mirrors back, files what it shows, and keeps a chosen model whose agent went offline
 ../static/sw.js                         # platform service worker — carries the opt-in `cache-boot-assets` message this app uses
-../../.github/workflows/masterbuilder-watchdog.yml  # off-machine: fails every 15 min when the queue is stalled or backing up, and warns when a worker has stopped (fleet.dormant)
 ```
+
+Queue monitoring does not require a scheduled GitHub Actions workflow or Copilot automation.
+The former **MasterBuilder queue watchdog** workflow was retired in October 2026: it repeatedly
+failed, sending GitHub failure emails, for a task paused for review even when the queue had no
+ready work and workers were listening. Queue/fleet diagnostics and explicit paused-task recovery
+remain available through the existing dashboard, APIs and worker supervisor. The Azure
+build/deployment workflow is separate and remains enabled.
 
 ## Public API documentation
 
@@ -804,8 +816,7 @@ Wiring (per AGENTS.md):
   `app.register_blueprint(masterbuilder_bp)`.
 - `webapp/registry.py` — a `SubApp` (name `MasterBuilder`, url `/masterbuilder`, theme `#0f766e`,
   short_name `MasterBuilder`), so it auto-appears on the home launcher and is PWA-ready.
-- `.env.example` — `MASTERBUILDER_PRODUCTION_URL=`, `MASTERBUILDER_API_TOKEN=`,
-  `MASTERBUILDER_COST_USD_PER_HOUR=`, and `MASTERBUILDER_TASK_STALE_TIMEOUT_SECONDS=` (blank)
+- `.env.example` — `MASTERBUILDER_API_TOKEN=` and `MASTERBUILDER_COST_USD_PER_HOUR=` (both blank)
   with explanatory comments.
 
 ## Architecture and why it is shaped this way
@@ -984,7 +995,7 @@ media query (`<pre>` excepted by name). 128 checks in total across the two pages
 
 When Google sign-in is configured, MasterBuilder persists one account per signed-in email in
 `masterbuilder_users`. Existing task/app owners are grandfathered as `normal`; the existing
-The configured platform admin account is `admin`. Any other first-seen account is `demo` and may schedule
+`lehoangphu@gmail.com` account is `admin`. Any other first-seen account is `demo` and may schedule
 three lifetime tasks. The counter is not reduced when tasks are removed. A demo account at the limit
 receives `403 upgrade_required`, may submit one pending request, and an administrator can approve it
 to promote the account to `normal`. Bearer-token agent operations do not use account quotas. When
@@ -1003,6 +1014,20 @@ Dashboard (human):
 | `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
 
 ### Managed-worker HTTP contract
+
+Completion recovery (October 2026): the supervisor passes its trusted queue origin as
+`MASTERBUILDER_PRODUCTION_URL`, so a scheduled service and its pinned shipping verifier agree on
+the production host. The verifier retains the AppBunker default when a valid override is absent.
+Fleet installation checks the bytes of all installed runtime files as well as the manifest, and
+requires a stopped fleet with resolved claims before repairing drift. The adapter saves completed
+responses to `pending-result.json` before independent verification and keeps bounded failure details
+in `shipping-verification-error.log`. Its explicit `--recover-only` mode reuses retained output and
+verifies PR/merge/deployment/live evidence without model inference; queue finalization still uses
+the original fenced claim and notification journal. Unavailable runtime models remain configuration
+failures, never inferred completions. See the operator guide for recovery prerequisites.
+Deployment receipts may identify a later successful main-push production run that contains the
+task merge. The helper verifies the exact run's workflow, branch, event, success, full revision and
+GitHub ancestry before accepting it; a failed or unrelated workflow is not completion evidence.
 
 `/config` additionally publishes `workerProtocolVersion: 1` and `workerInstructionsUrl` pointing
 to `/masterbuilder/docs/execute.md`. See `docs/api.md` §2 for exact bodies/statuses.
@@ -1086,41 +1111,6 @@ below.
   [Task heartbeats and stale recovery](#task-heartbeats-and-stale-recovery). A crashed worker
   therefore no longer parks its task in `running` forever.
 
-## Environment
-
-For new worker machines, `docs/worker.md#from-a-fresh-clone` is the complete setup sequence:
-local tools and CLI authentication, deployment URL discovery, root env/token configuration,
-server/local preflight checks, unique per-machine pool names, native supervision and evidence of
-current wait readiness. `docs/agent.md` version 21 links that sequence; the README and root agent
-guide make it discoverable from a fresh clone. Setup never implicitly provisions another queue.
-If the queue URL is unknown, setup asks for the web app's deployed domain and derives the HTTPS
-origin plus `/masterbuilder`, verifies `/config`, and obtains the token separately.
-
-`MASTERBUILDER_PRODUCTION_URL` is the deployed queue base URL, including `/masterbuilder`. Local
-worker fleets read it from the selected env file when creating their initial configuration; an
-explicit `--base-url` still takes precedence for initial selection. Existing fleet and worker
-configuration must match the selected env file's production URL before registering or polling.
-The fleet manager also rejects a different repository/env file on an existing fleet's `up` command.
-Queue changes require separate durable state, so retained claims are never silently reassigned.
-
-The default fleet directory is isolated by a hash of the source checkout under the per-user
-`masterbuilder/instances/` directory (`.masterbuilder` on Windows). OS services additionally include
-a hash of their fleet directory to avoid collisions between identical worker IDs. No installation
-automatically adopts the historical global fleet. Use an explicit `--config` to inspect old state.
-Azure Luna credentials only enable app text features; worker model selection comes from the pool's
-explicit CLI profile and does not follow the Azure deployment name.
-
-The GitHub queue watchdog uses the repository Actions variable `MASTERBUILDER_PRODUCTION_URL` and
-is skipped when that variable is absent. It never falls back to another deployment's queue.
-
-Fleet setup uses the repository's `.env` or an explicit `--env-file` / `MASTERBUILDER_ENV_FILE`.
-The fleet requires an HTTPS base URL ending in `/masterbuilder`. With an env file selected, a
-missing URL must be supplied with `--base-url`; it is never taken from the process environment.
-Documentation mirroring is opt-in via `MASTERBUILDER_DOCS_DIR`. The managed worker passes its
-validated queue URL to task subprocesses. The deprecated root PowerShell waiter requires the
-queue URL and token in its selected env file; its claim files are scoped to that URL. Recover
-older unscoped claims using their original queue before using the new waiter.
-
 ## Auth
 
 Two optional env vars. The first, **`MASTERBUILDER_API_TOKEN`**, guards the API:
@@ -1177,7 +1167,7 @@ deletion never restores a demo slot.
 | `stale_count` | `Integer` NOT NULL DEFAULT `0` | how many times the task has been requeued after its agent went silent; never reset |
 
 Prefixed `masterbuilder_` so it never collides with other apps' tables. Created lazily and
-race-tolerantly (the app schema is the reference pattern). `claimed_at`/`completed_at`,
+race-tolerantly (`translator/schema.py` is the reference pattern). `claimed_at`/`completed_at`,
 `model`, `credits_used`, `tokens_used`, `heartbeat_at`, `agent_id` and `stale_count` are added to an existing table
 by idempotent `ADD COLUMN IF NOT EXISTS` migrations in `ensure_schema`, **each in its own
 transaction** so one failing statement cannot roll back the ones that already applied.
@@ -1358,9 +1348,9 @@ creates its tasks and removes them again, so it leaves the queue as it found it.
 ## PWA / platform
 
 Inherits the platform PWA automatically (manifest, service worker, theme colour from the registry
-entry). Optional polish: add icon initials `MB` to `pwa.INITIALS` and regenerate icons with the
-dev-only Pillow script (`python tools\generate_pwa_icons.py`), then commit the PNGs. Not required for
-function.
+entry). Its distinctive building-block/spark artwork lives in `static/icons/icon.svg`;
+regenerate favicon, Apple and PWA variants with the shared icon tooling. New apps created by
+workers must follow the required [app icon standard](../../docs/engineering/platform-ui.md#distinctive-app-icons).
 
 It also **opts in to the platform service worker's boot-asset cache** — the one thing here that is
 not automatic. See the next section.
@@ -1615,8 +1605,8 @@ alarm on this banner is worse than none.
 
 The table's blind spot is structural rather than a bug: `stalled`, `unservedModels` and
 `readyOldestAgeSeconds` are all conditioned on there *being* ready rows. With `ready = 0` they are
-quiet by construction, and the watchdog that reads them prints "Queue healthy". A worker can
-therefore die and nothing anywhere says so.
+quiet by construction. Before independent fleet diagnostics existed, the former scheduled watchdog
+read those fields and printed "Queue healthy" even when a worker had died.
 
 That is measured, not hypothesised. **Two of five scheduled workers were dead for 63 and 37 hours**
 — `claude-haiku-4.5` and `gpt-5.6-luna` — behind a queue reading `ready=0, stalled=false,
@@ -1642,7 +1632,7 @@ Four decisions make it usable rather than noisy:
   forever, and an alarm that lists permanent history gets muted.
 - **No `agent_id` in the payload.** Ids embed the worker's machine name and this rides the
   tokenless endpoint. Labels are also whitespace-collapsed and length-capped by `_fleet_label()`,
-  because the value is agent-supplied and ends up in CI step outputs and shell variables.
+  because the value is agent-supplied and appears in public diagnostics.
 
 It rides `GET /masterbuilder/config` for exactly the reason `queue` does: the failure it reports is
 one where no worker is left holding a token. A database outage degrades it to *nothing known*
@@ -1652,7 +1642,7 @@ as a healthy fleet.
 **This also fixed a wrong diagnosis.** `stalled` with agents parked used to be reported as "the task
 names a model no workflow runs — re-file it". When the real cause was a stopped worker that advice
 sent people to re-file a perfectly good task instead of reviving the worker meant to run it. The
-watchdog now checks `dormant` first and says *do not re-file* in that case.
+operator should check `dormant` first and *not re-file* in that case.
 
 It is surfaced in four places, deliberately:
 
@@ -1701,7 +1691,7 @@ Managed tasks require their own fenced heartbeat.
 
 ### Handing the prompt to a new session
 
-Point the session at `${MASTERBUILDER_PRODUCTION_URL}/docs/agent.md` and let it follow that
+Point the session at `https://appbunker.org/masterbuilder/docs/agent.md` and let it follow that
 document. N sessions can run concurrently and safely: the claim is an atomic status transition, so
 no two workers ever get the same task.
 
@@ -1756,21 +1746,30 @@ segment) while still rejecting contradictory PR, merge or deployment evidence. D
 CLI availability/authentication without starting an AI invocation.
 
 `ship.py` holds a per-user OS file lock while it waits for PR checks, merges one task PR to `main`,
-waits for the Actions run for that exact merge commit, and checks a live production route plus the
-deployed revision marker. The lock serializes workers on one host; cross-host gate ownership is not
-implemented. The Azure deployment workflow also uses GitHub Actions `concurrency: queue: max` for
-the shared AppBunker2 production target, retaining up to 100 pending runs instead of replacing them.
-The packaged `/static/release.json` is stamped from the run's source SHA; the workflow verifies the
-marker before it succeeds. The task adapter independently checks PR, run, and live-marker evidence
-before it allows the supervisor to notify and complete.
+and deploys fresh main directly to AppBunker2 using `scripts/deploy_azure.py`. Direct Azure CLI deployment
+is the standard production shipping path; GitHub Actions credit is exhausted and Actions runs are manual-only.
+The direct path requires Azure CLI login with production subscription access and a validation Python runtime
+selected by `APPBUNKER_VALIDATION_PYTHON`. It runs backend validation, retains the scheduled WebJob,
+and verifies the live revision and health before reporting success. GitHub deployment records
+with method `azure-cli`, the exact AppBunker2 subscription and a successful status (including when subsequent
+deployments mark an earlier status inactive) are accepted by the independent shipping verifier alongside legacy
+successful Actions runs. Instructions version 21 documents direct Azure CLI deployment (`ship.py ship --deployment direct`
+or default direct mode) across `agent.md` and `execute.md`, bypassing GitHub Actions so deployment is never blocked
+by exhausted Actions credits. The
+packaged `/static/release.json` must contain the deployed source SHA. The lock serializes workers
+on one host; cross-host gate ownership is not implemented. The helper rejects production rollback
+and main changing during validation. Actions is manual-only; `--deployment actions` explicitly
+selects its legacy verification path. See the engineering deployment guide for setup.
 
 Shell access alone does not imply a way to resume a terminated chat. A host-only chat without a
 launcher or wake API is unsupported for unattended operation.
 
 There is no normal idle deadline and no scheduled AI replacement. `busy`, timeout and transient
 network failures reconnect with bounded backoff/jitter in Python, not by waking a model.
-Machine sleep, shutdown, logout policy and unavailable credentials still limit liveness. The
-off-machine watchdog and existing board/health surfaces complement, not replace, OS supervision.
+Machine sleep, shutdown, logout policy and unavailable credentials still limit liveness. Existing
+board/config/health surfaces complement, not replace, OS supervision. There is no scheduled
+off-machine watchdog or recurring GitHub failure email; an outage while nobody is inspecting
+those surfaces is not proactively reported.
 
 ### Migration and recovery
 
@@ -1888,14 +1887,12 @@ resume/requeue, especially after uncertain launch, merge, deployment or email.
   the queue, so on a completely idle queue an abandoned task is requeued the moment the next agent
   polls rather than exactly at the 30-minute mark. That is harmless (the only consumer is an agent
   asking for work) but it is not a wall-clock guarantee.
-- **`stalled` is now acted on, from off this machine.** The dashboard banner and the `/wait` warning
-  are still the primary signals, and `.github/workflows/masterbuilder-watchdog.yml` escalates them:
-  every 15 minutes it reads the tokenless `/config` and fails the run when `queue.stalled` is true,
-  or when ready work exists whose oldest task has waited past 25 minutes (just inside the 30-minute
-  stale sweep). It deliberately runs in GitHub Actions rather than on the worker machine, because
-  the states worth alerting on — the machine asleep, the app closed, the scheduler switched off —
-  are exactly the ones where nothing local is left to raise a hand. Still no auto-requeue: the
-  watchdog reports, a human decides.
+- **Queue monitoring is on demand, not a scheduled automation.** The dashboard banner, tokenless
+  `/config`, board/health surfaces and worker `/wait` warnings retain queue/fleet diagnostics.
+  The GitHub Actions queue watchdog has been removed; there are no periodic external probes or
+  watchdog failure emails. A stopped host or an app outage is not proactively reported when
+  nobody checks these surfaces. Managed pauses still require explicit review; removing the
+  watchdog does not retry tasks, resume workers or bypass recovery safeguards.
 - **Managed recovery still needs operator judgment.** The server journal survives host loss,
   but unpushed work or local logs may not. Inspect actual PR/deployment/email state before explicit
   resume/requeue. Legacy `mb-claim.json` lacks that server-side recovery journal.
@@ -2029,3 +2026,27 @@ python webapp\tools\check_speech_failover.py
 Drives the real pool for failover, cooldown, auth-cooldown, the no-failover-on-400 rule and the
 all-cooling case, then mints a live token and synthesizes a line, printing which resource served
 each.
+
+
+## App icon identity — October 2026
+
+The editable, self-contained source is `static/icons/icon.svg` inside this app. The shared
+[icon standard](../../docs/engineering/platform-ui.md#distinctive-app-icons) defines regeneration
+and replacement. This folder also owns 16/32px PNG favicons, 16/32/48px ICO, 192/512px PWA PNGs,
+a full-bleed 512px maskable PNG, and an opaque 180px Apple touch PNG. The shared shell, launcher
+card and per-app manifest use content-versioned URLs under `/masterbuilder/static/icons/`.
+Replace the source and regenerate outputs for a later user-requested redesign; preserve the
+manifest id/scope. Legacy shared icon URLs remain available to older installs.
+
+
+## AppBunkerTemplate integration
+
+Synced from the newer source checkout while preserving this template's deployment isolation.
+The shared shell retains optional footer suppression. App-owned icons are preserved and the
+launcher remains registry-driven. Asset URLs use content revisions from `webapp/freshness.py`.
+Live credentials and databases stay optional; root `.env` values are never copied from source.
+No external documentation mirror is configured unless `MASTERBUILDER_DOCS_DIR` is supplied.
+MasterBuilder administrators, queue URL, worker state and direct deployment target remain
+configurable for this instance. Direct shipping uses the instance's `AZURE_SUBSCRIPTION_ID`,
+`AZURE_RESOURCE_GROUP`, `AZURE_WEBAPP_NAME` and `MASTERBUILDER_PRODUCTION_URL`, and never
+installs the source project's StockSim job. See `docs/engineering/deployment.md`.

@@ -95,7 +95,8 @@ side effect blindly.
 
 For a task handed off from MasterBuilder with the normal shipping requirement, complete the full
 path: commit the change, open or update the pull request, address required review or CI failures,
-merge it, and confirm deployment of that merge commit using repository shipping evidence. Once
+merge it, and confirm deployment directly to Azure Web App (AppBunker2) using `ship.py ship --deployment direct`
+(or default direct deployment), bypassing GitHub Actions because Actions credits are exhausted. Once
 that evidence succeeds, return `completed`. Attempt requested live behavior checks when accessible.
 If authentication or another access limit prevents them, report the limitation; do not use `blocked`
 solely for a missing production interaction check.
@@ -131,8 +132,8 @@ the available tools support that. Otherwise include the same object in the final
   "report": "What changed; tests and live verification; shipping links; limitations.",
   "prUrl": "https://github.com/OWNER/REPO/pull/NUMBER",
   "mergeCommit": "0123456789abcdef0123456789abcdef01234567",
-  "deploymentUrl": "https://github.com/OWNER/REPO/actions/runs/NUMBER",
-  "liveUrl": "https://your-host.example/APP"
+  "deploymentUrl": "https://api.github.com/repos/OWNER/REPO/deployments/NUMBER",
+  "liveUrl": "https://appbunker.org/APP"
 }
 ```
 

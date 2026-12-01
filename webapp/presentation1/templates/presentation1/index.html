@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Presentation1 · What can $150 build?{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('presentation1.static',filename='css/presentation1.css',v='harness-intro-2') }}">{% endblock %}
+{% block head %}<script type="importmap">{{ {"imports": module_imports}|tojson }}</script><link rel="stylesheet" href="{{ url_for('presentation1.static',filename='css/presentation1.css',v='cost-control-1') }}">{% endblock %}
 {% block auth_chrome %}{% endblock %}{% block site_footer %}{% endblock %}
 {% block content %}
 <main class="p1 app-root" id="p1-app">
@@ -12,10 +12,22 @@
   <p id="p1-notice" class="p1-notice" role="status" hidden></p>
   <section class="p1-stage" aria-label="Presentation slide">
     <article id="p1-slide" class="p1-slide" tabindex="0" aria-label="Current slide">
-      <div class="p1-slide-top"><span id="p1-deck-label"></span><span id="p1-slide-count"></span></div>
+      <div class="p1-slide-top"><span id="p1-deck-label"></span><div id="p1-slide-picker" class="p1-slide-picker">
+        <button id="p1-slide-count" type="button" aria-expanded="false" aria-controls="p1-slide-options"></button>
+        <div id="p1-slide-options" class="p1-slide-options" role="group" aria-label="Jump to slide" inert></div>
+      </div></div>
       <div class="p1-slide-content" id="p1-slide-content">
         <div class="p1-narrative"><span id="p1-state-label"></span><h1 id="p1-title"></h1><div id="p1-body"></div></div>
         <div id="p1-visual" hidden></div>
+        <nav class="p1-ending-links" aria-label="Presentation resources">
+          {% for label, url in [
+            ('GitHub Repo', 'https://github.com/lehoangphu/AppBunkerTemplate.git'),
+            ('This Presentation', 'https://appbunkertemplate.azurewebsites.net/presentation1'),
+            ('MasterBuilder', 'https://appbunkertemplate.azurewebsites.net/masterbuilder')
+          ] %}
+          <a href="{{ url }}" target="_blank" rel="noopener noreferrer"><strong>{{ label }} ↗</strong><span>{{ url }}</span></a>
+          {% endfor %}
+        </nav>
         {% set activation_url = 'https://microsoft.sharepoint.com/teams/AELBootCamp/SitePages/Activating-Your-Azure-Visual-Studio-FTE-Subscription.aspx' %}
         <a id="p1-activation-link" class="p1-action-link" href="{{ activation_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open activation instructions (opens in a new tab)">
           <span>Open activation instructions ↗</span>
@@ -26,7 +38,7 @@
     </article>
   </section>
   <footer class="p1-controls">
-    <nav class="p1-navigation" aria-label="Slide navigation"><button id="p1-prev" type="button" aria-label="Previous slide or reveal">←</button><button id="p1-notes" type="button">Script & captions</button><button id="p1-next" type="button" aria-label="Next slide or reveal">→</button></nav>
+    <nav class="p1-navigation" aria-label="Slide navigation"><button id="p1-prev" type="button" aria-label="Previous slide or reveal">←</button><button id="p1-more" type="button" aria-haspopup="dialog">More</button><button id="p1-next" type="button" aria-label="Next slide or reveal">→</button></nav>
     <div class="p1-session"><span id="p1-status" role="status">Ready to present</span><span id="p1-silence">Audio off</span></div>
     <div class="p1-control-row"><button id="p1-start" class="p1-primary" type="button">Start presenting</button><button id="p1-mic" type="button" disabled aria-pressed="false">Mic off</button><div class="p1-mode" role="group" aria-label="Slide control mode"><button id="p1-auto" type="button" aria-pressed="true">Auto</button><button id="p1-manual" type="button" aria-pressed="false">Manual</button></div></div>
     <p id="p1-hint">Auto follows your script. Say “Hey Copilot” to ask a question.</p><button id="p1-quiet" type="button" hidden>Back to silent listening</button>
@@ -56,6 +68,35 @@
     <details><summary>Account & privacy</summary><p>Presentation and rehearsal data are private to this browser. The deck and microphone audio are sent to GPT-Live while connected. Anyone heard by the microphone can influence tracking. Keep this page open while presenting.</p>{% if auth_enabled %}{% if current_user %}<p>Signed in as {{ current_user.get('email', 'your account') }}.</p>{% else %}<a href="{{ url_for('auth.login',next='/presentation1/') }}" target="_top">Sign in</a>{% endif %}{% endif %}<a href="/privacy" target="_blank" rel="noopener">Privacy policy</a></details>
   </dialog>
 
+  <dialog id="p1-more-menu" aria-labelledby="p1-more-title">
+    <header><h2 id="p1-more-title">More</h2><button type="button" data-close aria-label="Close More">✕</button></header>
+    <div class="p1-more-actions">
+      <button id="p1-notes" type="button">Script &amp; captions</button>
+      <button id="p1-view-transcript" type="button">View transcript</button>
+    </div>
+  </dialog>
+  <dialog id="p1-transcripts" aria-labelledby="p1-transcript-title">
+    <header><h2 id="p1-transcript-title">Rehearsal transcripts</h2><button type="button" data-close aria-label="Close transcripts">✕</button></header>
+    <label>Rehearsal version <select id="p1-transcript-take"></select></label>
+    <p id="p1-transcript-status" role="status"></p>
+    <details><summary>Original transcript</summary><p class="p1-captions" id="p1-transcript-original"></p></details>
+    <button id="p1-transcript-edit" type="button" aria-expanded="false" aria-controls="p1-transcript-editor">Edit transcript</button>
+    <details id="p1-transcript-corrected" hidden><summary>Edited transcript</summary><p class="p1-captions" id="p1-transcript-corrected-text"></p></details>
+    <form id="p1-transcript-editor" hidden>
+      <div id="p1-transcript-segments"></div>
+      <div class="p1-transcript-actions">
+        <button type="submit">Save transcript</button>
+        <button id="p1-transcript-cancel" type="button">Cancel</button>
+      </div>
+    </form>
+    <div class="p1-more-actions">
+      <button id="p1-transcript-add" type="button">Add talking point</button>
+      <button id="p1-transcript-organize" type="button">Organize with AI</button>
+      <button id="p1-transcript-active" type="button">Use for live Auto</button>
+    </div>
+    <p>Drag rows by the handle or use the arrows. In Auto, each talking point must be heard before the following slide action.</p>
+    <ol id="p1-transcript-rows"></ol>
+  </dialog>
   <dialog id="p1-script" aria-labelledby="p1-script-title"><header><h2 id="p1-script-title">Presenter notes</h2><button type="button" data-close aria-label="Close notes">✕</button></header><h3 id="p1-note-title"></h3><p id="p1-note-script" class="p1-note-script"></p><p id="p1-note-cue"></p><button id="p1-note-next" type="button" hidden>Mark next slide / reveal →</button><button id="p1-edit" type="button">Edit deck</button><details><summary>Slide animations</summary><label>Default for every slide<select id="p1-animation"></select></label><p>Shared words travel to their new positions. Other words fly out or in with a gentle start and finish. Choose a softer style here, or override one part in Edit deck. Reduced-motion preferences always take priority.</p></details><h3>Heard so far</h3><p id="p1-caption" class="p1-captions">Captions appear after Start.</p><h3>Copilot’s answer</h3><p id="p1-answer" class="p1-captions">Silent until you say “Hey Copilot”.</p><details><summary>Model & pricing notes</summary><p id="p1-fact-notes"></p><div id="p1-sources"></div></details></dialog>
   <script id="p1-bootstrap" type="application/json">{{ bootstrap|tojson }}</script>
 </main>

@@ -1,3 +1,6 @@
+import {slidePicker} from "./slide-picker.js";
+import {transcriptWorkspace} from "./transcripts.js";
+import {canonicalDeck,fingerprint,needsDefaultUpgrade} from "./deck-refresh.js";
 import {TRANSITIONS,beginTransition} from "./transitions.js";
 import {startStreamCapture} from "./stream-capture.js";
 import {PcmPlayer,decodePcm} from "./pcm-player.js";
@@ -9,11 +12,15 @@ import {Rehearsal} from "./rehearsal.js";
 const $=id=>document.getElementById(id),config=JSON.parse($("p1-bootstrap").textContent);
 const storageKey=`presentation1-deck:${config.scope}`,store=rehearsalStore(config.scope);
 const activationIndex=config.deck.findIndex(slide=>slide.visual==="activation");
-const visuals=new Set(["credit","agenda","activation","pipeline","foundry","tokens","harness-intro","harness","terminal","bridge","architecture","playbook","folders","family","personal","builder","horizon","closing"]);
+const visuals=new Set(["credit","agenda","activation","pipeline","foundry","tokens","harness-intro","harness","terminal","bridge","architecture","playbook","folders","roadmap","video-comparison","native-gallery","family","personal","builder","horizon","closing"]);
 let deck=structuredClone(config.deck),index=0,manual=false,revision=0,key="",ready=false,profile=null,useProfile=false,animation="scatter";
 let socket=null,capture=null,player=null,abort=null,attempt=0,starting=false,connected=false,muted=false,answer=false;
 let startupTimer,heartbeat,wakeLock,caption="",answerCaption="",saved=true,editDeck=[],editIndex=0,importedProfile=null;
 let recording=null,lastRecorder=null,finishing=false,selectedTake=null,takes=[],takeUrl="",playingTake=false,storageFailed=false,backupPending=0;
+const transcripts = transcriptWorkspace({
+ scope: config.scope, csrf: config.csrf, getTakes: () => takes, deckKey: () => key,
+ busy: () => Boolean(capture || starting || recording || finishing)
+});
 const audio=$("p1-take-audio"),time=ms=>`${Math.floor(Math.max(0,ms)/60000)}:${String(Math.floor(Math.max(0,ms)/1000)%60).padStart(2,"0")}`;
 function notice(text){$("p1-notice").textContent=text;$("p1-notice").hidden=!text;}
 function validDeck(value){
@@ -34,8 +41,17 @@ function validDeck(value){
  if(clean.reduce((n,s)=>n+s.title.length+s.body.length+s.script.length+s.cue.length,0)>24000)throw Error("Keep the deck within 24,000 characters, including scripts.");return clean;
 }
 const legacy=value=>Array.isArray(value)&&value.length===config.legacyDeck?.length&&value.every((s,i)=>["title","body","script","cue"].every(k=>s[k]===config.legacyDeck[i][k]));
-let addedActivation=false;
+const defaultDeckFingerprint=await fingerprint(validDeck(config.deck));
+let addedActivation=false,updatedDefault=false;
 try{const old=JSON.parse(localStorage.getItem(storageKey));if(old){
+ if(await needsDefaultUpgrade({...old,deck:validDeck(old.deck)},validDeck(config.deck),config.knownDefaultDecks||[])){
+  // Keep the complete old snapshot, including learned cues, available for recovery.
+  localStorage.setItem(storageKey+":previous-default",JSON.stringify(old));
+  old.index=old.deck.slice(old.index||0).map(position=>config.deck.findIndex(slide=>slide.group===position.group&&slide.part===position.part)).find(position=>position>=0)??0;
+  old.deck=structuredClone(config.deck);old.profile=null;old.useProfile=false;updatedDefault=true;
+  notice("The supplied slides have been updated. Your rehearsals and previous deck backup are kept on this device.");
+ }
+
  if(!legacy(old.deck)){
   deck=validDeck(old.deck);index=Math.max(0,Math.min(deck.length-1,Number.isInteger(old.index)?old.index:0));manual=old.manual===true;
   const legacyRows=config.legacySlideRows;
@@ -53,17 +69,19 @@ try{const old=JSON.parse(localStorage.getItem(storageKey));if(old){
  if(typeof old.animation==="string"&&Object.hasOwn(TRANSITIONS,old.animation))animation=old.animation;
  profile=old.profile||null;useProfile=old.useProfile===true;
 }}catch(_){notice("Your saved deck could not load. The supplied presentation is available; saved data was not deleted.");}
-function save(){try{localStorage.setItem(storageKey,JSON.stringify({deck,index,manual,profile,useProfile,animation,activationDeckSeen:activationIndex>=0}));saved=true;}catch(_){saved=false;notice("Browser backup is unavailable. Keep this page open and download the deck from Script & captions → Edit deck.");}}
-if(addedActivation)save();
+function save(){try{localStorage.setItem(storageKey,JSON.stringify({deck,index,manual,profile,useProfile,animation,deckOrigin:canonicalDeck(validDeck(deck))===canonicalDeck(validDeck(config.deck))?"default":"custom",defaultDeckFingerprint,activationDeckSeen:activationIndex>=0}));saved=true;}catch(_){saved=false;notice("Browser backup is unavailable. Keep this page open and download the deck from Script & captions → Edit deck.");}}
+if(addedActivation||updatedDefault)save();
 const activeProfile=()=>profile?.version===1&&profile.deckKey===key&&Array.isArray(profile.cues)&&profile.cues.length>0&&profile.cues.length<=40&&profile.cues.every(c=>Number.isInteger(c.index)&&c.index>0&&c.index<deck.length&&goodCue(c.anchor));
 const metaOnly=take=>{const {blob,...meta}=take;return meta;};
 function send(data){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(data));}
 function closeAnswer(direction=1){answer=false;player?.flush();render(direction);}
 function control(data,direction=1){revision++;closeAnswer(direction);send({...data,revision});}
+const picker=slidePicker($("p1-slide-picker"),target=>move(target-index));
 function render(direction=1){
- const slide=deck[index],finishTransition=beginTransition(slide,direction,animation);$("p1-title").textContent=slide.title;$("p1-body").textContent=slide.body;
- const number=index+1;
- $("p1-slide-count").textContent=`${number} / ${deck.length}`;
+ const slide=deck[index],finishTransition=beginTransition(slide,direction,animation);$("p1-title").textContent=slide.title;$("p1-body").textContent=slide.visual==="roadmap"?"":slide.body;
+ const starts=deck.flatMap((row,i)=>!["playbook","native-gallery"].includes(row.visual)||deck[i-1]?.visual!==row.visual||row.group!==deck[i-1]?.group?[i]:[]);
+ const number=starts.filter(start=>start<=index).length;
+ picker.update(starts,number);
  $("p1-prev").disabled=index===0;$("p1-next").disabled=index===deck.length-1;
  $("p1-auto").setAttribute("aria-pressed",String(!manual));$("p1-manual").setAttribute("aria-pressed",String(manual));$("p1-auto").disabled=Boolean(recording)||finishing;
  $("p1-start").textContent=finishing?"Keeping rehearsal…":recording?"Finish rehearsal":starting?"Cancel start":connected?"Stop presenting":"Start presenting";
@@ -82,7 +100,7 @@ function render(direction=1){
 function setMode(value){if(recording&&!value)return;manual=value;control({type:"mode",manual,index});save();render();}
 function pausePlayback(){audio.pause();playingTake=false;}
 function move(change){
- if(index+change<0||index+change>=deck.length||finishing)return;
+ if(!change||index+change<0||index+change>=deck.length||finishing)return;
  pausePlayback();const before=index;index+=change;manual=true;recording?.mark(before,index,caption);control({type:"mode",manual,index},change);save();render(change);
 }
 async function keepAwake(){try{if(capture&&document.visibilityState==="visible"&&!wakeLock)wakeLock=await navigator.wakeLock?.request("screen");wakeLock?.addEventListener("release",()=>wakeLock=null,{once:true});}catch(_){}}
@@ -99,7 +117,14 @@ function voiceFailure(text){
 function openSocket(current,rehearsal=false){
  const ws=new WebSocket(`${location.protocol==="https:"?"wss:":"ws:"}//${location.host}/presentation1/stream`);socket=ws;
  startupTimer=setTimeout(()=>{if(current===attempt&&socket===ws)voiceFailure("GPT-Live did not connect in time.");},30000);
- ws.onopen=()=>{if(current===attempt&&socket===ws)ws.send(JSON.stringify({csrf:config.csrf,deck,index,manual,rehearsal,profile:!rehearsal&&useProfile&&activeProfile()?profile:null}));};
+ ws.onopen=()=>{
+  if(current!==attempt||socket!==ws)return;
+  try{
+   ws.send(JSON.stringify({csrf:config.csrf,deck,index,manual,rehearsal,
+    transcriptPlan:rehearsal?null:transcripts.plan(),
+    profile:!rehearsal&&useProfile&&activeProfile()?profile:null}));
+  }catch(error){stopCore(error.message);}
+ };
  ws.onmessage=event=>{
   if(current!==attempt||socket!==ws)return;let data;try{data=JSON.parse(event.data);}catch(_){voiceFailure("The live connection returned invalid data.");return;}
   if(data.t==="ready"){
@@ -107,7 +132,7 @@ function openSocket(current,rehearsal=false){
    heartbeat=setInterval(()=>send({type:"ping"}),10000);keepAwake();render();
   }else if(data.t==="caption"&&!muted){
    caption=(caption+String(data.delta||"")).slice(-5000);$("p1-caption").textContent=caption;
-   if(recording)recording.meta.transcript=((recording.meta.transcript||"")+String(data.delta||"")).slice(-50000);
+   if(recording&&!recording.paused)recording.meta.transcript=((recording.meta.transcript||"")+String(data.delta||"")).slice(0,200000);
   }else if(data.t==="slide"&&connected&&!recording&&!muted&&!manual&&!answer&&data.revision===revision&&Number.isInteger(data.index)&&data.index===index+1&&data.index<deck.length){index=data.index;save();render();}
   else if(data.t==="answer"&&data.revision===revision){
    if(data.enabled&&connected&&!muted&&!recording){answer=true;answerCaption="";$("p1-answer").textContent="Listening for your question…";}else closeAnswer();render();
@@ -223,16 +248,18 @@ $("p1-takes").onchange=()=>selectTake($("p1-takes").value);
 $("p1-watch-take").onclick=async()=>{if(capture||selectedTake?.deckKey!==key)return;try{$("p1-replay").checked=true;audio.currentTime=0;await audio.play();$("p1-rehearsal").close();notice("Replaying your recorded slide changes. Open Rehearse for audio controls, or use an arrow to stop replay.");}catch(_){notice("Could not play this recording. Try the audio controls or download it.");}};
 $("p1-activate-cues").onclick=()=>{if(!selectedTake||selectedTake.deckKey!==key)return;profile=makeProfile(selectedTake);useProfile=profile.cues.length>0;save();render();notice(`${profile.cues.length} rehearsal cues ready. Choose Auto, then Start presenting for the live run.`);};
 $("p1-use-profile").onchange=()=>{useProfile=$("p1-use-profile").checked&&activeProfile();save();render();};
-$("p1-delete-take").onclick=async()=>{if(!selectedTake||capture||!confirm("Delete this rehearsal and any active cues learned from it? Download its audio first if needed."))return;const id=selectedTake.id;pausePlayback();try{await store.remove(id);if(profile?.takeId===id){profile=null;useProfile=false;save();}selectedTake=null;if(takeUrl)URL.revokeObjectURL(takeUrl);takeUrl="";takes=takes.filter(t=>t.id!==id);renderTakeOptions();bindTakeAudio();renderCueList();render();}catch(_){notice("Could not delete this rehearsal. It was kept.");}};
+$("p1-delete-take").onclick=async()=>{if(!selectedTake||capture||!confirm("Delete this rehearsal and any active cues learned from it? Download its audio first if needed."))return;const id=selectedTake.id;pausePlayback();try{await store.remove(id);transcripts.remove(id);if(profile?.takeId===id){profile=null;useProfile=false;save();}selectedTake=null;if(takeUrl)URL.revokeObjectURL(takeUrl);takeUrl="";takes=takes.filter(t=>t.id!==id);renderTakeOptions();bindTakeAudio();renderCueList();render();}catch(_){notice("Could not delete this rehearsal. It was kept.");}};
 $("p1-restore-take").onclick=async()=>{if(!selectedTake||capture||!confirm("Replace the current deck with the rehearsal's deck? Download your current deck first if needed."))return;await applyDeck(selectedTake.deck,selectedTake.startIndex||0);renderRecord();};
 audio.onplay=()=>{if(capture){audio.pause();return;}playingTake=true;manual=true;if(selectedTake?.deckKey!==key)notice("Audio is playing. Restore its matching deck to replay the recorded visual changes.");render();};
-audio.onpause=audio.onended=()=>{playingTake=false;render();};audio.ontimeupdate=()=>{if(!playingTake||!selectedTake||selectedTake.deckKey!==key||!$("p1-replay").checked)return;const next=positionAt(selectedTake,audio.currentTime);if(next!==index&&next>=0&&next<deck.length){const direction=next>index?1:-1;index=next;render(direction);}};
+audio.onpause=audio.onended=()=>{playingTake=false;render();};audio.ontimeupdate=()=>{if(!playingTake||!selectedTake||selectedTake.deckKey!==key||!$("p1-replay").checked)return;const next=transcripts.playback(selectedTake,audio.currentTime)??positionAt(selectedTake,audio.currentTime);if(next!==index&&next>=0&&next<deck.length){const direction=next>index?1:-1;index=next;render(direction);}};
 $("p1-prev").onclick=()=>move(-1);$("p1-next").onclick=()=>move(1);$("p1-auto").onclick=()=>setMode(false);$("p1-manual").onclick=()=>setMode(true);
-$("p1-start").onclick=()=>recording?finishPractice():capture||starting?stopCore():begin();$("p1-mic").onclick=toggleMic;$("p1-quiet").onclick=()=>control({type:"quiet"});$("p1-notes").onclick=()=>$("p1-script").showModal();
+$("p1-start").onclick=()=>recording?finishPractice():capture||starting?stopCore():begin();$("p1-mic").onclick=toggleMic;$("p1-quiet").onclick=()=>control({type:"quiet"});$("p1-more").onclick=()=>$("p1-more-menu").showModal();
+$("p1-notes").onclick=()=>{$("p1-more-menu").close();$("p1-script").showModal();};
+$("p1-view-transcript").onclick=()=>{$("p1-more-menu").close();transcripts.open();};
 document.querySelectorAll("[data-close]").forEach(button=>button.onclick=()=>button.closest("dialog").close());
 $("p1-fullscreen").onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $("p1-app").requestFullscreen();}catch(_){notice("Fullscreen is unavailable here. Open Presentation1 directly in a browser tab.");}};
 document.addEventListener("keydown",event=>{
- if(document.querySelector(".p1 dialog[open]")||event.target.closest?.("input,textarea,select")||event.ctrlKey||event.metaKey||event.altKey)return;if(event.key===" "&&event.target.closest?.("button,a"))return;
+ if(event.defaultPrevented||document.querySelector(".p1 dialog[open]")||event.target.closest?.("input,textarea,select")||event.ctrlKey||event.metaKey||event.altKey)return;if(event.key===" "&&event.target.closest?.("button,a"))return;
  if(["ArrowRight","PageDown"," "].includes(event.key)){event.preventDefault();move(1);}if(["ArrowLeft","PageUp"].includes(event.key)){event.preventDefault();move(-1);}
 });
 window.addEventListener("beforeunload",event=>{if(recording||finishing||!saved){event.preventDefault();event.returnValue="";}});

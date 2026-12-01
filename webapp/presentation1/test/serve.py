@@ -9,6 +9,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from flask import Blueprint,Flask,jsonify,request
 from flask_sock import Sock
 import auth
+import freshness
 from pwa import pwa_context
 from presentation1 import bp
 from presentation1 import live
@@ -18,6 +19,7 @@ if os.getenv('PRESENTATION1_TEST_DECK')!='azure':presentation1.DEFAULT_DECK=LEGA
 from presentation1.stream import register_stream
 
 app=Flask(__name__,template_folder=str(Path(__file__).resolve().parents[2]/'templates'),static_folder=str(Path(__file__).resolve().parents[2]/'static'))
+freshness.init_app(app)
 auth.init_app(app);app.register_blueprint(bp);register_stream(Sock(app))
 app.register_blueprint(Blueprint("feedback", __name__, static_folder=str(Path(__file__).resolve().parents[2]/"feedback"/"static")))
 providers=[]
@@ -44,4 +46,22 @@ def emit():
 def state():return jsonify(active=sum(not p.closed for p in providers),audio=sum(p.audio for p in providers))
 @app.get('/privacy')
 def privacy():return 'Test privacy'
+@app.get('/sw.js')
+def worker():
+    return app.send_static_file('sw.js')
+
+fresh_version = 1
+@app.post('/__test/version')
+def set_fresh_version():
+    global fresh_version
+    fresh_version += 1
+    return jsonify(version=fresh_version)
+
+@app.get('/static/__freshness.js')
+@app.get('/presentation1/static/js/__freshness.js')
+def fresh_test_asset():
+    response = app.response_class(f'window.fixtureVersion={fresh_version};', mimetype='application/javascript')
+    response.headers['Cache-Control'] = 'public, max-age=31536000'
+    return response
+
 if __name__=='__main__':app.run(host='127.0.0.1',port=int(os.getenv('PRESENTATION1_TEST_PORT','8087')),threaded=True,use_reloader=False)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import importlib.util
 import os
 from pathlib import Path
 import re
@@ -179,6 +180,45 @@ def merge_pr(repo, pr_url):
     raise ShipError("The pull request merge did not settle within the shipping timeout")
 
 
+def deployment_record(repo, commit, deployment_url):
+    """Verify the exact recorded deployment, including a later main revision containing the task."""
+    direct = re.fullmatch(r"https://api\.github\.com/repos/" + re.escape(repo) + r"/deployments/(\d+)", deployment_url)
+    if direct:
+        record = gh_json(["api", "repos/" + repo + "/deployments/" + direct.group(1)], repo)
+        statuses = gh_json(["api", "repos/" + repo + "/deployments/" + direct.group(1) + "/statuses"], repo)
+        payload = record.get("payload") or {}
+        if (record.get("environment") != "production" or record.get("url") != deployment_url
+                or payload.get("method") != "azure-cli" or payload.get("app") != os.environ.get("AZURE_WEBAPP_NAME", "AppBunkerTemplate")
+                or payload.get("subscription") != os.environ.get("AZURE_SUBSCRIPTION_ID")
+                or not statuses or not any(s.get("state") == "success" for s in statuses)):
+            raise ShipError("The direct deployment does not have successful configured App Service production evidence")
+        revision = record.get("sha", "")
+        if not isinstance(revision, str) or not COMMIT_RE.fullmatch(revision):
+            raise ShipError("The direct deployment lacks a full source revision")
+        if revision.lower() != commit.lower():
+            comparison = gh_json(["api", "repos/" + repo + "/compare/" + commit + "..." + revision], repo)
+            if comparison.get("status") not in ("ahead", "identical"):
+                raise ShipError("The direct deployment does not contain the task merge revision")
+        return {"url": deployment_url, "headSha": revision, "status": "completed", "conclusion": "success"}
+    match = re.fullmatch(r"https://github\.com/" + re.escape(repo) + r"/actions/runs/(\d+)", deployment_url)
+    if not match:
+        raise ShipError("deploymentUrl must identify a run in this origin repository")
+    record = gh_json(["api", "repos/" + repo + "/actions/runs/" + match.group(1)], repo)
+    if (not isinstance(record, dict) or record.get("path") != WORKFLOW
+            or record.get("status") != "completed" or record.get("conclusion") != "success"
+            or record.get("head_branch") != "main" or record.get("event") != "push"
+            or record.get("html_url") != deployment_url):
+        raise ShipError("The recorded run is not a successful main production deployment")
+    revision = record.get("head_sha", "")
+    if not isinstance(revision, str) or not COMMIT_RE.fullmatch(revision):
+        raise ShipError("The deployment run lacks a full source revision")
+    if revision.lower() != commit.lower():
+        comparison = gh_json(["api", "repos/" + repo + "/compare/" + commit + "..." + revision], repo)
+        if not isinstance(comparison, dict) or comparison.get("status") not in ("ahead", "identical"):
+            raise ShipError("The deployment revision does not contain the task merge commit")
+    return {"url": deployment_url, "headSha": revision, "status": "completed", "conclusion": "success"}
+
+
 def deployment_for(repo, commit, wait=True):
     deadline = time.monotonic() + (MAX_SHIP_SECONDS if wait else 0)
     while True:
@@ -193,6 +233,17 @@ def deployment_for(repo, commit, wait=True):
             status = selected.get("status")
             if status == "completed":
                 if selected.get("conclusion") != "success":
+                    # A later main fix can deploy this task after its original run failed.
+                    later = gh_json(["run", "list", "--workflow", WORKFLOW, "--branch", "main",
+                                     "--event", "push", "--status", "success", "--limit", "10",
+                                     "--json", "url,headSha"], repo)
+                    for candidate in later if isinstance(later, list) else []:
+                        if candidate.get("headSha", "").lower() == commit.lower():
+                            continue
+                        try:
+                            return deployment_record(repo, commit, candidate.get("url", ""))
+                        except ShipError:
+                            continue
                     raise ShipError("The production deployment workflow failed")
                 return selected
         if not wait or time.monotonic() >= deadline:
@@ -202,11 +253,11 @@ def deployment_for(repo, commit, wait=True):
 
 def allowed_host(host):
     host = (host or "").lower().rstrip(".")
-    configured = urllib.parse.urlsplit(os.environ.get("MASTERBUILDER_PRODUCTION_URL", "").strip()).hostname
-    configured = (configured or "").lower().rstrip(".")
-    if configured and (host == configured or host.endswith("." + configured)):
-        return True
-    return host.endswith(".azurewebsites.net")
+    configured = urllib.parse.urlsplit(os.environ.get("MASTERBUILDER_PRODUCTION_URL", "").strip())
+    production = ""
+    if configured.scheme == "https" and configured.hostname and not configured.username and not configured.password:
+        production = configured.hostname.lower().rstrip(".")
+    return host == production or host.endswith("." + production) or host.endswith(".azurewebsites.net")
 
 
 class SafeRedirect(urllib.request.HTTPRedirectHandler):
@@ -237,7 +288,7 @@ def get_json(url, timeout=20):
 def verify_live(repo, commit, live_url, wait=True):
     parsed = urllib.parse.urlsplit(live_url)
     if parsed.scheme != "https" or not allowed_host(parsed.hostname) or parsed.username or parsed.password:
-        raise ShipError("liveUrl must be an HTTPS URL on the configured production host")
+        raise ShipError("liveUrl must be an HTTPS AppBunker production URL")
     opener = urllib.request.build_opener(SafeRedirect())
     deadline = time.monotonic() + (10 * 60 if wait else 0)
     marker_url = urllib.parse.urlunsplit(("https", parsed.netloc, "/static/release.json", "", ""))
@@ -273,22 +324,31 @@ def verify(repo, pr_url, merge_commit, deployment_url, live_url):
     if (info.get("state") != "MERGED" or info.get("baseRefName") != "main"
             or merge.get("oid", "").lower() != merge_commit.lower()):
         raise ShipError("The reported PR or merge revision does not match GitHub main")
-    deployment = deployment_for(repo, merge_commit, wait=False)
-    if deployment.get("url") != deployment_url:
-        raise ShipError("deploymentUrl does not identify the successful run for this merge revision")
+    deployment_record(repo, merge_commit, deployment_url)
     deployed = verify_live(repo, merge_commit, live_url, wait=False)
     return {"pullRequest": info.get("url", pr_url), "pullRequestNumber": pr_number,
             "mergeCommit": merge_commit.lower(), "deploymentUrl": deployment_url,
             "liveUrl": live_url, "deployedCommit": deployed.lower()}
 
 
-def ship(repo, pr_url, live_url, lock_path):
+def ship(repo, pr_url, live_url, lock_path, deployment="direct", repo_path=None):
     pr_coordinates(pr_url, repo)
     with shipping_lock(lock_path):
         merge_commit = merge_pr(repo, pr_url)
         if not isinstance(merge_commit, str) or not COMMIT_RE.fullmatch(merge_commit):
             raise ShipError("GitHub did not confirm a full main merge revision")
-        deployment = deployment_for(repo, merge_commit)
+        if deployment == "direct":
+            if repo_path is None:
+                raise ShipError("Direct deployment requires the repository checkout")
+            script = Path(repo_path) / "scripts/deploy_azure.py"
+            spec = importlib.util.spec_from_file_location("direct_azure_deploy", script)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            with contextlib.redirect_stdout(sys.stderr):
+                evidence = module.deploy(Path(repo_path), os.environ.get("APPBUNKER_VALIDATION_PYTHON") or sys.executable, locked=True)
+            deployment = deployment_record(repo, merge_commit, evidence["deploymentUrl"])
+        else:
+            deployment = deployment_for(repo, merge_commit)
         deployed = verify_live(repo, merge_commit, live_url)
         return {"pullRequest": pr_url, "mergeCommit": merge_commit.lower(),
                 "deploymentUrl": deployment["url"], "liveUrl": live_url,
@@ -319,6 +379,7 @@ def main(argv=None):
     merge = sub.add_parser("ship", help="Merge one checked PR and wait for matching production evidence")
     merge.add_argument("--pr", required=True)
     merge.add_argument("--live-url", required=True)
+    merge.add_argument("--deployment", choices=("direct", "actions"), default=os.environ.get("MASTERBUILDER_DEPLOYMENT_MODE", "direct"))
     check = sub.add_parser("verify", help="Independently verify result evidence without mutating GitHub")
     check.add_argument("--pr", required=True)
     check.add_argument("--merge-commit", required=True)
@@ -330,7 +391,7 @@ def main(argv=None):
         repo = github_repo(repo_path)
         if args.command == "ship":
             result = ship(repo, args.pr, args.live_url,
-                          os.environ.get("MB_SHIP_LOCK") or default_lock())
+                          os.environ.get("MB_SHIP_LOCK") or default_lock(), args.deployment, repo_path)
             persist_shipping_evidence(result)
         else:
             result = verify(repo, args.pr, args.merge_commit, args.deployment_url, args.live_url)

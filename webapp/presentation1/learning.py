@@ -26,3 +26,31 @@ def profile_cues(value,deck):
         seen.add(normalized)
         result[index]=normalized
     return result
+
+
+def transcript_plan(value, deck):
+    if not isinstance(value, dict) or value.get("deckKey") != deck_key(deck):
+        return []
+    rows = value.get("rows")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 120:
+        return []
+    result = []
+    has_topic = False
+    for row in rows:
+        if not isinstance(row, dict):
+            return []
+        if row.get("kind") == "topic":
+            cue = row.get("cue")
+            if not isinstance(cue, str) or len(cue) > 240 or not 4 <= len(tokens(cue)) <= 20:
+                return []
+            result.append(tokens(cue))
+            has_topic = True
+        elif row.get("kind") == "slide":
+            index = row.get("index")
+            if not has_topic or type(index) is not int or not 0 <= index < len(deck):
+                return []
+            result.append(index)
+            has_topic = False
+        else:
+            return []
+    return result if any(type(row) is int for row in result) else []

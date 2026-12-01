@@ -14,7 +14,7 @@ LEGACY_DEMO = [
 from .content import TALK_DECK
 DEFAULT_DECK = TALK_DECK
 TRANSITIONS = {"scatter","cascade","glide","fade","none"}
-VISUALS = {"credit","agenda","activation","pipeline","foundry","tokens","harness-intro","harness","terminal","bridge","architecture","playbook","folders","family","personal","builder","horizon","closing"}
+VISUALS = {"credit","agenda","activation","pipeline","foundry","tokens","harness-intro","harness","terminal","bridge","architecture","playbook","folders","roadmap","video-comparison","native-gallery","family","personal","builder","horizon","closing"}
 
 
 def validate_deck(value):

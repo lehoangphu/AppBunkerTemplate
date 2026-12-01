@@ -155,11 +155,11 @@ class AdapterChecks(unittest.TestCase):
                 os.chdir(workspace)
                 def fake_run(command, **kwargs):
                     if "verify" in command:
-                        return subprocess.CompletedProcess(command, 2)
+                        return subprocess.CompletedProcess(command, 2, stderr=b"MasterBuilder shipping: rejected production host")
                     kwargs["stdout"].write(json.dumps({
                         "status": "completed", "report": "claim", "prUrl": "https://github.com/a/b/pull/1",
                         "mergeCommit": "a" * 40, "deploymentUrl": "https://github.com/a/b/actions/runs/1",
-                        "liveUrl": "https://deployment.example/",
+                        "liveUrl": "https://appbunker.org/",
                     }).encode())
                     return subprocess.CompletedProcess(command, 0)
 
@@ -168,9 +168,23 @@ class AdapterChecks(unittest.TestCase):
                      patch.object(adapter.subprocess, "run", side_effect=fake_run), \
                      contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(adapter.main(["--profile", str(root / "profile.json")]), 2)
+                self.assertFalse(result_path.exists())
+                self.assertTrue((root / "pending-result.json").is_file())
+                self.assertIn("rejected production host", (root / "shipping-verification-error.log").read_text())
+                original_output = (root / "runtime-output.log").read_bytes()
+
+                def verify_only(command, **kwargs):
+                    self.assertIn("verify", command, "Recovery must never launch an AI")
+                    return subprocess.CompletedProcess(command, 0)
+
+                with patch.dict(os.environ, changed, clear=False), \
+                     patch.object(adapter.subprocess, "run", side_effect=verify_only):
+                    self.assertEqual(adapter.main(["--profile", str(root / "profile.json"), "--recover-only"]), 0)
+                self.assertEqual((root / "runtime-output.log").read_bytes(), original_output)
+                self.assertEqual(json.loads(result_path.read_text())["status"], "completed")
+                self.assertTrue(json.loads((root / "runtime-metadata.json").read_text())["recoveredWithoutInference"])
             finally:
                 os.chdir(previous)
-            self.assertFalse(result_path.exists())
 
     def test_completed_result_uses_verified_helper_fields_when_model_mistypes_them(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -185,7 +199,7 @@ class AdapterChecks(unittest.TestCase):
                 "pullRequest": "https://github.com/a/b/pull/1",
                 "mergeCommit": "a" * 40,
                 "deploymentUrl": "https://github.com/a/b/actions/runs/1",
-                "liveUrl": "https://deployment.example/secondbrain",
+                "liveUrl": "https://appbunker.org/secondbrain",
                 "deployedCommit": "a" * 40,
             }))
             result_path = root / "result.json"
@@ -197,12 +211,12 @@ class AdapterChecks(unittest.TestCase):
 
                 def fake_run(command, **kwargs):
                     if "verify" in command:
-                        self.assertEqual(command[-1], "https://deployment.example/secondbrain")
+                        self.assertEqual(command[-1], "https://appbunker.org/secondbrain")
                         return subprocess.CompletedProcess(command, 0)
                     kwargs["stdout"].write(json.dumps({
                         "status": "completed", "report": "shipped", "prUrl": "https://github.com/a/b/pull/999",
                         "mergeCommit": "b" * 40, "deploymentUrl": "https://github.com/a/b/actions/runs/999",
-                        "liveUrl": "https://deployment.example/secondbrain/secondbrain",
+                        "liveUrl": "https://appbunker.org/secondbrain/secondbrain",
                     }).encode())
                     return subprocess.CompletedProcess(command, 0)
 
@@ -216,7 +230,7 @@ class AdapterChecks(unittest.TestCase):
             self.assertEqual(result["prUrl"], "https://github.com/a/b/pull/1")
             self.assertEqual(result["mergeCommit"], "a" * 40)
             self.assertEqual(result["deploymentUrl"], "https://github.com/a/b/actions/runs/1")
-            self.assertEqual(result["liveUrl"], "https://deployment.example/secondbrain")
+            self.assertEqual(result["liveUrl"], "https://appbunker.org/secondbrain")
             metadata = json.loads((root / "runtime-metadata.json").read_text())
             self.assertTrue(metadata["shippingEvidenceCanonicalized"])
 
@@ -234,7 +248,7 @@ class AdapterChecks(unittest.TestCase):
                 "pullRequest": "https://github.com/a/b/pull/381",
                 "mergeCommit": "c" * 40,
                 "deploymentUrl": "https://github.com/a/b/actions/runs/123",
-                "liveUrl": "https://deployment.example/stocksim",
+                "liveUrl": "https://appbunker.org/stocksim",
                 "deployedCommit": "c" * 40,
             }))
             result_path = root / "result.json"
@@ -277,6 +291,36 @@ class AdapterChecks(unittest.TestCase):
             stdout.write_text('{"status":"ERROR","error":"Individual quota reached. Please upgrade."}')
             stderr.write_text('AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429)"}')
             self.assertTrue(adapter.is_quota_exhaustion(stdout, stderr))
+
+    def test_unavailable_model_is_classified_without_a_completion(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            workspace = root / "work"
+            workspace.mkdir()
+            (root / "task.json").write_text('{"taskId":"unstarted"}')
+            (root / "execute.md").write_text("Execute one task.")
+            profile = root / "profile.json"
+            profile.write_text(json.dumps({"runtime": "copilot", "executable": "copilot",
+                                           "model": "unavailable-model"}))
+            changed = {"MB_TASK_FILE": str(root / "task.json"), "MB_PROMPT_FILE": str(root / "execute.md"),
+                       "MB_RESULT_FILE": str(root / "result.json"), "MB_WORKSPACE": str(workspace)}
+
+            def unavailable(command, **kwargs):
+                kwargs["stderr"].write(b'Error: Model "unavailable-model" from --model flag is not available.')
+                return subprocess.CompletedProcess(command, 2)
+
+            previous = Path.cwd()
+            try:
+                os.chdir(workspace)
+                with patch.dict(os.environ, changed), \
+                     patch.object(adapter.shutil, "which", return_value="copilot"), \
+                     patch.object(adapter.subprocess, "run", side_effect=unavailable), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(adapter.main(["--profile", str(profile)]), 2)
+                self.assertEqual(json.loads((root / "runtime-status.json").read_text())["status"], "model_unavailable")
+                self.assertFalse((root / "result.json").exists())
+            finally:
+                os.chdir(previous)
 
 
 if __name__ == "__main__":

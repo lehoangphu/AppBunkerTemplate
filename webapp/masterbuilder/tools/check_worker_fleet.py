@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
@@ -23,7 +24,7 @@ class FleetChecks(unittest.TestCase):
                 "slots": ["mb-astra-01"]}
 
     def test_windows_default_root_is_visible_outside_desktop_sandboxes(self):
-        with patch.object(fleet.os, "name", "nt"), \
+        with patch.object(fleet, "os", SimpleNamespace(name="nt", environ=fleet.os.environ, path=fleet.os.path)), \
              patch.object(fleet.Path, "home", return_value=Path("C:/Users/builder")):
             self.assertEqual(fleet.default_root().parent, Path("C:/Users/builder/.masterbuilder/instances"))
 
@@ -205,7 +206,7 @@ class FleetChecks(unittest.TestCase):
             root = Path(temporary)
             config = root / "worker.json"
             config.write_text(json.dumps({"repoPath": str(root)}))
-            with patch.object(fleet.os, "name", "nt"), patch.dict(fleet.os.environ, {
+            with patch.object(fleet, "os", SimpleNamespace(name="nt", environ=fleet.os.environ, path=fleet.os.path)), patch.dict(fleet.os.environ, {
                 "USERDOMAIN": "LOCAL", "USERNAME": "builder", "SystemRoot": "C:\\Windows",
             }, clear=False), patch.object(fleet.getpass, "getuser", return_value="builder"):
                 xml = fleet.task_xml("mb-astra-01", "C:/Python/python.exe",
@@ -213,7 +214,7 @@ class FleetChecks(unittest.TestCase):
             tree = ET.fromstring(xml)
             self.assertTrue(xml.startswith((b"\xff\xfe", b"\xfe\xff")))
             self.assertEqual(tree.find(".//{*}MultipleInstancesPolicy").text, "IgnoreNew")
-            self.assertIn("runtime\\worker.py", tree.find(".//{*}Arguments").text)
+            self.assertIn("runtime/worker.py", tree.find(".//{*}Arguments").text.replace("\\", "/"))
             self.assertEqual(tree.find(".//{*}WorkingDirectory").text, "C:\\Windows\\System32")
             self.assertNotIn("MASTERBUILDER_API_TOKEN", xml.decode("utf-16"))
 
@@ -307,6 +308,20 @@ class FleetChecks(unittest.TestCase):
                                                                    "permissions": "restricted"})(),
                                                 config_path, state, config)
                 self.assertEqual(result, 0)
+
+
+    def test_runtime_install_detects_drift_even_with_current_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            directory = fleet.install_runtime(root, {"pools": []})
+            (directory / "ship.py").write_text("# edited outside the checkout\n")
+            self.assertNotEqual(fleet.runtime_digest(directory), fleet.runtime_digest())
+            with patch.object(fleet, "current_slots", return_value=[
+                    ({}, "worker", root / "worker.json", {"running": True})]):
+                with self.assertRaisesRegex(fleet.FleetError, "drain the fleet"):
+                    fleet.install_runtime(root, {"pools": []})
+            fleet.install_runtime(root, {"pools": []})
+            self.assertEqual(fleet.runtime_digest(directory), fleet.runtime_digest())
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """Bounded live bridge with server-enforced silence and manual slide authority."""
 import base64
+from difflib import SequenceMatcher
 import json
 import re
 import secrets
@@ -8,15 +9,17 @@ import time
 from urllib.parse import urlsplit
 from flask import request, session
 from . import live
-from .deck import Tracker, validate_deck
-from .learning import profile_cues
+from .deck import Tracker, tokens, validate_deck
+from .learning import profile_cues, transcript_plan
 
 WAKE = re.compile(r"\bhey[\s,!.-]+co[\s-]*pilot\b", re.I)
 
 
 class PresentationState:
-    def __init__(self, deck, index=0, manual=False, rehearsal=False, learned=None):
+    def __init__(self, deck, index=0, manual=False, rehearsal=False, learned=None, plan=None):
         self.tracker = Tracker(deck, index, learned)
+        self.plan = plan or []
+        self.plan_cursor = 0
         self.rehearsal = rehearsal
         self.manual = manual
         self.revision = 0
@@ -34,9 +37,16 @@ class PresentationState:
         revision=data.get("revision")
         if isinstance(revision,int) and not isinstance(revision,bool):self.revision=revision
         if data.get("type")=="mode":
+            was_manual = self.manual
             self.manual = bool(data.get("manual"))
             index = data.get("index", self.tracker.index)
             if isinstance(index, int) and not isinstance(index, bool):
+                if index != self.tracker.index or was_manual and not self.manual:
+                    positions = [i + 1 for i, row in enumerate(self.plan) if type(row) is int and row == index]
+                    if positions:
+                        self.plan_cursor = positions[0]
+                    elif index == 0:
+                        self.plan_cursor = 0
                 self.tracker.reset(index)
             self.caption = ""
             self.offset = self.wake_end = 0
@@ -63,11 +73,35 @@ class PresentationState:
             self.answer_until=now+45;self.last_audio=0
             events.append({"t":"answer", "enabled":True, "revision":self.revision})
         if not self.manual and not self.answer_until:
-            slide=self.tracker.feed(self.caption)
+            slide = self.follow_plan() if self.plan else self.tracker.feed(self.caption)
             if slide:
                 self.caption="";self.offset=self.wake_end=0
                 events.append({"t":"slide", **slide, "revision":self.revision})
         return events
+
+    def follow_plan(self):
+        if self.plan_cursor >= len(self.plan):
+            return None
+        cue = self.plan[self.plan_cursor]
+        if isinstance(cue, int):
+            return None
+        heard = tokens(self.caption)[-90:]
+        size = len(cue)
+        matched = any(
+            SequenceMatcher(None, cue, heard[i:i + size], autojunk=False).ratio() >= .8
+            for i in range(max(0, len(heard) - size + 1))
+        )
+        if not matched:
+            return None
+        self.plan_cursor += 1
+        self.caption = ""
+        self.offset = self.wake_end = 0
+        if self.plan_cursor < len(self.plan) and isinstance(self.plan[self.plan_cursor], int):
+            target = self.plan[self.plan_cursor]
+            self.plan_cursor += 1
+            self.tracker.reset(target)
+            return {"index": target, "reason": "Active transcript cue matched"}
+        return None
 
     def tick(self, now):
         if self.answer_until and (now>=self.answer_until or self.last_audio and now-self.last_audio>2.2):
@@ -109,7 +143,10 @@ def bridge(ws):
             send({"t":"error","error":"GPT-Live is unavailable. Use Manual to present."});return
         index=hello.get("index",0)
         learned=profile_cues(hello.get("profile"),deck)
-        state=PresentationState(deck,index if isinstance(index,int) else 0,bool(hello.get("manual")),bool(hello.get("rehearsal")),learned)
+        state=PresentationState(deck,index if isinstance(index,int) else 0,bool(hello.get("manual")),bool(hello.get("rehearsal")), learned,
+                                transcript_plan(hello.get("transcriptPlan"), deck) if not hello.get("rehearsal") else [])
+        if state.tracker.index and state.plan:
+            state.plan_cursor = next((i + 1 for i, row in enumerate(state.plan) if type(row) is int and row == state.tracker.index), 0)
         azure=live.open_session(deck)
         def slide_context():
             with lock:current=state.tracker.index;manual=state.manual

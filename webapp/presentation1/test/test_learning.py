@@ -9,11 +9,32 @@ from presentation1.stream import PresentationState
 
 class LearningTests(unittest.TestCase):
     def profile(self,cues):return {'version':1,'deckKey':deck_key(LEGACY_DEMO),'cues':cues}
+    def test_transcript_plan_uses_edited_order(self):
+        from presentation1.learning import transcript_plan
+        deck = validate_deck(DEFAULT_DECK)
+        rows = [
+            {"kind": "topic", "cue": "Azure keeps useful services together"},
+            {"kind": "slide", "index": 3},
+            {"kind": "topic", "cue": "Create a private project first"},
+            {"kind": "slide", "index": 4},
+        ]
+        plan = transcript_plan({"deckKey": deck_key(deck), "rows": rows}, deck)
+        state = PresentationState(deck, plan=plan)
+        self.assertEqual(state.feed("Create a private project first", 1), [])
+        self.assertEqual(state.feed(" Azure keeps useful services together", 2)[0]["index"], 3)
+        self.assertEqual(state.feed("Create a private project first", 3)[0]["index"], 4)
+        moved = [rows[0], rows[2], rows[1], rows[3]]
+        self.assertEqual(transcript_plan({"deckKey": deck_key(deck), "rows": moved}, deck), [])
+        moved = [rows[0], rows[2], rows[1]]
+        state = PresentationState(deck, plan=transcript_plan({"deckKey": deck_key(deck), "rows": moved}, deck))
+        self.assertEqual(state.feed("Azure keeps useful services together", 1), [])
+        self.assertEqual(state.feed("Create a private project first", 2)[0]["index"], 3)
+
     def test_authored_talk_is_complete_and_valid(self):
         deck=validate_deck(DEFAULT_DECK)
-        self.assertEqual(len(deck),29)
-        self.assertEqual(len({s['group'] for s in deck}),15)
-        self.assertEqual([s['part'] for s in deck if s['group']=='playbook'],list(range(7)))
+        self.assertEqual(len(deck),28)
+        self.assertEqual(len({s['group'] for s in deck}),18)
+        self.assertEqual([s['part'] for s in deck if s['group']=='playbook'],list(range(6)))
         self.assertTrue(all(s['script'] and s['cue'] for s in deck))
         self.assertFalse(any(slide["visual"] == "tokens" for slide in deck))
 
@@ -50,8 +71,8 @@ class LearningTests(unittest.TestCase):
     def test_authored_scenes_follow_the_three_agenda_topics(self):
         groups = (
             ("activation", "setup", "model", "harness", "cli", "bridge"),
-            ("foundation", "playbook", "subapps"),
-            ("family", "personal", "builder", "next", "closing"),
+            ("foundation", "playbook", "app-store", "cost-control", "subapps", "more-app-demos"),
+            ("remote-build", "master-builder-story", "native-builds", "builder", "ending"),
         )
         topics = {"opening": None}
         topics.update((group, topic) for topic, chapter in enumerate(groups, 1) for group in chapter)

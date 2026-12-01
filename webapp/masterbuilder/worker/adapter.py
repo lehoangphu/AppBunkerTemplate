@@ -37,15 +37,6 @@ class AdapterError(Exception):
     pass
 
 
-def production_hostname():
-    """Return the configured MasterBuilder host for restricted CLI URL access."""
-    raw = os.environ.get("MASTERBUILDER_PRODUCTION_URL", "").strip()
-    if not raw:
-        return ""
-    parsed = urllib.parse.urlsplit(raw)
-    return (parsed.hostname or "").lower().rstrip(".")
-
-
 def retain_adapter_error(error):
     """Persist a bounded, sanitized startup error when service stderr is discarded."""
     task_path = os.environ.get("MB_TASK_FILE")
@@ -363,6 +354,8 @@ def reconcile_shipping_evidence(result, evidence_path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", required=True)
+    parser.add_argument("--recover-only", action="store_true",
+                        help="Verify retained output and save its result without launching an AI")
     args = parser.parse_args(argv)
     try:
         profile = read_json(args.profile)
@@ -381,11 +374,11 @@ def main(argv=None):
             raise AdapterError("The runtime did not start in the assigned workspace")
 
         final_path = task_dir / "runtime-final.txt"
+        candidate_path = task_dir / "pending-result.json"
         runtime_status_path = task_dir / "runtime-status.json"
-        runtime_status_path.unlink(missing_ok=True)
         prompt = task_prompt(task_path, prompt_path, workspace)
         command = runtime_command(profile, prompt, final_path, task_dir)
-        if not shutil.which(command[0]):
+        if not args.recover_only and not shutil.which(command[0]):
             raise AdapterError("The selected AI CLI is unavailable to the worker account")
 
         # Never let a task CLI inherit the supervisor's queue API bearer token.
@@ -401,22 +394,36 @@ def main(argv=None):
         output_path = task_dir / "runtime-output.log"
         error_path = task_dir / "runtime-error.log"
         started_at = time.time()
-        with output_path.open("wb") as output, error_path.open("wb") as error_output:
-            try:
-                completed = subprocess.run(
-                    command,
-                    input=(prompt + "\n").encode("utf-8") if profile["runtime"] == "codex" else None,
-                    cwd=str(workspace_path), env=environment,
-                    # subprocess.run supplies its own pipe when input is provided.
-                    stdin=None if profile["runtime"] == "codex" else subprocess.DEVNULL,
-                    stdout=output, stderr=error_output, check=False,
-                )
-            except OSError:
-                raise AdapterError("The selected AI CLI could not be started") from None
+        if args.recover_only:
+            # Never truncate the original evidence or invoke the selected runtime in recovery.
+            if not output_path.is_file() or not error_path.is_file():
+                raise AdapterError("Recovery requires the retained runtime diagnostic files")
+            completed = subprocess.CompletedProcess([], 0)
+        else:
+            runtime_status_path.unlink(missing_ok=True)
+            candidate_path.unlink(missing_ok=True)
+            with output_path.open("wb") as output, error_path.open("wb") as error_output:
+                try:
+                    completed = subprocess.run(
+                        command,
+                        input=(prompt + "\n").encode("utf-8") if profile["runtime"] == "codex" else None,
+                        cwd=str(workspace_path), env=environment,
+                        # subprocess.run supplies its own pipe when input is provided.
+                        stdin=None if profile["runtime"] == "codex" else subprocess.DEVNULL,
+                        stdout=output, stderr=error_output, check=False,
+                    )
+                except OSError:
+                    raise AdapterError("The selected AI CLI could not be started") from None
         if output_path.stat().st_size > MAX_CAPTURE_BYTES or error_path.stat().st_size > MAX_CAPTURE_BYTES:
             raise AdapterError("The runtime diagnostic stream exceeded the configured size limit")
-        result = None
+        result = read_json(candidate_path) if args.recover_only and candidate_path.is_file() else None
         usage = None
+        if args.recover_only and result:
+            if profile["runtime"] == "codex":
+                usage = codex_usage(output_path)
+            elif profile["runtime"] == "antigravity":
+                envelope = read_json(output_path)
+                usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else None
         canonicalized_shipping = False
 
         if completed.returncode:
@@ -428,6 +435,9 @@ def main(argv=None):
             else:
                 if is_quota_exhaustion(output_path, error_path):
                     secure_atomic_json(runtime_status_path, {"status": "quota_exhausted"})
+                elif 'from --model flag is not available' in error_path.read_text(encoding="utf-8", errors="replace"):
+                    secure_atomic_json(runtime_status_path, {"status": "model_unavailable"})
+                    raise AdapterError("The configured model is unavailable in the selected AI CLI")
                 raise AdapterError("The selected AI CLI failed; inspect the private retained runtime log")
 
         if not result:
@@ -491,6 +501,7 @@ def main(argv=None):
             if result.get("status") == "completed":
                 result, canonicalized_shipping = reconcile_shipping_evidence(
                     result, task_dir / "shipping-evidence.json")
+                secure_atomic_json(candidate_path, result)
                 helper = Path(__file__).with_name("ship.py")
                 if not helper.is_file():
                     raise AdapterError("The managed worker has no pinned shipping verifier")
@@ -502,10 +513,16 @@ def main(argv=None):
                 try:
                     verified = subprocess.run(verify_command, cwd=str(workspace_path),
                                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                              stderr=subprocess.DEVNULL, timeout=180, check=False)
+                                              stderr=subprocess.PIPE, timeout=180, check=False)
                 except (OSError, subprocess.TimeoutExpired):
                     raise AdapterError("Independent GitHub and live deployment verification did not finish") from None
                 if verified.returncode:
+                    # Preserve bounded verifier diagnostics privately, not just a generic exit code.
+                    diagnostic = verified.stderr or b""
+                    if isinstance(diagnostic, bytes):
+                        diagnostic = diagnostic.decode("utf-8", errors="replace")
+                    (task_dir / "shipping-verification-error.log").write_text(
+                        diagnostic[-4096:], encoding="utf-8")
                     raise AdapterError("The reported shipping evidence did not pass independent verification")
         secure_atomic_json(result_path, result)
         metadata = {
@@ -517,6 +534,7 @@ def main(argv=None):
             "finishedAt": time.time(),
             "usage": usage,
             "shippingEvidenceCanonicalized": canonicalized_shipping,
+            "recoveredWithoutInference": args.recover_only,
             "stdoutSha256": hashlib.sha256(output_path.read_bytes()).hexdigest(),
         }
         secure_atomic_json(task_dir / "runtime-metadata.json", metadata)
@@ -531,3 +549,12 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def production_hostname():
+    """Return the configured MasterBuilder host for restricted CLI URL access."""
+    raw = os.environ.get("MASTERBUILDER_PRODUCTION_URL", "").strip()
+    if not raw:
+        return ""
+    parsed = urllib.parse.urlsplit(raw)
+    return (parsed.hostname or "").lower().rstrip(".")
