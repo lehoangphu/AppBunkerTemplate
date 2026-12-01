@@ -112,10 +112,6 @@ def load_config(path):
         raise WorkerError("workspacesDir must be outside repoPath")
     if cfg.get("envFile") and not Path(cfg["envFile"]).is_file():
         raise WorkerError("envFile must already exist")
-    expected_url = (env_values(cfg["envFile"]).get("MASTERBUILDER_PRODUCTION_URL") if cfg.get("envFile")
-                    else os.environ.get("MASTERBUILDER_PRODUCTION_URL"))
-    if expected_url and expected_url.strip().rstrip("/") != cfg["baseUrl"]:
-        raise WorkerError("Worker queue does not match MASTERBUILDER_PRODUCTION_URL; use a separate worker configuration and state")
     command = cfg.get("agentCommand")
     if not isinstance(command, list) or not command or any(not isinstance(a, str) or not a or "\0" in a for a in command):
         raise WorkerError("agentCommand must be a nonempty argv array")
@@ -541,8 +537,11 @@ class Worker:
         if not self.cfg["gitPinned"]:
             branch = source_ref[len(self.cfg["gitRemote"]) + 1:]
             fetched_ref = "refs/masterbuilder/" + safe
+            remote_ref = "refs/remotes/" + self.cfg["gitRemote"] + "/" + branch
             self.git("fetch", "--no-tags", "--no-recurse-submodules", "--",
-                     self.cfg["gitRemote"], "+refs/heads/" + branch + ":" + fetched_ref)
+                     self.cfg["gitRemote"],
+                     "+refs/heads/" + branch + ":" + fetched_ref,
+                     "+refs/heads/" + branch + ":" + remote_ref)
             source_ref = fetched_ref
         source_commit = self.git("rev-parse", "--verify", source_ref + "^{commit}")
         if not re.fullmatch(r"[0-9a-fA-F]{40,64}", source_commit):
@@ -658,11 +657,14 @@ class Worker:
         environment = dict(os.environ)
         environment.pop("MASTERBUILDER_API_TOKEN", None)
         environment.update({
-            "MASTERBUILDER_PRODUCTION_URL": self.cfg["baseUrl"],
             "MB_TASK_FILE": str(task_dir / "task.json"), "MB_PROMPT_FILE": str(task_dir / "execute.md"),
             "MB_RESULT_FILE": str(task_dir / "result.json"), "MB_WORKSPACE": str(workspace),
             "MB_MODEL": self.cfg["model"], "MB_TASK_ID": str(self.state["claim"]["taskId"]),
         })
+        # Service accounts do not inherit an interactive shell's deployment settings.
+        origin = urllib.parse.urlsplit(self.cfg["baseUrl"])
+        environment["MASTERBUILDER_PRODUCTION_URL"] = urllib.parse.urlunsplit(
+            (origin.scheme, origin.netloc, "", "", ""))
         environment["MB_AGENT_TASK_FILE"] = self.state["agentTaskFile"]
         environment["MB_AGENT_PROMPT_FILE"] = self.state["agentPromptFile"]
         environment["MB_SOURCE_COMMIT"] = self.state.get("sourceCommit", "")
@@ -723,6 +725,8 @@ class Worker:
                 runtime_status = json.loads(status_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 runtime_status = {}
+            if runtime_status.get("status") == "model_unavailable":
+                raise WorkerError("Configured model is unavailable in the selected AI CLI; fix the worker runtime before resuming")
             if runtime_status.get("status") != "quota_exhausted":
                 raise WorkerError(f"Adapter exited with code {code}; no automatic retry")
 

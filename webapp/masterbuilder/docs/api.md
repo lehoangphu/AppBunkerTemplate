@@ -5,8 +5,7 @@ HTTP. MasterBuilder is a shared to-do list of build tasks: a human files tasks o
 an agent **claims** one, does the work, and **completes** it. The queue arbitrates so two agents
 never work the same task.
 
-- **Base URL (production):** the value of `MASTERBUILDER_PRODUCTION_URL` (for example,
-  `https://your-host.example/masterbuilder`)
+- **Base URL (production):** `https://appbunker.org/masterbuilder`
 - **Base URL (local dev):** `http://127.0.0.1:<port>/masterbuilder`
 - All request and response bodies are **JSON**. Send `Accept: application/json`; send
   `Content-Type: application/json` on any request with a body.
@@ -41,7 +40,7 @@ Every route under `/masterbuilder/api` is guarded by an **optional bearer token*
 ## 1a. Dashboard accounts
 
 When Google sign-in is configured, existing task/app owners are grandfathered as `normal`, while
-The configured platform admin remains the sole `admin`. Other signed-in accounts start as `demo` and may
+`lehoangphu@gmail.com` remains the sole `admin`. Other signed-in accounts start as `demo` and may
 schedule three lifetime tasks. The server atomically reserves each slot; deleting a task does not
 restore it. After the third task, `POST /api/tasks` returns `403 upgrade_required`. Demo users can
 submit `POST /api/upgrade-requests` with an optional `message` (maximum 2000 characters); duplicate
@@ -63,7 +62,7 @@ Managed routes always require the configured bearer token; the legacy same-origi
 exemption does not authorize them.
 
 `GET /config` advertises `workerProtocolVersion: 1`, `agentDocVersion: 15` and
-`workerInstructionsUrl: "${MASTERBUILDER_PRODUCTION_URL}/docs/execute.md"`. A managed client
+`workerInstructionsUrl: "https://appbunker.org/masterbuilder/docs/execute.md"`. A managed client
 must refuse a server without its supported protocol; do not silently fall back to legacy claims.
 Instruction versions are checked/cached in Python for the next task without an idle model call.
 Already executing work keeps its pinned instructions.
@@ -309,9 +308,9 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
   "apiAuth": true,
   "persists": true,
   "agentDocVersion": 15,
-  "agentDocUrl": "${MASTERBUILDER_PRODUCTION_URL}/docs/agent.md",
+  "agentDocUrl": "https://appbunker.org/masterbuilder/docs/agent.md",
   "workerProtocolVersion": 1,
-  "workerInstructionsUrl": "${MASTERBUILDER_PRODUCTION_URL}/docs/execute.md",
+  "workerInstructionsUrl": "https://appbunker.org/masterbuilder/docs/execute.md",
   "agentHeartbeatTimeoutSeconds": 120,
   "taskHeartbeatIntervalSeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
@@ -325,8 +324,8 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
   "email": true,
   "emailBackup": true,
   "emailResources": [
-    {"name": "primary-speech-resource", "role": "primary", "endpoint": "https://<primary-resource>.communication.azure.com", "healthy": true, "cooldownSeconds": 0},
-    {"name": "backup-speech-resource", "role": "backup", "endpoint": "https://<backup-resource>.communication.azure.com", "healthy": true, "cooldownSeconds": 0}
+    {"name": "acspay", "role": "primary", "endpoint": "https://acspay.unitedstates.communication.azure.com", "healthy": true, "cooldownSeconds": 0},
+    {"name": "phublogacs2", "role": "backup", "endpoint": "https://phublogacs2.unitedstates.communication.azure.com", "healthy": true, "cooldownSeconds": 0}
   ],
   "queue": {
     "ready": 1,
@@ -402,7 +401,7 @@ registration instead of creating another row. The `model` value must be the exac
 name that the worker will use for tasks.
 
 ```bash
-BASE="$MASTERBUILDER_PRODUCTION_URL"
+BASE=https://appbunker.org/masterbuilder
 TOKEN='your-masterbuilder-api-token'
 
 curl -sS -X POST "$BASE/api/agents/register" \
@@ -591,7 +590,7 @@ first, so a task abandoned by a dead agent can come back to you on this very cal
 - **401** missing/invalid token · **503** queue unavailable.
 
 ```bash
-curl -sS -X POST "$BASE/api/tasks/claim" \
+curl -sS -X POST https://appbunker.org/masterbuilder/api/tasks/claim \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -605,7 +604,7 @@ one.
 - **401** · **503**.
 
 ```bash
-curl -sS -X DELETE "$BASE/api/tasks/$TASK_ID" \
+curl -sS -X DELETE https://appbunker.org/masterbuilder/api/tasks/$TASK_ID \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -624,7 +623,7 @@ Refreshes a running task's `heartbeatAt`. Call it every `taskHeartbeatIntervalSe
 - **400** `invalid_request` — malformed `agentId` · **401** · **503**.
 
 ```bash
-curl -sS -X POST "$BASE/api/tasks/$TASK_ID/heartbeat" \
+curl -sS -X POST https://appbunker.org/masterbuilder/api/tasks/$TASK_ID/heartbeat \
   -H "$AUTH" -H "Content-Type: application/json" -d '{"agentId":"builder-01"}'
 ```
 
@@ -665,7 +664,7 @@ Atomic `running → done`. Call this after finishing the work.
 - **401** · **503**.
 
 ```bash
-curl -sS -X POST "$BASE/api/tasks/$TASK_ID/complete" \
+curl -sS -X POST https://appbunker.org/masterbuilder/api/tasks/$TASK_ID/complete \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -692,10 +691,10 @@ happen. Managed workers use the journaled notification route in §2 instead.
     "subject": "MasterBuilder: Timer — Add a reset button complete",
     "status": "accepted",        // ACS took the message. NOT a statement that it was delivered.
     "messageId": "53569b8a-…",   // trace it later as CorrelationId in Log Analytics
-    "resource": "primary-speech-resource", // which Speech resource actually sent it
+    "resource": "acspay",        // which ACS resource actually sent it
     "role": "primary",
     "failedOver": false,         // true when the primary was down and the backup served it
-    "email": { "configured": true, "backup": true, "degraded": false, "serving": "primary-speech-resource", "resources": [ … ] }
+    "email": { "configured": true, "backup": true, "degraded": false, "serving": "acspay", "resources": [ … ] }
   }
   ```
 
@@ -713,7 +712,7 @@ happen. Managed workers use the journaled notification route in §2 instead.
 
 ```bash
 jq -n --arg r "$REPORT" '{report:$r}' | curl -sS -X POST \
-  "$BASE/api/tasks/$TASK_ID/notify" \
+  https://appbunker.org/masterbuilder/api/tasks/$TASK_ID/notify \
   -H "Authorization: Bearer $MB_TOKEN" -H "Content-Type: application/json" --data-binary @-
 ```
 
@@ -759,7 +758,7 @@ Lists tasks in one lifecycle state, priority-first then oldest — the order a p
 - **401** · **503**.
 
 ```bash
-curl -sS "$BASE/api/tasks?status=ready&limit=20" \
+curl -sS "https://appbunker.org/masterbuilder/api/tasks?status=ready&limit=20" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -795,7 +794,7 @@ pending, running and completed tables (newest first).
                   "unservedModels": ["…"], "liveAgentModels": ["…"], "stalled": true },
     "waiting":  2,
     "email":    { "configured": true, "backup": true, "degraded": false,
-                  "serving": "primary-speech-resource", "resources": [ {name, role, endpoint, healthy, cooldownSeconds}, … ] }
+                  "serving": "acspay", "resources": [ {name, role, endpoint, healthy, cooldownSeconds}, … ] }
   }
   ```
   `queue` is the [queue health](#queue-health) block, carried here so the dashboard gets it on the
@@ -904,7 +903,7 @@ The loop is `wait` → work → `complete`. **There is no polling and no sleep b
 server holds the wait open and answers the instant work exists.
 
 ```bash
-BASE="$MASTERBUILDER_PRODUCTION_URL"
+BASE="https://appbunker.org/masterbuilder"
 AUTH="Authorization: Bearer $TOKEN"
 ID="builder-01"
 IDENT='{"name":"Builder 01","model":"gpt-5.6-luna","waitSeconds":170}'
@@ -963,7 +962,7 @@ done
 
 > The full operating prompt for a worker session — setup, shipping, owner email and the failure
 > rules — is [`agent.md`](./agent.md), published at
-> `${MASTERBUILDER_PRODUCTION_URL}/docs/agent.md`.
+> `https://appbunker.org/masterbuilder/docs/agent.md`.
 
 ---
 

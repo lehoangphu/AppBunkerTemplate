@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}MasterBuilder{% endblock %}
+{% block title %}MasterBuilder — Prototype{% endblock %}
 
 {% block head %}
 {# The loading screen's CSS is inlined, not linked, and that is the whole point of it: it is the
@@ -573,7 +573,7 @@
 
 {% block scripts %}
 {# The platform's voice-to-text engine — this app's own "Talk to edit" recogniser, moved to
-   `static/js/dictation.js` so other app dictation boxes can run on the same one. It must execute before
+   `static/js/dictation.js` so Fate Reader's Hỏi đáp box runs on the same one. It must execute before
    the page script, which creates its dictation on it. #}
 <script src="{{ url_for('static', filename='js/dictation.js') }}"></script>
 <script src="{{ url_for('masterbuilder.static', filename='js/masterbuilder.js') }}"></script>

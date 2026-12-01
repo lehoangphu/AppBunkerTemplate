@@ -18,7 +18,7 @@ export class Rehearsal {
  checkpoint(){this.meta.elapsedMs=this.elapsed();return this.backup(this.store.save(structuredClone(this.meta)));}
  mark(from,index,caption){
   if(this.finished)return;
-  this.meta.markers.push({ms:this.elapsed(),from,index,anchor:this.paused?"":cueFromCaption(caption)});this.checkpoint();
+  this.meta.markers.push({ms:this.elapsed(),from,index,textEnd:(this.meta.transcript||"").length,anchor:this.paused?"":cueFromCaption(caption)});this.checkpoint();
  }
  pause(){
   if(this.finished||this.finishing||this.paused)return;

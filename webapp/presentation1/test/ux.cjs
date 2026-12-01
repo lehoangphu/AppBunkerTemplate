@@ -57,16 +57,16 @@ async function main(){
     await emit({type:'error'});await page.waitForFunction(()=>window.p1Tracks===0&&document.querySelector('#p1-start').textContent==='Start presenting');
     await until(async()=>(await (await page.request.get(url+'/__test/state')).json()).active===0,'provider was not closed');
     await page.locator('#p1-next').click();pageRev++;
-    await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();await page.locator('#p1-edit-title').fill('My upcoming presentation');await page.locator('#p1-edit-script').fill('This is my carefully prepared presentation script.');
+    await page.locator('#p1-more').click();await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();await page.locator('#p1-edit-title').fill('My upcoming presentation');await page.locator('#p1-edit-script').fill('This is my carefully prepared presentation script.');
     // Keyboard arrows inside the editor must not navigate slides.
     await page.locator('#p1-edit-script').press('ArrowLeft');assert.equal(await page.locator('#p1-title').textContent(),'You stay in control.');
     await page.locator('#p1-edit-form button[type=submit]').click();assert.equal(await page.locator('#p1-title').textContent(),'My upcoming presentation');
     await page.reload();assert.equal(await page.locator('#p1-title').textContent(),'My upcoming presentation');assert.equal(await page.locator('#p1-start').textContent(),'Start presenting');
     assert.equal(await page.evaluate(()=>window.p1Tracks),0,'reload reactivated microphone');
-    await page.locator('#p1-notes').click();assert.match(await page.locator('#p1-note-script').textContent(),/carefully prepared/);await page.locator('#p1-script [data-close]').click();
+    await page.locator('#p1-more').click();await page.locator('#p1-notes').click();assert.match(await page.locator('#p1-note-script').textContent(),/carefully prepared/);await page.locator('#p1-script [data-close]').click();
     const badTargets=await page.locator('.p1 button:visible').evaluateAll(nodes=>nodes.filter(n=>{const r=n.getBoundingClientRect();return r.width<43.9||r.height<43.9;}).map(n=>n.id));assert.deepEqual(badTargets,[],'undersized touch targets');
     await accessible(page);
-    await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();const downloadPromise=page.waitForEvent('download');await page.locator('#p1-export').click();const download=await downloadPromise;const downloaded=fs.readFileSync(await download.path());assert.equal(JSON.parse(downloaded).deck[3].title,'My upcoming presentation');
+    await page.locator('#p1-more').click();await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();const downloadPromise=page.waitForEvent('download');await page.locator('#p1-export').click();const download=await downloadPromise;const downloaded=fs.readFileSync(await download.path());assert.equal(JSON.parse(downloaded).deck[3].title,'My upcoming presentation');
     await page.locator('#p1-import-file').setInputFiles({name:'broken.json',mimeType:'application/json',buffer:Buffer.from('{}')});await page.waitForFunction(()=>document.querySelector('#p1-edit-error').textContent.length>0);
     await page.locator('#p1-import-file').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:downloaded});await page.waitForFunction(()=>document.querySelector('#p1-edit-error').textContent.includes('Deck opened'));await page.locator('#p1-edit-form button[type=submit]').click();
     if(width===390){await page.screenshot({path:path.join(os.tmpdir(),`presentation1-${name}-stage.png`)});await page.locator('#p1-app').evaluate(e=>{e.style.setProperty('--safe-top','47px');e.style.setProperty('--safe-bottom','34px');});assert(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight));}

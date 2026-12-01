@@ -38,6 +38,7 @@ packet = json.loads(pathlib.Path(os.environ["MB_TASK_FILE"]).read_text())
 root = pathlib.Path(os.environ["MB_WORKSPACE"])
 assert root == pathlib.Path.cwd()
 assert "MASTERBUILDER_API_TOKEN" not in os.environ
+assert os.environ["MASTERBUILDER_PRODUCTION_URL"] == packet["expectedOrigin"]
 assert "MASTERBUILDER_API_TOKEN" not in (root / ".env").read_text()
 assert not (root / "webapp" / ".env").exists()
 assert "data:" not in json.dumps(packet)
@@ -46,6 +47,10 @@ assert pathlib.Path(os.environ["MB_PROMPT_FILE"]).read_text() == "Execute exactl
 with pathlib.Path(packet["marker"]).open("a") as out:
     out.write(packet["taskId"] + "\\n")
 mode = packet.get("mode", "success")
+if mode == "model-unavailable":
+    (pathlib.Path(os.environ["MB_TASK_FILE"]).parent / "runtime-status.json").write_text(
+        json.dumps({"status": "model_unavailable"}))
+    raise SystemExit(2)
 if mode == "quota-once" and len(pathlib.Path(packet["marker"]).read_text().splitlines()) == 1:
     (pathlib.Path(os.environ["MB_TASK_FILE"]).parent / "runtime-status.json").write_text(
         json.dumps({"status": "quota_exhausted"}))
@@ -269,6 +274,7 @@ class RuntimeChecks(unittest.TestCase):
     def task(self, name="task-one", mode="success"):
         self.queue.tasks.append({
             "taskId": name, "marker": str(self.marker), "mode": mode,
+            "expectedOrigin": self.cfg["baseUrl"].rsplit("/", 1)[0],
             "payload": {"owner": "owner@example.test"},
             "files": [{"filename": "../unsafe name.pdf", "mimeType": "application/pdf",
                        "dataUrl": "data:application/pdf;base64," + base64.b64encode(b"attachment contents").decode()}],
@@ -364,7 +370,7 @@ class RuntimeChecks(unittest.TestCase):
         self.assertGreaterEqual(self.count("/heartbeat"), 2)
         self.until(lambda: self.count("/complete") == 1)
         self.assertEqual(self.marker.read_text().splitlines(), ["quota-task", "quota-task"])
-        self.assertEqual(self.state().get("quotaRetryCount"), 0)
+        self.until(lambda: self.state().get("quotaRetryCount") == 0)
         self.assertIsNone(self.state().get("quotaRetryAt"))
         self.assertEqual(self.state().get("state"), "waiting")
 
@@ -387,6 +393,14 @@ class RuntimeChecks(unittest.TestCase):
                 self.queue.tasks.clear()
                 self.queue.claims.clear()
                 self.marker.unlink()
+
+    def test_unavailable_model_pauses_as_configuration_failure(self):
+        self.task("unsupported-model", "model-unavailable")
+        self.start()
+        self.until(lambda: self.state().get("state") == "paused")
+        self.assertIn("Configured model is unavailable", self.state()["lastError"])
+        self.assertEqual(self.count("/complete"), 0)
+        self.assertEqual(self.count("/notify"), 0)
 
     def test_hung_child_watchdog_and_explicit_resume(self):
         self.cfg["executionTimeoutSeconds"] = .4
@@ -413,11 +427,15 @@ class RuntimeChecks(unittest.TestCase):
         self.queue.agent_timeout = .4
         self.queue.task_interval = 600
         self.task(mode="hang")
-        self.start()
+        process = self.start()
         self.until(lambda: self.state().get("state") == "paused")
         self.assertEqual(self.state()["executionHeartbeatSeconds"], .2)
         self.assertGreaterEqual(self.count("/heartbeat"), 3)
         self.assertEqual(len(self.marker.read_text().splitlines()), 1)
+        # The paused supervisor still polls and persists state. Stop it before a
+        # second in-process Worker uses that same state directory for the next assertion.
+        process.terminate()
+        process.wait(timeout=3)
         self.queue.agent_timeout = 120
         self.queue.task_interval = .2
         worker = runtime.Worker(runtime.load_config(self.config))
@@ -647,15 +665,6 @@ class RuntimeChecks(unittest.TestCase):
                 self.config.write_text(json.dumps(self.cfg))
                 with self.assertRaises(runtime.WorkerError):
                     runtime.load_config(self.config)
-
-    def test_queue_mismatch_is_rejected_before_registration(self):
-        env = Path(self.cfg["envFile"])
-        env.write_text("MASTERBUILDER_PRODUCTION_URL=https://another.example/masterbuilder\n")
-        with self.assertRaisesRegex(runtime.WorkerError, "queue does not match"):
-            runtime.load_config(self.config)
-        self.assertEqual(self.queue.calls, [])
-        env.write_text("MASTERBUILDER_PRODUCTION_URL=" + self.cfg["baseUrl"] + "/\n")
-        self.assertEqual(runtime.load_config(self.config)["baseUrl"], self.cfg["baseUrl"])
 
     def test_adapter_result_validation_and_service_templates(self):
         for value in ({}, {"status": "completed"}, {"status": "blocked"}, {"status": "failed"}):

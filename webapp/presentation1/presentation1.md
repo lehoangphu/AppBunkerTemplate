@@ -2,8 +2,8 @@
 
 ## Purpose and presentation
 
-Presentation1 is a browser-local HTML presentation stage at `/presentation1/`.
-Launcher ownership follows the shared registry; it does not restrict page access. It presents the supplied “What can $150 build?” Azure talk as
+Presentation1 is a private HTML presentation stage at `/presentation1/`, owned by
+`lehoangphu@gmail.com`. It presents the supplied “What can $150 build?” Azure talk as
 29 consecutively numbered slides. Each progressive reveal has its own slide number, consistent
 across the stage, presenter notes, and deck editor. It can record a rehearsal, replay the recorded
 visual changes with the original audio, and follow learned spoken cues during a live run.
@@ -166,7 +166,7 @@ the `presentation1_` prefix. This is not cloud synchronization or speaker verifi
 ## Transport and limits
 
 Reuse `AZURE_OPENAI_GPT_LIVE_ENDPOINT`, `AZURE_OPENAI_GPT_LIVE_KEY` and optional
-`AZURE_OPENAI_GPT_LIVE_DEPLOYMENT` (default `gpt-live-1`), with no new Python dependencies. These optional settings are indexed in the root `.env.example`; credentials stay server-side.
+`AZURE_OPENAI_GPT_LIVE_DEPLOYMENT` (default `gpt-live-1`), with no new credentials/dependencies.
 Connect to `/openai/v1/live/sessions`, authenticate server-side using api-key, and send session.start
 with PCM24kHz, Marin and client delegation. Connection timeout10s and session.started timeout15s.
 Never use the old realtime model URL. Current mode/slide goes through factual thinking updates;
@@ -195,22 +195,12 @@ app icon validation, WSGI import with dotenv/inline workers disabled, workflow p
 WebKit at375/390/430px, landscape844×390 and desktop. `test/gallery.cjs` covers all 29 authored
 states at those sizes, recording/pause/reload/exact-byte download, visual replay, learned-profile
 server acceptance/authority, manual override, invalidation, quota failure and missing-stop recovery.
-Both launch isolated Flask/socket fixtures; gallery uses port8091 and the authored deck.
-Run these suites with a separately installed Playwright runtime and the app's Python environment.
-This template's deployment workflow installs the shared requirements, imports the WSGI app,
-and deploys the single webapp package. The app does not require a separate service.
-Physical iPhone microphone/speaker behavior and actual configured GPT-Live audio remain
-hardware/provider checks. Missing credentials must leave manual navigation and local recording usable.
-
-## Template integration
-
-Imported from the newer Presentation1 package in the source checkout. The blueprint and WebSocket
-bridge register in `webapp/app.py`; the launcher entry is in `webapp/registry.py` and shared PWA
-routes serve the app-owned icon family. The shared shell exposes a `site_footer` block so this
-full-viewport stage can suppress the outer footer while retaining its own privacy link.
-`GET /presentation1/config` returns HTTP200 with `enabled` (manual presentation is always available),
-`liveConfigured` (optional live audio), `model`, `wakePhrase`, `maxSlides`, and `maxDeckCharacters`.
-There is no external documentation mirror configured in this template.
+Both launch isolated Flask/socket fixtures; gallery uses port8091 and the authored deck. CI runs
+both suites after BookReader using its installed Node Playwright runtime. Browser/provider audio in
+these deterministic suites is fictional. Separately test actual MediaRecorder/worklet/playback with
+synthetic speech through real Azure GPT-Live locally and again after deployment. Physical iPhone
+microphone/speaker behavior remains a hardware check. Update the configured machine-wide docs
+mirror and ship through the synchronous repository shipping helper, verifying the canonical live URL.
 
 
 ## Fluid slide transitions — November 2026
@@ -247,7 +237,7 @@ Reduced motion and No animation bypass movement and crossfades completely. No ti
 landscape 844×390 and desktop 1440×900. It verifies artwork words across all 29 slides, fitted agenda
 colors and positions, SVG and progressive labels, alternate presets, pointer/accessibility isolation,
 document bounds, cleanup under rapid reversal, reduced-motion changes, preference reload and per-part
-override/import behavior. Run it alongside the baseline and gallery suites. Unit tests
+override/import behavior. CI runs it after the existing baseline and gallery suites. Unit tests
 validate metadata and unchanged cue fingerprints. Physical phone performance remains a hardware check.
 
 
@@ -282,7 +272,7 @@ not change.
 counts, focal-copy priority, maximum moved matching, unique sources/destinations and a 160-word
 dense group. The real browser motion suite also verifies the orb-to-agenda path in both directions,
 slower timing/easing, visible reused words, duplicate swaps and same-position return loops in Chromium
-and WebKit. Run it against a live origin using `P1_TRANSITION_BASE_URL=https://your-host.example`
+and WebKit. Run it against a live origin using `P1_TRANSITION_BASE_URL=https://appbunker.org`
 (the test appends the app route).
 
 
@@ -291,3 +281,136 @@ button's text only when its actual label changes. Replacing an unchanged text no
 pointer press can suppress WebKit's click. The gallery keeps the recording page foreground,
 checks actual Paused/Recording state, and holds each pause/resume press for 120ms across the
 fixture's 80ms checkpoint refresh to cover this case. Test failures include visibility/status details.
+
+
+## Fresh slides on refresh — November 29, 2026
+
+The shared shell versions rendered static asset URLs by file content and revalidates HTML and
+assets on refresh. Presentation1 adds a content-versioned import map for its complete ES module
+graph, including transitive imports. The platform worker checks the network first, even for
+opted-in boot assets; Cache Storage is an offline fallback, not an online stale-first response.
+Worker updates do not automatically reload an active presentation or recording.
+
+Presentation1 distinguishes the supplied deck from personal changes. Known historical supplied
+decks are identified by SHA-256 over sanitized, sorted-key JSON (`default-deck-versions.json`).
+On refresh, an unmodified old supplied deck upgrades to the currently deployed deck, preserving
+manual mode, animation choice, and the nearest surviving slide/reveal. Its old complete snapshot
+and learned cues are backed up under the account-scoped `:previous-default` localStorage key;
+learned cues are disabled for the changed deck. Rehearsal audio and takes in IndexedDB remain
+untouched. Custom or unrecognized decks are retained. New saves record deck origin and the
+supplied deck fingerprint so future supplied-deck changes also upgrade without accumulating
+historical snapshots. Explicitly loading/importing a personal deck remains under user control.
+
+Verification: backend freshness-header checks; Chromium and WebKit warm-cache refresh tests;
+Chromium offline asset fallback; supplied-deck upgrade and custom-deck preservation; 375, 390,
+and 430 pixel phone widths; full authored-slide and rehearsal regression checks. Physical iPhone
+Safari behavior is not directly tested on this Windows host.
+
+Slide 9 shows GitHub connecting to WebApp inside App Server. WebApp connects to Database inside Database Server and to Foundry, Azure Speech, and ACS. The infrastructure playbook reuses the diagram and highlights the service for each step.
+
+Connection pulses move toward their arrowheads. Reduced-motion viewers see static arrows.
+
+Slide 10 opens with an empty portrait terminal and dimmed architecture. Its five prompt advances light GitHub, WebApp, Database, Foundry, and Azure Speech plus ACS in order. Connections animate once both endpoints are enabled. The diagram and terminal reset when stepping back to the opening.
+
+The former slide 10 introduction is folded into the terminal scene. Its six states share one slide number and use no word transition. Forward reveals type the prompt before lighting the new resources. Backward navigation and Reduce Motion show the complete selected prompt immediately.
+
+
+## Slide 10 laptop and synchronized hands — November 29, 2026
+
+The playbook presenter is one local SVG illustration with a side-on open laptop facing the presenter,
+a keyboard, desk, and two independent hands. Its feet and chair stay grounded; fingertips rest
+on the keyboard rather than moving through empty space. Each new visible batch of prompt
+characters triggers an alternating hand press and short click marks that lift away from the keyboard, throttled to a readable
+70 ms cadence. There is no free-running arm animation. Both hands and highlights return to rest
+when text finishes, when navigating backward, or when leaving the playbook. Reduced-motion
+mode shows completed text and resting hands without typing gestures.
+
+The station reserves space for the illustration below the terminal. Portrait phone widths keep
+the laptop legible; short landscape windows use a smaller workstation to avoid terminal overlap.
+`test/typing.cjs` exercises Chromium and WebKit at 375/390/430 px, 844×390 landscape, and
+1440×900 desktop: laptop bounds and separation, both hands moving during text reveal, rest after
+completion/back navigation, reduced-motion behavior, and no document overflow.
+
+
+## Rehearsal transcript versions
+
+**Edit transcript** lets you correct the captions for a saved rehearsal. The editor keeps
+text in segments around recorded slide actions. Save stores the corrections on the
+current device and preserves the original capture. Organize with AI reads the edited
+segments. Existing organized cue rows remain editable separately.
+
+The slide navigation keeps three buttons. More opens Script & captions and View transcript.
+Each saved device-local rehearsal exposes its original captions and recorded slide actions.
+New recordings keep caption offsets at slide clicks. Organize with AI sends the rehearsal text
+to the configured Luna deployment on request, with no audio or account identifiers in the input.
+Older takes use recorded cue phrases for slide boundaries when offsets are unavailable.
+
+The organized rows can be edited and reordered with drag handles or move buttons. A single active
+version can drive Auto when its deck matches. Auto listens for the editable cue phrases in row
+order and makes the recorded slide jump after the preceding talking points match. Rehearsal audio
+plays in its original order. The active version schedules its edited slide actions at the recorded
+times of their preceding talking points. Versions and activation are stored per account on the
+current browser. Deleting a rehearsal removes its transcript edits and active selection.
+
+
+## Slide 11: How I use a single WebApp to build my own Collection of Apps
+
+This slide reuses slide 10’s terminal, side-view laptop and synchronized keystrokes, with the
+completed infrastructure diagram alongside. The prompt describes a portfolio of smaller apps,
+one folder per app, table prefixes in a shared database, and documenting Foundry LLMs, Azure
+Speech and ACS in AGENTS.md. The terminal has more room for this longer prompt. Slide 10 and
+its existing prompt reveals stay together, and the following slides are renumbered.
+
+## Slide 12: Cost Control
+
+Cost Control follows slide 11 and starts with slide 10's completed architecture diagram, terminal
+and laptop presenter. The terminal types one cumulative three-line prompt. Finishing the first
+line reveals **$12** above WebApp. Finishing the second reveals **$20** above Database.
+The final line says total monthly cost is less than $50 and both amounts stay visible. Backward
+navigation and Reduce Motion show the finished slide immediately. These are presentation estimates.
+
+## Live App Bunker demo
+
+The “One App Bunker. Many little apps.” slide uses a live same-origin frame inside
+an iPhone 18 Pro Max-style bezel. Four buttons switch between the launcher, Music
+Note Learning, Reading Grade 2, and Math Skill. The frame renders at a phone-width
+viewport and scales to the available slide area. Slide transitions skip cloning the live frame.
+
+## Part 3 — The possibilities are endless
+
+Slide 17 opens with four supplied iPhone screenshots side by side in upload order. Four
+advances focus TestFlight, the AppBunker switcher, AppBunker settings, and Phu Keyboard.
+The selected screenshot grows within the stage while the others shrink without changing
+order. Back reverses the sequence. All five states share slide number 17. The opening gallery
+uses the deck's flying-word transition from slide 16. The four focus advances animate only the images.
+
+Slides 15–17 introduce Codex Remote on a phone, the earlier Master Builder workflow, and native mobile apps. Slides 18–19 cover mobile design and lead into the preserved slide 20, “Say it. Shape it. Ship it.” The overview cards summarize the workflow until presenter screenshots are available. The default deck now ends at slide 20.
+
+Slide 13 previews App Bunker, Music Note Learning, Reading Grade 2, and Math Skill.
+Slide 14 uses the same phone layout and opens Story Maker, with buttons for Book Reader,
+Stock Simulator, and Second Brain. Switching slides loads that slide’s first app.
+
+Slide 15 presents the speaker’s phone-first workflow: speak the idea and start immediately, let the agent build in the background, then test a small preview on the phone when it is ready. The presenter notes demonstrate the loop with a one-screen voice inbox.
+
+The slide counter expands leftward in place into a continuous numbered strip. Hover or drag to magnify a number, then click or release to jump to that slide. The first and last slides stay at the ends, and tightly spaced end numbers let the pointer move through them faster. Keyboard navigation is available. Each jump lands on the first reveal of the selected slide.
+
+On wide screens, the slide 10 terminal sits to the right of the typing character, with a wider prompt area. Compact screens retain the stacked layout.
+
+The playbook diagram scales to fit both the width and height of its slot, including the Cost Control price badges at different browser zoom levels.
+
+Slides 13 and 14 give the live phone preview more room on desktop while preserving its portrait proportions and the compact layout on smaller screens.
+
+The closing slide links to the AppBunkerTemplate repository, the hosted presentation, and MasterBuilder. Each resource opens in its own tab.
+
+
+## AppBunkerTemplate integration
+
+Synced from the newer source checkout while preserving this template's deployment isolation.
+The shared shell retains optional footer suppression. App-owned icons are preserved and the
+launcher remains registry-driven. Asset URLs use content revisions from `webapp/freshness.py`.
+Live credentials and databases stay optional; root `.env` values are never copied from source.
+No external documentation mirror is configured unless `MASTERBUILDER_DOCS_DIR` is supplied.
+MasterBuilder administrators, queue URL, worker state and direct deployment target remain
+configurable for this instance. Direct shipping uses the instance's `AZURE_SUBSCRIPTION_ID`,
+`AZURE_RESOURCE_GROUP`, `AZURE_WEBAPP_NAME` and `MASTERBUILDER_PRODUCTION_URL`, and never
+installs the source project's StockSim job. See `docs/engineering/deployment.md`.

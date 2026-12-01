@@ -85,7 +85,7 @@ async function main(){
    for(const [width,height] of [[375,667],[430,932],[844,390],[1440,900]].filter(([w])=>!process.env.P1_TRANSITION_WIDTH||w===Number(process.env.P1_TRANSITION_WIDTH))){
     const page=await browser.newPage({viewport:{width,height},serviceWorkers:'block',reducedMotion:'no-preference'}),errors=[];lastPage=page;page.on('pageerror',e=>errors.push(e.message));await page.goto(base+'/presentation1/');await page.bringToFront();await page.evaluate(()=>document.fonts.ready);await page.waitForTimeout(150);
     const settled=()=>page.waitForFunction(()=>!document.querySelector('.p1-transition-layer'));
-    const choose=async style=>{await page.locator('#p1-notes').click();if(!await page.locator('#p1-animation').evaluate(e=>e.closest('details').open))await page.getByText('Slide animations',{exact:true}).click();await page.locator('#p1-animation').selectOption(style);await page.locator('#p1-script [data-close]').click();};
+    const choose=async style=>{await page.locator('#p1-more').click();await page.locator('#p1-notes').click();if(!await page.locator('#p1-animation').evaluate(e=>e.closest('details').open))await page.getByText('Slide animations',{exact:true}).click();await page.locator('#p1-animation').selectOption(style);await page.locator('#p1-script [data-close]').click();};
     assert.equal(await page.locator('.p1-transition-layer').count(),0);
     await checkArtwork(page);await settled();
     assert.equal(await page.locator('.p1-motion-ink-hidden').count(),0,'artwork text remained masked after settling');
@@ -122,12 +122,12 @@ async function main(){
     assert.equal(await page.locator('.p1-motion-ink-hidden').count(),0,'reduced motion did not restore artwork text');
     await page.keyboard.press('ArrowRight');assert.equal(await page.locator('.p1-transition-layer').count(),0);
     await page.emulateMedia({reducedMotion:'no-preference'});await choose('none');await page.keyboard.press('ArrowRight');assert.equal(await page.locator('.p1-transition-layer,.p1-motion-ink-hidden').count(),0);
-    await page.reload();await page.locator('#p1-notes').click();await page.getByText('Slide animations',{exact:true}).click();assert.equal(await page.locator('#p1-animation').inputValue(),'none');await page.locator('#p1-script [data-close]').click();
+    await page.reload();await page.locator('#p1-more').click();await page.locator('#p1-notes').click();await page.getByText('Slide animations',{exact:true}).click();assert.equal(await page.locator('#p1-animation').inputValue(),'none');await page.locator('#p1-script [data-close]').click();
     if(width===375){
      const deck=await page.locator('#p1-bootstrap').evaluate(e=>JSON.parse(e.textContent).deck);deck[0].transition='fade';deck[1].transition='cascade';
-     await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();await page.locator('#p1-import-file').setInputFiles({name:'animated.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({deck}))});await page.waitForFunction(()=>document.querySelector('#p1-edit-error').textContent.includes('Deck opened'));await page.locator('#p1-edit-form button[type=submit]').click();await settled();
+     await page.locator('#p1-more').click();await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();await page.locator('#p1-import-file').setInputFiles({name:'animated.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({deck}))});await page.waitForFunction(()=>document.querySelector('#p1-edit-error').textContent.includes('Deck opened'));await page.locator('#p1-edit-form button[type=submit]').click();await settled();
      await page.keyboard.press('ArrowRight');await page.locator('.p1-transition-layer[data-style=cascade]').waitFor();await settled();await page.keyboard.press('ArrowLeft');await page.locator('.p1-transition-layer[data-style=fade]').waitFor();await settled();
-     await page.reload();await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();assert.equal(await page.locator('#p1-edit-transition').inputValue(),'fade');await page.locator('#p1-editor [data-close]').click();
+     await page.reload();await page.locator('#p1-more').click();await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();assert.equal(await page.locator('#p1-edit-transition').inputValue(),'fade');await page.locator('#p1-editor [data-close]').click();
      await page.emulateMedia({reducedMotion:'reduce'});await choose('scatter');
      const stock=deck.findIndex(s=>s.visual==='personal'&&s.part===0);for(let i=0;i<stock;i++)await page.keyboard.press('ArrowRight');
      await page.emulateMedia({reducedMotion:'no-preference'});await page.waitForTimeout(100);await page.keyboard.press('ArrowRight');await page.locator('.p1-motion-visual svg').waitFor({state:'attached'});
@@ -136,7 +136,7 @@ async function main(){
     if(width===375||width===1440){
      await choose('scatter');
      const deck=[0,1].map(i=>({title:'Orbit orbit',body:'Moon comet',script:'A clear rehearsal script remains unchanged.',cue:'A clear rehearsal script',group:'matching-'+i}));
-     await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();await page.locator('#p1-import-file').setInputFiles({name:'matching.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({deck}))});await page.waitForFunction(()=>document.querySelector('#p1-edit-error').textContent.includes('Deck opened'));await page.locator('#p1-edit-form button[type=submit]').click();await settled();
+     await page.locator('#p1-more').click();await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();await page.locator('#p1-import-file').setInputFiles({name:'matching.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({deck}))});await page.waitForFunction(()=>document.querySelector('#p1-edit-error').textContent.includes('Deck opened'));await page.locator('#p1-edit-form button[type=submit]').click();await settled();
      await page.keyboard.press('ArrowRight');await page.waitForFunction(()=>document.querySelectorAll('.p1-motion-word[data-motion=reuse][data-word=orbit]').length===2);
      const matches=await page.locator('.p1-motion-word[data-motion=reuse][data-word=orbit]').evaluateAll(nodes=>nodes.map(n=>({from:Number(n.dataset.fromX),to:Number(n.dataset.toX),frames:n.getAnimations()[0].effect.getKeyframes(),timing:n.getAnimations()[0].effect.getTiming()})));
      assert(matches.every(m=>Math.abs(m.from-m.to)>2),'duplicate words did not swap positions');assert.equal(new Set(matches.map(m=>m.to)).size,2,'one destination was reused twice');assert(matches.every(m=>m.frames.every(f=>f.opacity==='1')&&m.timing.duration>=1500),'reused words blinked or moved too fast');

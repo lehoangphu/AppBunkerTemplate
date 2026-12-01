@@ -1934,7 +1934,7 @@
   // instruction (summarising fresh, or building on top of whatever is already in the box).
   //
   // **The recogniser itself now lives in `static/js/dictation.js`.** It is this app's own engine,
-  // lifted out unchanged so other app chat boxes can run on it instead of growing a
+  // lifted out unchanged so Fate Reader's "Hỏi đáp với AI" box could run on it instead of growing a
   // second copy — the same reasoning that put the key handling in `speech_pool.py`: four apps each
   // doing their own was how one dead resource silently took the voice out of all of them, and each
   // reported it as a local failure. Every property that was learned the expensive way is still in

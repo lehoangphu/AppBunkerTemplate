@@ -9,14 +9,160 @@ function modelCard(){
  for(const label of box.querySelectorAll("strong, small"))label.dataset.motionFocal="";
  return box;
 }
-function architecture(){
- const labels=["GitHub","Web App","App plan","Database","Foundry","Speech","ACS","Environment"];
- const positions=[[60,55],[240,55],[420,55],[60,180],[240,180],[420,180],[420,290],[240,290]];
- let body='<path class="v-wires" d="M120 85H480M120 85V210H480V85M300 85V320H480M120 210V320H300"/>';
- positions.forEach(([x,y],i)=>{body+=`<g data-at="${i}" class="v-arch-node"><rect x="${x}" y="${y}" width="120" height="64" rx="15"/><text x="${x+60}" y="${y+38}" text-anchor="middle">${labels[i]}</text></g>`;});
- return svg(body,"Azure architecture: GitHub, Web App, plan, database, Foundry, Speech, ACS and environment settings");
+function architecture(showCosts=false){
+ const nodes=[
+  ["GitHub",16,89],["WebApp",240,89],["Database",464,89],
+  ["Foundry",16,246],["Azure Speech",240,246],["ACS",464,246]
+ ];
+ const server=(x,label,step)=>`<g data-arch-step="${step}">
+  <rect x="${x}" y="41" width="144" height="134" rx="18" fill="#102b35" stroke="#77a8a0" stroke-dasharray="5 4"/>
+  <text x="${x+72}" y="71" text-anchor="middle" fill="#bdd4d5" font-size="14">${label}</text>
+ </g>`;
+ let body=server(228,"App Server",2)+server(452,"Database Server",3);
+ body+='<defs><marker id="v-arch-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#a5f0d2"/></marker></defs>';
+ const links=[["M136 121H238",2],["M360 121H462",3],["M300 153V205H76V244",4],
+  ["M300 153V244",5],["M300 153V205H524V244",5]];
+ for(const [path,step] of links){
+  body+=`<g class="v-arch-link" data-arch-step="${step}">`;
+  body+=`<path d="${path}" fill="none" stroke="#a5f0d2" stroke-opacity=".45" stroke-width="2" marker-end="url(#v-arch-arrow)"/>
+   <path class="v-arch-flow" d="${path}" pathLength="120" aria-hidden="true"/></g>`;
+ }
+ nodes.forEach(([label,x,y],index)=>{body+=`<g class="v-arch-node" data-arch-step="${Math.min(index+1,5)}"><rect x="${x}" y="${y}" width="120" height="64" rx="15"/><text x="${x+60}" y="${y+38}" text-anchor="middle">${label}</text></g>`;});
+ if(showCosts){
+  for(const [index,x,service] of [[0,300,"Web apps"],[1,524,"Database"]]){
+   body+=`<g class="v-arch-cost" data-cost-line="${index}" data-service="${service}" role="img" hidden>
+    <rect x="${x-63}" y="4" width="126" height="32" rx="12"/>
+    <text x="${x}" y="27" text-anchor="middle"></text>
+   </g>`;
+  }
+ }
+ return svg(body,"GitHub connects to WebApp inside App Server. WebApp connects to Database inside Database Server, Foundry, Azure Speech, and ACS.");
 }
-function build(kind,part,body){
+function playbook(showCosts){
+ const scene=node("div","v-playbook");
+ const station=node("div","v-playbook-station");
+ const terminal=node("div","v-playbook-terminal");
+ terminal.append(node("div","v-playbook-chrome","●  ●  ●"),node("div","v-playbook-prompt"));
+ const person=node("div","v-playbook-person");
+ person.innerHTML=`<svg viewBox="0 0 190 126" role="img" aria-label="Presenter typing on a laptop">
+  <path d="M15 120h164M34 54v51h43" fill="none" stroke="#587782" stroke-width="6" stroke-linecap="round"/>
+  <path d="M51 89h26l13 27M57 89l9 27" fill="none" stroke="#91b6e5" stroke-width="12" stroke-linecap="round"/>
+  <path d="M49 90l9-39 22 5 1 34Z" fill="#9ce8ca"/>
+  <path d="M66 43c-10-4-12-15-7-23 7-10 23-9 28 1l1 8 5 7-6 2-1 6c-1 3-6 4-13 2l-3 8-10-3Z" fill="#e7aa7c"/>
+  <path d="M60 39c-9-6-7-20 1-25 9-7 24-4 28 7l-11 1-7 8-4-2-1 9Z" fill="#212b45"/>
+  <circle cx="83" cy="29" r="1.3" fill="#212b45"/>
+  <path d="M83 87h95M97 87v33M170 87v33" fill="none" stroke="#8bb0ba" stroke-width="5" stroke-linecap="round"/>
+  <g class="v-playbook-laptop">
+   <path d="M105 80h51l19-39 4 1-19 43h-55q-3 0-3-3Z" fill="#91b4c6"/>
+   <path d="m158 80 18-37M106 84h50" fill="none" stroke="#cee4ec" stroke-width="1.5" stroke-linecap="round"/>
+   <path d="M111 79h5m3 0h5m3 0h5m3 0h5m3 0h5" stroke="#557889" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <g class="v-playbook-hand v-playbook-hand-right">
+   <path d="M76 57l16 14 33 2q5 0 9 4" fill="none" stroke="#cf926c" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g class="v-playbook-hand v-playbook-hand-left">
+   <path d="M65 60l16 18 34-4q5 0 9 3" fill="none" stroke="#e7aa7c" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g fill="none" stroke="#ffe39b" stroke-width="1.6" stroke-linecap="round">
+   <path class="v-playbook-key v-playbook-key-left" d="m121 67-2-4m7 3 1-5m3 7 4-3"/>
+   <path class="v-playbook-key v-playbook-key-right" d="m134 66-1-4m6 4 2-5m2 8 4-2"/>
+  </g>
+ </svg>`;
+ station.append(terminal,person);scene.append(station,architecture(showCosts));return scene;
+}
+function appDemo(group){
+ const scene=node("div","v-app-demo");
+ const controls=node("div","v-app-demo-controls");
+ controls.setAttribute("role","group");
+ controls.setAttribute("aria-label","Choose an app to demo");
+ const phone=node("div","v-app-demo-phone");
+ const screen=node("div","v-app-demo-screen");
+ const frame=node("iframe","v-app-demo-frame");
+ const apps=group==="more-app-demos"?[
+  ["Story Maker","/story_maker"],
+  ["Book Reader","/bookreader"],
+  ["Stock Simulator","/stocksim"],
+  ["Second Brain","/secondbrain"]
+ ]:[
+  ["App Bunker","/"],
+  ["Music Note Learning","/music_note_learning"],
+  ["Reading Grade 2","/reading_grade_2"],
+  ["Math Skill","/math_skill"]
+ ];
+ const buttons=apps.map(([label,path])=>{
+  const button=node("button","",label);
+  button.type="button";
+  button.setAttribute("aria-pressed","false");
+  button.onclick=()=>{
+   if(frame.getAttribute("src")===path)return;
+   for(const option of controls.children)option.setAttribute("aria-pressed",String(option===button));
+   frame.title=label+" live demo";
+   frame.src=path;
+  };
+  return button;
+ });
+ controls.append(...buttons);
+ screen.append(frame);
+ phone.append(screen);
+ scene.append(controls,phone);
+ buttons[0].click();
+ return scene;
+}
+function videoComparison(){
+ const comparison=node("div","v-video-comparison");
+ for(const [name,file] of [["Codex Mobile","codex-mobile"],["Master Builder","master-builder"]]){
+  const panel=node("div","v-video-panel"),title=node("strong","",name);
+  const video=node("video","");
+  video.src=new URL("../images/"+file+"-demo.mp4",import.meta.url).href;
+  video.preload="metadata";
+  video.playsInline=true;
+  video.setAttribute("aria-label",name+" demo");
+  const timeline=node("input","v-video-timeline");
+  timeline.type="range";
+  timeline.min="0";
+  timeline.max="0";
+  timeline.step="0.01";
+  timeline.disabled=true;
+  timeline.setAttribute("aria-label",name+" video timeline");
+  const timeText=seconds=>Math.floor(seconds/60)+":"+String(Math.floor(seconds%60)).padStart(2,"0");
+  const sync=()=>{
+   if(!Number.isFinite(video.duration)||video.duration<=0)return;
+   timeline.disabled=false;
+   timeline.max=String(video.duration);
+   timeline.value=String(video.currentTime);
+   timeline.setAttribute("aria-valuetext",timeText(video.currentTime)+" of "+timeText(video.duration));
+  };
+  video.addEventListener("loadedmetadata",sync);
+  video.addEventListener("timeupdate",sync);
+  timeline.addEventListener("input",()=>{
+   video.pause();
+   video.currentTime=timeline.valueAsNumber;
+   sync();
+  });
+  const controls=node("div","v-video-controls");
+  const playback=node("button","v-video-playback");
+  playback.type="button";
+  const syncPlayback=()=>{
+   const playing=!video.paused&&!video.ended;
+   playback.textContent=playing?"❚❚":"▶";
+   playback.setAttribute("aria-label",(playing?"Pause ":"Play ")+name);
+  };
+  for(const event of ["play","pause","ended"])video.addEventListener(event,syncPlayback);
+  playback.addEventListener("click",async()=>{
+   if(!video.paused&&!video.ended){video.pause();return;}
+   try{await video.play();}catch(error){syncPlayback();}
+  });
+  syncPlayback();
+  controls.append(playback,timeline);
+  panel.append(title,video,controls);
+  comparison.append(panel);
+ }
+ return comparison;
+}
+function build(kind,part,body,group){
+ if(kind==="video-comparison")return videoComparison();
+ if(kind==="playbook")return playbook(group==="cost-control");
+ if(kind==="folders")return appDemo(group);
  const wrap=node("div","v-scene");
  if(kind==="credit"){
   const amount=node("strong","v-amount","$150");amount.dataset.motionFocal="";
@@ -69,8 +215,20 @@ function build(kind,part,body){
   const services=node("div","v-provider");services.dataset.at="1";["AI Search","Azure OpenAI","Web App"].forEach(t=>services.append(node("span","",t)));terminal.append(services);wrap.append(terminal);
  }else if(kind==="architecture"){
   wrap.append(architecture());const tag=node("span","v-tag","ONE SHARED FOUNDATION");wrap.append(tag);
- }else if(kind==="folders"){
-  const folders=node("div","v-folders");folders.append(node("div","v-folder-root","webapp /"));["math_skill /","reading /","music /","bookreader /","masterbuilder /"].forEach((text,i)=>{const n=node("div","v-folder",text);n.style.setProperty("--i",i);folders.append(n);});wrap.append(folders);
+ }else if(kind==="native-gallery"){
+  const gallery=node("div","v-native-gallery");
+  const descriptions=["TestFlight app list","AppBunker app switcher","AppBunker device settings","Phu Keyboard voice controls"];
+  descriptions.forEach((description,index)=>{
+   const preview=node("div","v-native-preview"),photo=node("img","");
+   photo.alt=description;
+   photo.src=new URL("../images/native-demo-"+(index+1)+".jpg",import.meta.url).href;
+   preview.append(photo);gallery.append(preview);
+  });
+  return gallery;
+ }else if(kind==="roadmap"){
+  const row=node("div","v-family v-roadmap");
+  for(const line of lines(body)){const [title,detail=""]=line.split("|");row.append(card(title,detail));}
+  wrap.append(row);
  }else if(kind==="family"&&part===0){
   const grid=node("div","v-family");grid.append(card("Math","Small practice. Growing confidence.","2 + 3"),card("Reading","A story becomes a conversation.","Aa"),card("Music","A little rhythm every day.","♫"));wrap.append(grid);
  }else if(kind==="family"){
@@ -93,7 +251,17 @@ function wave(){const n=node("div","v-wave");for(let i=0;i<28;i++){const b=node(
 let key="",fitFrame,observer;
 function fitArtwork(){
  const container=$("p1-visual"),scene=container.firstElementChild;
- if(!scene||container.hidden||["activation","foundry","harness-intro"].includes($("p1-slide").dataset.visual))return;
+ if(scene?.classList.contains("v-app-demo")){
+  const screen=scene.querySelector(".v-app-demo-screen");
+  const scale=screen.clientWidth/430;
+  if(scale>0){
+   const frame=screen.firstElementChild;
+   frame.style.height=Math.round(screen.clientHeight/scale)+"px";
+   frame.style.transform="scale("+scale+")";
+  }
+  return;
+ }
+ if(!scene||container.hidden||$("p1-slide").dataset.group==="remote-build"||["activation","foundry","harness-intro","video-comparison"].includes($("p1-slide").dataset.visual))return;
  scene.style.transform="none";
  const width=Math.max(scene.scrollWidth,scene.offsetWidth),height=Math.max(scene.scrollHeight,scene.offsetHeight);
  const scale=Math.min(1,(container.clientWidth-4)/Math.max(1,width),(container.clientHeight-4)/Math.max(1,height));
@@ -103,19 +271,100 @@ function scheduleFit(){
  if(fitFrame!==undefined)return;
  fitFrame=requestAnimationFrame(()=>{fitFrame=undefined;fitArtwork();});
 }
+let playbookFrame, playbookPrompt, playbookStep, playbookText;
+function restPlaybookHands(station){
+ if(!station)return;
+ station.classList.remove("v-typing");
+ station.querySelectorAll(".v-playbook-hand,.v-playbook-key").forEach(part=>part.getAnimations().forEach(animation=>animation.cancel()));
+}
+function cancelPlaybookTyping(){
+ restPlaybookHands(playbookPrompt?.closest(".v-playbook-station"));
+ if(playbookFrame!==undefined)cancelAnimationFrame(playbookFrame);
+ playbookFrame=undefined;playbookPrompt=undefined;
+}
+function paintPlaybook(container,slide,direction){
+ const appStore=slide.group==="app-store";
+ const costControl=slide.group==="cost-control";
+ const fullyBuilt=appStore||costControl;
+ const step=fullyBuilt?Infinity:slide.part||0,text=slide.body||"";
+ const prompt=container.querySelector(".v-playbook-prompt");
+ if(prompt===playbookPrompt&&step===playbookStep&&text===playbookText)return;
+ const forward=prompt!==playbookPrompt||step>playbookStep;
+ cancelPlaybookTyping();
+ playbookPrompt=prompt;playbookStep=step;playbookText=text;
+ const station=prompt.closest(".v-playbook-station");
+ const command=node("span","v-playbook-command");
+ prompt.replaceChildren(command);
+ prompt.scrollTop=0;
+ let typedThrough=0;
+ const promptLines=text.split("\n");
+ const costs=Array.from(container.querySelectorAll("[data-cost-line]"),badge=>{
+  const line=promptLines[Number(badge.dataset.costLine)]||"";
+  const threshold=typedThrough+Array.from(line).length;
+  typedThrough=threshold+1;
+  const label=line.match(/\$[\d,]+(?:\.\d{1,2})?/)?.[0]||"";
+  badge.querySelector("text").textContent=label;
+  badge.setAttribute("aria-label",`${badge.dataset.service}: ${label}`);
+  return {badge,threshold,label};
+ });
+ const revealCosts=length=>costs.forEach(({badge,threshold,label})=>badge.toggleAttribute("hidden",!label||length<threshold));
+ const enable=through=>container.querySelectorAll("[data-arch-step]").forEach(element=>{
+  const enabled=Number(element.dataset.archStep)<=through;
+  element.classList.toggle("v-arch-off",!enabled);
+  if(element.classList.contains("v-arch-node"))element.classList.toggle("v-focused",enabled);
+ });
+ const finish=()=>{
+  command.textContent=text;restPlaybookHands(station);
+  playbookFrame=undefined;enable(step);revealCosts(Infinity);
+ };
+ if(!text||direction<0||!forward||matchMedia("(prefers-reduced-motion: reduce)").matches){finish();return;}
+ enable(fullyBuilt?Infinity:step-1);revealCosts(0);
+ station.classList.add("v-typing");
+ const characters=Array.from(text),duration=Math.min(4000,Math.max(1000,characters.length*32));
+ let start, shown=0,stroke=0,lastStroke=-Infinity;
+ function tap(now){
+  if(now-lastStroke<70)return;
+  lastStroke=now;
+  const side=stroke++%2?"right":"left";
+  const hand=station.querySelector(".v-playbook-hand-"+side),key=station.querySelector(".v-playbook-key-"+side);
+  hand.getAnimations().forEach(animation=>animation.cancel());
+  hand.animate([{transform:"translateY(0)"},{transform:"translateY(1.6px)",offset:.4},{transform:"translateY(0)"}],{duration:120,easing:"ease-in-out"});
+  key.animate([{opacity:0,transform:"translateY(2px)"},{opacity:1,offset:.35},{opacity:0,transform:"translateY(-4px)"}],{duration:160,easing:"ease-out"});
+ }
+
+ function tick(now){
+  start??=now;
+  const length=Math.min(characters.length,Math.floor((now-start)*characters.length/duration));
+  if(length===characters.length){finish();return;}
+  if(length!==shown){shown=length;command.textContent=characters.slice(0,length).join("");revealCosts(length);prompt.scrollTop=prompt.scrollHeight;tap(now);}
+  playbookFrame=requestAnimationFrame(tick);
+ }
+ playbookFrame=requestAnimationFrame(tick);
+}
 export function paintVisual(slide,direction=1){
  const stage=$("p1-slide"),container=$("p1-visual"),kind=slide.visual||"";
- const renderer=kind==="playbook"?"architecture":kind;
- const id=renderer+(["agenda","activation","harness-intro"].includes(kind)?`:${slide.body}`:["family","personal"].includes(kind)?`-${slide.part||0}`:"");
- stage.dataset.visual=kind;stage.dataset.part=String(slide.part||0);
+ const renderer=kind;
+ const id=renderer+(["playbook","folders"].includes(kind)?":"+slide.group:"")+(["agenda","activation","harness-intro","roadmap"].includes(kind)?`:${slide.body}`:["family","personal"].includes(kind)?`-${slide.part||0}`:"");
+ stage.dataset.visual=kind;stage.dataset.group=slide.group||"";stage.dataset.part=String(slide.part||0);
  if(slide.topic)stage.dataset.topic=String(slide.topic);else delete stage.dataset.topic;
  $("p1-state-label").textContent=slide.label||"";
  $("p1-deck-label").textContent=slide.section||"YOUR PRESENTATION";
- if(id!==key){key=id;container.replaceChildren();if(kind)container.append(build(renderer,slide.part||0,slide.body));}
+ if(id!==key){key=id;container.querySelectorAll(".v-video-panel video").forEach(video=>video.pause());container.replaceChildren();if(kind)container.append(build(renderer,slide.part||0,slide.body,slide.group));}
  container.hidden=!kind;
+ if(kind==="native-gallery"){
+  const gallery=container.firstElementChild;
+  [...gallery.children].forEach((preview,index)=>{
+   const active=index+1===slide.part;
+   preview.classList.toggle("v-native-focused",active);
+   if(active)preview.setAttribute("aria-current","true");else preview.removeAttribute("aria-current");
+  });
+ }
  for(const element of container.querySelectorAll("[data-at]"))element.classList.toggle("v-shown",element.classList.contains("v-arch-node")||Number(element.dataset.at)<=(slide.part||0));
- const active=kind==="playbook"?[0,1,3,4,5,6,7][slide.part||0]:-1;
- container.querySelectorAll(".v-arch-node").forEach((n,i)=>{n.classList.toggle("v-focused",kind!=="playbook"||i===active||i===2&&active===1);});
+ if(kind==="playbook")paintPlaybook(container,slide,direction);
+ else{
+  cancelPlaybookTyping();
+  container.querySelectorAll(".v-arch-node").forEach(element=>element.classList.add("v-focused"));
+ }
  scheduleFit();if(!observer&&window.ResizeObserver){observer=new ResizeObserver(scheduleFit);observer.observe(container);}
 }
 export function startAtmosphere(){

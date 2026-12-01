@@ -44,20 +44,20 @@ async function checkActivationUpgrade(page,slides){
   await page.reload();
  };
  await load(previous);
- assert.equal(await page.locator('#p1-slide-count').textContent(),'4 / 29');
+ assert.equal(await page.locator('#p1-slide-count').textContent(),'4 / 23');
  assert.equal(await page.locator('#p1-title').textContent(),previous[2].title);
  assert.equal(await page.locator('#p1-animation').inputValue(),'none');
  await page.locator('#p1-prev').click();
  assert.equal(await page.locator('#p1-title').textContent(),activationTitle);
  await load(previous,4);
- assert.equal(await page.locator('#p1-slide-count').textContent(),'6 / 29');
+ assert.equal(await page.locator('#p1-slide-count').textContent(),'6 / 23');
  assert.equal(await page.locator('#p1-title').textContent(),'An endpoint becomes an agent.');
  assert.equal(await page.locator('#p1-slide').getAttribute('data-visual'),'harness-intro');
  await load(previous,6);
- assert.equal(await page.locator('#p1-slide-count').textContent(),'7 / 29');
+ assert.equal(await page.locator('#p1-slide-count').textContent(),'7 / 23');
  assert.equal(await page.locator('#p1-title').textContent(),'Connect the agent to Azure.');
  await load(previous,9);
- assert.equal(await page.locator('#p1-slide-count').textContent(),'8 / 29');
+ assert.equal(await page.locator('#p1-slide-count').textContent(),'8 / 23');
  assert.equal(await page.locator('#p1-title').textContent(),'Now make it useful.');
  previous[2].title='My edited setup';
  await load(previous);
@@ -139,10 +139,11 @@ async function main(){
    const browser=await engine.launch();browsers.push(browser);
    for(const [width,height] of [[375,667],[390,844],[430,932],[844,390],[1440,900]]){
     const page=await browser.newPage({viewport:{width,height},serviceWorkers:'block',reducedMotion:'reduce'});const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(base+'/presentation1/');
-    const slides=await page.locator('#p1-bootstrap').evaluate(e=>JSON.parse(e.textContent).deck);assert.equal(slides.length,29);
+    const slides=await page.locator('#p1-bootstrap').evaluate(e=>JSON.parse(e.textContent).deck);assert.equal(slides.length,28);
+    const startsSlide=(slide,i)=>!['playbook','native-gallery'].includes(slide.visual)||slides[i-1]?.visual!==slide.visual||slides[i-1]?.group!==slide.group;
     const overflow=[];let topicColors;
     for(let i=0;i<slides.length;i++){
-     assert.equal(await page.locator('#p1-slide-count').textContent(),`${i+1} / ${slides.length}`);
+     assert.equal(await page.locator('#p1-slide-count').textContent(),`${slides.slice(0,i+1).filter(startsSlide).length} / ${slides.filter(startsSlide).length}`);
      assert.equal(await page.locator('#p1-title').textContent(),slides[i].title);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight),'document overflow');
      await accessible(page);
      const bounds=await page.locator('#p1-slide-content').evaluate(e=>({height:e.clientHeight,scroll:e.scrollHeight}));if(bounds.scroll>bounds.height+3)overflow.push(i);
@@ -163,7 +164,7 @@ async function main(){
       topicColors=await page.locator('.v-agenda-number').evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).color));
       assert.equal(new Set(topicColors).size,3,'each agenda card needs a distinct accent');
       if(width===390){
-       await page.locator('#p1-notes').click();
+       await page.locator('#p1-more').click();await page.locator('#p1-notes').click();
        assert.match(await page.locator('#p1-note-title').textContent(),/^Slide 2: Today's agenda/);
        await page.locator('#p1-edit').click();
        assert.equal(await page.locator('#p1-edit-slide option:checked').textContent(),'2. Three topics');
@@ -222,7 +223,7 @@ async function main(){
    await emit({type:'session.input_transcript.delta',delta:"Today's agenda has three topics"});await page.waitForTimeout(100);assert.equal(await page.locator('#p1-slide').getAttribute('data-part'),'0','prepared script overrode a learned transition');
    await emit({type:'session.input_transcript.delta',delta:' I turn this little credit into useful everyday applications'});await page.waitForFunction(()=>document.querySelector('#p1-slide').dataset.part==='1');
    await page.locator('#p1-manual').click();await emit({type:'session.input_transcript.delta',delta:' Start by activating the monthly Azure benefit for development and testing'});await page.waitForTimeout(100);assert.equal(await page.locator('#p1-slide').getAttribute('data-part'),'1');
-   await page.locator('#p1-start').click();await page.waitForFunction(()=>p1Tracks===0);await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();await page.locator('#p1-edit-script').fill('A deliberately changed script invalidates previous rehearsal anchors.');await page.locator('#p1-edit-form button[type=submit]').click();
+   await page.locator('#p1-start').click();await page.waitForFunction(()=>p1Tracks===0);await page.locator('#p1-more').click();await page.locator('#p1-notes').click();await page.locator('#p1-edit').click();await page.locator('#p1-edit-script').fill('A deliberately changed script invalidates previous rehearsal anchors.');await page.locator('#p1-edit-form button[type=submit]').click();
    await page.locator('#p1-rehearse').click();assert(await page.locator('#p1-use-profile').isDisabled());assert(await page.locator('#p1-restore-take').isVisible());assert.deepEqual(errors,[]);
    console.log(`PASS ${name}: record/pause/reload/exact download, synchronized reveal replay, learned cue authority, manual override and deck invalidation`);await context.close();
    for(const fault of ['quota','missing-stop']){

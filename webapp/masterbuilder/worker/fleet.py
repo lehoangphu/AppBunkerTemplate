@@ -13,7 +13,7 @@ import getpass
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import platform
 import re
 import shlex
@@ -27,6 +27,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[3]
 WORKER = Path(__file__).with_name("worker.py").resolve()
 ADAPTER = Path(__file__).with_name("adapter.py").resolve()
+DEFAULT_BASE_URL = ""
 RUNTIMES = {"codex": "codex", "copilot": "copilot", "antigravity": "agy"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max", "ultra"}
 POOL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
@@ -50,6 +51,7 @@ def default_root():
         # per-user fleet in the directly addressable profile instead.
         return Path.home() / ".masterbuilder" / "instances" / instance
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "masterbuilder" / "instances" / instance
+
 
 
 def atomic_json(path, value):
@@ -101,6 +103,7 @@ def env_value(path, name):
 def docs_mirror_value():
     explicit = os.environ.get("MASTERBUILDER_DOCS_DIR")
     return str(Path(explicit).expanduser().resolve()) if explicit else None
+
 
 
 def slug(value):
@@ -175,10 +178,10 @@ def adapter_script(root):
     return installed if installed.is_file() else ADAPTER
 
 
-def runtime_digest():
+def runtime_digest(directory=None):
     digest = hashlib.sha256()
     for name in RUNTIME_FILES:
-        path = WORKER.with_name(name)
+        path = Path(directory) / name if directory is not None else WORKER.with_name(name)
         digest.update(name.encode("utf-8") + b"\0" + path.read_bytes())
     return digest.hexdigest()
 
@@ -191,7 +194,8 @@ def install_runtime(root, fleet):
     manifest_path = directory / "runtime.json"
     manifest = read_json(manifest_path, {}) or {}
     installed_files_present = all((directory / name).is_file() for name in RUNTIME_FILES)
-    if manifest.get("sourceSha256") != desired or not installed_files_present:
+    installed_matches = installed_files_present and runtime_digest(directory) == desired
+    if manifest.get("sourceSha256") != desired or not installed_matches:
         # Updating code under a live process is safe for the current turn but must not silently
         # switch the version of its next task. Require a drained fleet before replacing it.
         for pool, worker_id, config_path, state in current_slots(fleet, root):
@@ -250,7 +254,7 @@ def validate_pool(pool, allow_empty=False):
 
 def make_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", help="Fleet JSON file (defaults to this checkout's isolated per-user configuration)")
+    parser.add_argument("--config", help="Fleet JSON file (defaults to the local per-user configuration)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="Check local setup without registering, claiming, or invoking an AI")
     models = commands.add_parser("models", help="List models without sending a prompt where the CLI supports it")
@@ -265,8 +269,7 @@ def make_parser():
     up.add_argument("--repo", default=str(ROOT))
     up.add_argument("--worker-repo", action="append", metavar="WORKER_ID=PATH",
                     help="Assign a local repository clone to a slot; repeat for multiple workers")
-    up.add_argument("--base-url", default=None,
-                    help="Queue base URL; defaults to MASTERBUILDER_PRODUCTION_URL from the env file")
+    up.add_argument("--base-url", default=os.environ.get("MASTERBUILDER_PRODUCTION_URL", ""))
     up.add_argument("--env-file")
     up.add_argument("--foreground", action="store_true", help="Run one worker in the current terminal")
     scale = commands.add_parser("scale", help="Change a pool size; reductions drain active tasks")
@@ -384,6 +387,7 @@ def load_fleet(path, args, state_root):
     return config
 
 
+
 def slot_name(pool_id, number):
     return slug("mb-" + pool_id + "-" + str(number).zfill(2))
 
@@ -425,6 +429,7 @@ def service_name(worker_id, state_root=None):
     return "AppBunkerMasterBuilder-" + instance + "-" + worker_id
 
 
+
 def task_xml(worker_id, python, script, config):
     """Build a logon-scoped, least-privilege Windows task without embedding secrets."""
     username = os.environ.get("USERDOMAIN", ".") + "\\" + getpass.getuser()
@@ -436,6 +441,16 @@ def task_xml(worker_id, python, script, config):
     logon = ET.SubElement(triggers, "LogonTrigger")
     ET.SubElement(logon, "Enabled").text = "true"
     ET.SubElement(logon, "UserId").text = username
+    for change in ("RemoteConnect", "ConsoleConnect", "SessionUnlock"):
+        session = ET.SubElement(triggers, "SessionStateChangeTrigger")
+        ET.SubElement(session, "Enabled").text = "true"
+        ET.SubElement(session, "StateChange").text = change
+        ET.SubElement(session, "UserId").text = username
+    time_trigger = ET.SubElement(triggers, "TimeTrigger")
+    ET.SubElement(time_trigger, "StartBoundary").text = "2026-01-01T00:00:00"
+    ET.SubElement(time_trigger, "Enabled").text = "true"
+    repetition = ET.SubElement(time_trigger, "Repetition")
+    ET.SubElement(repetition, "Interval").text = "PT5M"
     principals = ET.SubElement(root, "Principals")
     principal = ET.SubElement(principals, "Principal", {"id": "Author"})
     ET.SubElement(principal, "UserId").text = username
@@ -457,7 +472,7 @@ def task_xml(worker_id, python, script, config):
     # before Python starts when an action's working directory is a Dev Drive or
     # an app-container path; all worker and repository paths are absolute.
     system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or "C:\\Windows"
-    ET.SubElement(execute, "WorkingDirectory").text = str(Path(system_root) / "System32")
+    ET.SubElement(execute, "WorkingDirectory").text = str(PureWindowsPath(system_root) / "System32")
     # Task Scheduler rejects an XML declaration whose encoding does not match
     # the file bytes. Emit its native UTF-16 form, including the BOM.
     return ET.tostring(root, encoding="utf-16", xml_declaration=True)
@@ -581,6 +596,7 @@ def service_action(action, worker_id, python=None, worker_config=None, state_roo
     raise FleetError("This operating system has no implemented worker supervisor")
 
 
+
 def service_is_installed(worker_id, state_root=None):
     name = service_name(worker_id, state_root)
     system = platform.system()
@@ -596,6 +612,7 @@ def service_is_installed(worker_id, state_root=None):
     if system == "Darwin":
         return (Path.home() / "Library" / "LaunchAgents" / ("org.appbunker.masterbuilder." + name.lower() + ".plist")).is_file()
     return False
+
 
 
 def save_slot(fleet, root, pool, worker_id):

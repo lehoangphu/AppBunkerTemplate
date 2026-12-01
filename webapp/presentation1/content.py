@@ -1,6 +1,7 @@
 """Authored visual states for the owner's Azure-credit talk. Parts share a slide group."""
 
 SOURCES = [
+    {"title": "OpenAI: Work with Codex from anywhere", "url": "https://openai.com/index/work-with-codex-from-anywhere/"},
     {"title": "GPT-Live: voice model and session billing", "url": "https://developers.openai.com/api/docs/models/gpt-live-1"},
     {"title": "GitHub Copilot app: Foundry BYOK and account requirements", "url": "https://docs.github.com/en/copilot/how-tos/github-copilot-app/add-llm-models"},
     {"title": "Azure pricing calculator: confirm region, tier and current charges", "url": "https://azure.microsoft.com/pricing/calculator/"},
@@ -99,59 +100,65 @@ def build_deck():
     scene("foundation","Lay the foundation once.","architecture","The basic architecture of intelligent apps",[
         ("An intelligent web app","Provision the environment.\nGenerate the boilerplate.\nRemove the blank-page friction.",
          "Before you can build the final product, you have to lay the foundation for an intelligent web app. By using the setup we just walked through, I can have my agent provision the environment and write the boilerplate code in minutes. It completely removes the friction of starting a new project.","Before you can build the final product"),
-        ("The prompt playbook","Keep the architecture in view.\nBring the provisioning prompts alongside it.",
-         "I use a standard flow of prompts to get this going. Here's what I ask the agent to do to set up the infrastructure.","I use a standard flow of prompts"),
     ],topic=2)
     scene("playbook","One prompt at a time.","playbook","The infrastructure playbook",[
-        ("01 · A home for the code","Create a new GitHub repo.","First, create a new GitHub repo.","First create a new GitHub repo"),
-        ("02 · A place to run it","Small App Service plan → Web App\nConnect the repo. Pick Python or Node.\nConfirm the current price before creating.",
-         "Next, create a new WebApp with a new WebApp Server. I always tell it to pick the smallest suitable size, using around ten bucks as a planning example, and to confirm the actual price with me before proceeding. I have it connect that WebApp to the new repo and pick the runtime, like Python or Node. Quick tip: a single server plan can hold multiple WebApp instances.","Next create a new WebApp"),
-        ("03 · Somewhere to remember","Small database server\nSeveral databases can share its cost.\nAbout $20 is a planning example, not a quote.",
-         "Then, create a database at the smallest suitable size, using about twenty dollars as a planning example and checking the actual price. Another tip: one server can have multiple databases, so you can share that cost.","Then create a database"),
-        ("04 · The intelligence layer","Create Microsoft Foundry.\nCheck model and regional availability.",
-         "Next, create an Azure AI Foundry resource. I usually consider Central US, but I check availability for the model and subscription before choosing the region.","Next create an Azure AI Foundry"),
-        ("05 · Give it a voice","Azure AI Speech\nText-to-Speech + Speech-to-Text",
-         "Then, create an Azure AI Speech resource for Text-to-Speech and Speech-to-Text.","Then create an Azure AI Speech resource"),
-        ("06 · Optional communication","Azure Communication Services\nAdd communication when the app needs it.",
-         "Optionally, create Azure Communication Services, or ACS.","Optionally create Azure Communication Services"),
-        ("07 · Connect the services","Endpoints + keys → Web App environment\nServer-side settings. Never on a slide.",
-         "Finally, I ask it to take the endpoint secrets and API keys from all those intelligent services and update the environment variables of my new WebApp.","Finally I ask it to take the endpoint secrets"),
+        ("Ready for a prompt","","Start with an empty terminal. We build this one prompt at a time.","Start with an empty terminal"),
+        ("GitHub","Set up a new github repo","Set up a new github repo","Set up a new github repo"),
+        ("WebApp","Create a new webapp using Python runtime and connect to that github repo","Create a new webapp using Python runtime and connect to that github repo","Create a new webapp using Python runtime and connect to that github repo"),
+        ("Database","Create a new database, setup the Webapp's environement to store the connection to the database","Create a new database, setup the Webapp's environement to store the connection to the database","Create a new database"),
+        ("Foundry","Store the info about the LLMs in the Foundry for me in the Webapp's environment and tell the repo's guideline about it","Store the info about the LLMs in the Foundry for me in the Webapp's environment and tell the repo's guideline about it","Store the info about the LLMs in the Foundry for me in the Webapp's environment and tell the repo's guideline about it"),
+        ("Azure Speech + ACS","Allocate the Azure Speech and ACS, store their keys in Webapp's environement and update the repo about those services","Allocate the Azure Speech and ACS, store their keys in Webapp's environement and update the repo about those services","Allocate the Azure Speech and ACS"),
     ],topic=2)
-    scene("subapps","One platform. Many little apps.","folders","Build the shared foundation",[
+    app_store_prompt = (
+        "I want to build a web app as a portfolio of smaller apps. Each app should have its own "
+        "folder and use tables prefixed with the app name in the shared database so the tables "
+        "don't get mixed up. Document the available intelligent services in the repo's AGENTS.md, "
+        "including LLMs from Microsoft Foundry, Azure Speech, and Azure Communication Services "
+        "(ACS), so each app can use those capabilities to build its experience."
+    )
+    scene("app-store", "How I use a single WebApp to build my own Collection of Apps", "playbook", "The app store prompt", [
+        ("A portfolio of smaller apps", app_store_prompt,
+         "Here's how I build an app store as a web app. " + app_store_prompt,
+         "Here's how I build an app store"),
+    ], topic=2)
+    cost_prompt = "The web apps cost $12 per month.\nThe database costs $20 per month.\nTotal monthly cost is less than $50."
+    scene("cost-control", "Cost Control", "playbook", "The infrastructure playbook", [
+        ("Monthly costs", cost_prompt, "Now let's look at cost control. " + cost_prompt, "Now let's look at cost control"),
+    ], topic=2)
+    scene("subapps","One App Bunker. Many little apps.","folders","Build the shared foundation",[
         ("Keep each app independent","One runtime. Shared services.\nA separate folder for every sub-app.",
          "Once the infrastructure is provisioned, I jump into the Copilot chat inside my new repo. I prompt it to create a new web app compatible with my runtime instance. I specifically instruct it that this web app will function as a collection of many sub-apps, and that each sub-app needs to live in a different folder and work independently from the others.","Once the infrastructure is provisioned"),
-        ("Now the party begins","A useful idea can become the next app.","Once that structure is generated, the party begins!","Once that structure is generated"),
     ],topic=2)
-    scene("family","Start with something close to home.","family","The possibilities are endless",[
-        ("Little apps. Real learning.","Math · Reading · Music",
-         "Let's walk through some of those sub-apps, starting simple. I've built a series of small, focused apps to help my kid learn math, reading, and music.","Let's walk through some of those sub apps"),
-        ("Then he becomes the builder","A drone showcase.\nA toy prank-sound app.\nBuilt with my son.",
-         "And the best part is that this setup is so accessible, he actually got involved himself. My son used this workflow to build a drone showcase app, and another app that plays toy prank sounds.","And the best part is that this setup"),
-    ],topic=3)
-    scene("personal","Build the tools you wish existed.","personal","From simple to complex",[
-        ("Stock Simulator","Simulate. Backtest. Track.\nHistorical market data, explored with code.",
-         "From there, I moved on to more complicated tools for myself. I built a Stock Simulator web app, a tool I use to simulate, backtest, and track S&P 500 market-cap-weighted trading algorithms using real historical data.","From there I moved on"),
-        ("Book Reader","Text ↔ Conversation\nNative audio in. Native audio out.",
-         "After that, I built a Book Reader app, which is a great showcase of using a voice model with native audio input and output to seamlessly interact with text.","After that I built a Book Reader app"),
-    ],topic=3)
+    scene("more-app-demos","One App Bunker. Many little apps.","folders","Build the shared foundation",[
+        ("More live apps","Story Maker, Book Reader, Stock Simulator, and Second Brain.","Once that structure is generated, the party begins!","Once that structure is generated"),
+    ],topic=2)
+    scene("remote-build", "From idea to action, by voice, anywhere.", "roadmap", "The possibilities are endless", [
+        ("Steer from your phone",
+         "Say it. Start it.|Speak the idea and start the build right away.\nBuild in the background|The agent keeps working while you go about your day.\nTest it on your phone|For a small change, try the first version a few minutes later.",
+         "The fastest way I’ve found to turn an idea into an app is to say it out loud while it’s fresh. I can tell the agent from my phone: ‘Build me a voice inbox. Give me one button to record a thought and a list to find it later.’ The agent starts on my connected computer and works in the background while I get on with my day. A few minutes later, if the preview is ready, I can try it right on my phone. If Record is hard to reach, I say, ‘Move it to the bottom and make it bigger.’ That’s why I prefer voice: the idea becomes work immediately, and I can steer the next change from wherever I am.",
+         "The fastest way I’ve found to turn an idea into an app"),
+    ], topic=3)
+    scene("master-builder-story", "Codex Mobile vs. Master Builder", "video-comparison", "The possibilities are endless", [
+        ("", "", "Before I had this Codex mobile experience, I built Master Builder. I wanted to describe an app from my phone and have a separate computer carry out the build.", "Before I had this Codex mobile experience"),
+    ], topic=3)
+    native_builds_index = len(deck)
+    scene("native-builds", "Beyond the web app.", "native-gallery", "The possibilities are endless", [
+        ("Native mobile apps", "", "I also took this beyond web apps. Here are four examples from the iPhone.", "I also took this beyond web apps"),
+        ("TestFlight", "", "First, here's how I test my native apps on the iPhone with TestFlight.", "First here's how I test"),
+        ("AppBunker app switcher", "", "Next, the AppBunker switcher lets me open my apps from one place.", "Next the AppBunker switcher"),
+        ("AppBunker device settings", "", "AppBunker settings bring device access and app permissions together.", "AppBunker settings bring device access"),
+        ("Phu Keyboard", "", "Finally, Phu Keyboard brings voice input into other apps on the iPhone.", "Finally Phu Keyboard brings voice input"),
+    ], topic=3)
+    for slide in deck[-4:]:
+        slide["transition"] = "none"
     scene("builder","Let anyone become a builder.","builder","The Master Builder",[
-        ("Open the window wider","The same app-building capability.\nFor people who aren't developers.",
-         "But I wanted to take it a step further. I wanted to create a platform that shares this exact app-building capability with other people, even if they aren't developers.","But I wanted to take it a step further"),
-        ("Say it. Shape it. Ship it.","Voice → An idea → A working web app",
-         "So, I built what I call the Master Builder app. It's essentially an application that opens up a window for anyone to just use their voice to vibe code a completely intelligent web app into existence from scratch.","So I built what I call"),
+        ("Share the workflow","Give more people a way to build.",
+         "I wanted to share this way of building with people who don't write code. That brings us back to Master Builder.","I wanted to share this way of building"),
     ],topic=3)
-    scene("next","The architecture is open-ended.","horizon","What next?",[
-        ("Beyond web apps","The Master Builder is a beginning, not a boundary.",
-         "So, what's next? The Master Builder is just the beginning. This architecture is entirely open-ended. People can use this combination of an economical, capable model, an agent harness, and natural language cloud provisioning to build things far beyond just web apps.","So what's next"),
-        ("A bigger canvas","Agent pipelines · Workflow integrations\nNew ways to interact with computers",
-         "We're talking about autonomous agent pipelines, deep integrations into daily workflows, and entirely new ways of interacting with computers. The possibilities are endless.","We're talking about autonomous agent pipelines"),
-    ],topic=3)
-    scene("closing","Spend the credit on possibility.","closing","Make it personal",[
-        ("Less setup. More impact.","Family fun. Better tools.\nNew builders. Real everyday value.",
-         "To wrap up, that $150 credit goes incredibly far when paired with the right orchestration tools. By offloading the heavy lifting of infrastructure setup to an agent harness and the Azure CLI, you can spend your time building things that actually impact your life, whether that's fun prank sound apps with your kids, backtesting your stock strategies, or building platforms that democratize coding for everyone.","To wrap up that credit goes incredibly far"),
-        ("Your first useful idea starts here.","Claim your credit.\nPick one friction point.\nDeploy your first model.",
-         "The barrier to entry has never been lower. Claim your credit, pick a friction point in your own routine, and deploy your first model today.","The barrier to entry has never been lower"),
-    ],topic=3)
+    deck.insert(native_builds_index, deck.pop())
+    scene("ending", "The possibilities are endless", "closing", "The possibilities are endless", [
+        ("", "", "The possibilities are endless.", "The possibilities are endless"),
+    ], topic=3)
     return deck, {"foundry": legacy_model_slides, "harness-intro": legacy_harness_slides, "terminal": legacy_cli_slides}
 
 TALK_DECK, LEGACY_SLIDE_ROWS = build_deck()

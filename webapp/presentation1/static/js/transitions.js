@@ -112,7 +112,7 @@ function snapshotWords(run,visual){
  return {words:copies,ink};
 }
 function snapshotVisual(run,visual,ink){
- if(visual.hidden||!visual.firstElementChild)return null;
+ if(visual.hidden||!visual.firstElementChild||visual.querySelector("iframe"))return null;
  const copy=visual.cloneNode(true),rect=visual.getBoundingClientRect(),ids=new Map();
  for(const element of [copy,...copy.querySelectorAll('[id]')])if(element.id){const old=element.id,next=`p1-motion-${run.id}-${old}`;ids.set(old,next);element.id=next;}
  for(const element of [copy,...copy.querySelectorAll('*')])for(const attr of [...element.attributes]){
@@ -156,7 +156,8 @@ function reuseWord(run,from,to,stationary){
 export function beginTransition(slide,direction=1,preferred='scatter'){
  const next=signature(slide);if(next===previous)return()=>{};
  const first=previous===null;previous=next;cancelTransition();
- const style=slide.transition||preferred;
+ const returningFromEnding=direction<0&&$('p1-slide').dataset.group==='ending'&&slide.group==='native-builds';
+ const style=returningFromEnding?preferred:slide.visual==="playbook"?"none":slide.transition||preferred;
  if(first||motion.matches||document.hidden||style==='none'||!TRANSITIONS[style]||!Element.prototype.animate)return()=>{};
  const app=$('p1-app'),layer=document.createElement('div');layer.className='p1-transition-layer';layer.dataset.style=style;layer.setAttribute('aria-hidden','true');layer.inert=true;app.append(layer);
  const run={id:++serial,layer,box:app.getBoundingClientRect(),animations:[],ink:[],frame:0,timer:0,end:0};active=run;
