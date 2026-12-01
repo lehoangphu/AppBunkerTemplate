@@ -12,7 +12,8 @@ files. Set `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, and `AZURE_WEBAPP_NA
 instance. The default app name is AppBunkerTemplate. Credentials are not copied or changed.
 The helper checks existing Oryx, single-worker startup and WebSocket settings, packages the app,
 records deployment evidence in GitHub, and verifies the exact revision at the App Service hostname.
-It does not provision resources or install source-project scheduled jobs.
+If the CLI ZIP operation fails, it retries through Kudu using the existing Entra bearer token;
+basic authentication stays disabled. It does not provision resources or install source-project scheduled jobs.
 
 MasterBuilder shipping uses `webapp/masterbuilder/worker/ship.py ship --deployment direct`.
 Set `APPBUNKER_VALIDATION_PYTHON` to an environment with the shared requirements installed and

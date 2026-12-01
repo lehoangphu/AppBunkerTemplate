@@ -134,6 +134,28 @@ def preflight():
     return site
 
 
+def kudu_deploy(bundle, host):
+    """Use the existing Entra login when CLI deployment falls back to disabled basic auth."""
+    token = json.loads(azure("account", "get-access-token", "--resource", "https://management.azure.com/"))["accessToken"]
+    scm = "https://" + host.replace(".", ".scm.", 1)
+    headers = {"Authorization": "Bearer " + token}
+    request = urllib.request.Request(scm + "/api/zipdeploy?isAsync=true", data=bundle.read_bytes(),
+        headers={**headers, "Content-Type": "application/zip"}, method="POST")
+    with urllib.request.urlopen(request, timeout=180) as response:
+        response.read()
+    deadline = time.monotonic() + 1800
+    while time.monotonic() < deadline:
+        request = urllib.request.Request(scm + "/api/deployments/latest", headers=headers)
+        with urllib.request.urlopen(request, timeout=30) as response:
+            status = json.load(response)
+        if status.get("status") == 4:
+            return
+        if status.get("status") == 3:
+            raise RuntimeError("Authenticated ZIP deployment failed; inspect the App Service build logs")
+        time.sleep(5)
+    raise RuntimeError("Authenticated ZIP deployment did not finish before the deadline")
+
+
 def verify(sha, host):
     deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
@@ -187,8 +209,12 @@ def deploy(repo_path, python, build_only=False, locked=False):
         gh(repo, endpoint, {"state": "in_progress", "environment": "production", "auto_inactive": False})
         try:
             print("Deploying with the Azure CLI; existing App Service settings are retained", flush=True)
-            azure("webapp", "deploy", "--resource-group", RESOURCE_GROUP, "--name", APP,
-                  "--src-path", str(bundle), "--type", "zip", "--async", "false", "--timeout", "1800000")
+            try:
+                azure("webapp", "deploy", "--resource-group", RESOURCE_GROUP, "--name", APP,
+                      "--src-path", str(bundle), "--type", "zip", "--async", "false", "--timeout", "1800000")
+            except RuntimeError:
+                print("Retrying ZIP deployment with the existing Entra bearer login", flush=True)
+                kudu_deploy(bundle, site["defaultHostName"])
             verify(sha, site["defaultHostName"])
             gh(repo, endpoint, {"state": "success", "environment": "production",
                                "environment_url": "https://" + site["defaultHostName"], "auto_inactive": True})
