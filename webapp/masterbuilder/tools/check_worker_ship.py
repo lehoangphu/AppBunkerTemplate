@@ -24,8 +24,8 @@ class ShippingChecks(unittest.TestCase):
         self.addCleanup(self.settings.stop)
 
     def test_direct_deployment_requires_success_and_matching_production_payload(self):
-        repo = "lehoangphu/prototype"
-        url = "https://api.github.com/repos/" + repo + "/deployments/12"
+        repo = "lehoangphu/appbunkertemplate"
+        url = "https://api.github.com/repos/lehoangphu/AppBunkerTemplate/deployments/12"
         record = {"url": url, "sha": "a" * 40, "environment": "production", "payload": {
             "method": "azure-cli", "app": "AppBunkerTemplate", "subscription": "test-subscription"}}
         with patch.object(ship, "gh_json", side_effect=[record, [{"state": "success"}]]):

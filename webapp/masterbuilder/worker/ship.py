@@ -182,7 +182,7 @@ def merge_pr(repo, pr_url):
 
 def deployment_record(repo, commit, deployment_url):
     """Verify the exact recorded deployment, including a later main revision containing the task."""
-    direct = re.fullmatch(r"https://api\.github\.com/repos/" + re.escape(repo) + r"/deployments/(\d+)", deployment_url)
+    direct = re.fullmatch(r"https://api\.github\.com/repos/" + re.escape(repo) + r"/deployments/(\d+)", deployment_url, re.I)
     if direct:
         record = gh_json(["api", "repos/" + repo + "/deployments/" + direct.group(1)], repo)
         statuses = gh_json(["api", "repos/" + repo + "/deployments/" + direct.group(1) + "/statuses"], repo)
