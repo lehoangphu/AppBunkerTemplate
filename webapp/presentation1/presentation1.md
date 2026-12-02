@@ -417,3 +417,5 @@ installs the source project's StockSim job. See `docs/engineering/deployment.md`
 
 
 The template deployment loads both demo slides from https://appbunker.org. The template only hosts a subset of the apps, so the live demo URLs explicitly use the production origin.
+
+The Foundry deployment and Copilot model provider visuals use the original WebP screenshots from the prototype.
