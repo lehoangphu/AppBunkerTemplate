@@ -2,7 +2,7 @@
 
 Every Speech capability on the platform — the two translator demos' browser recognition, Fate
 Reader's dictation, MasterBuilder's "Talk to edit", BookReader's narration, LegalRally's turn-by-turn
-voice — used to read one ``AZURE_SPEECH_KEY`` directly. ``PhuAzureSpeech`` sits in a subscription
+voice — used to read one ``AZURE_SPEECH_KEY`` directly. ``primary-speech`` sits in a subscription
 that has been disabled, so ``issueToken`` there answers **401** and all six were silently down.
 
 This drives the real :mod:`speech_pool` and asserts the four things that actually matter:

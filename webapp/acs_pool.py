@@ -135,7 +135,7 @@ class Resource:
     """One ACS resource: what to call, what to call it, and who it sends mail as."""
 
     name: str
-    """Short stable id, taken from the endpoint host (``acsgo2``). Recorded in the database against
+    """Short stable id, taken from the endpoint host (``example-acs``). Recorded in the database against
     every identity and thread minted here, because those ids are meaningless on any other resource."""
 
     role: str
@@ -164,7 +164,7 @@ def parse_connection_string(conn: str) -> tuple[str, str]:
 
 
 def resource_name(endpoint: str) -> str:
-    """``https://acsgo2.unitedstates.communication.azure.com`` -> ``acsgo2``.
+    """``https://example-acs.unitedstates.communication.azure.com`` -> ``example-acs``.
 
     The first label of the host is the ACS resource name, which is stable, human-readable in a log
     line, and short enough to store beside every identity row.

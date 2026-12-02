@@ -40,7 +40,7 @@ Every route under `/masterbuilder/api` is guarded by an **optional bearer token*
 ## 1a. Dashboard accounts
 
 When Google sign-in is configured, existing task/app owners are grandfathered as `normal`, while
-`lehoangphu@gmail.com` remains the sole `admin`. Other signed-in accounts start as `demo` and may
+`owner@example.com` remains the sole `admin`. Other signed-in accounts start as `demo` and may
 schedule three lifetime tasks. The server atomically reserves each slot; deleting a task does not
 restore it. After the third task, `POST /api/tasks` returns `403 upgrade_required`. Demo users can
 submit `POST /api/upgrade-requests` with an optional `message` (maximum 2000 characters); duplicate
@@ -226,7 +226,7 @@ Every endpoint that returns a task returns this shape:
     "app": "LegalRally",
     "instruction": "Add a reset button to the timer.",
     "createApp": false,             // true when the task asks to build a brand-new app
-    "owner": "someone@gmail.com",   // the app owner (the signed-in creator); server-stamped
+    "owner": "owner@example.com",   // the app owner (the signed-in creator); server-stamped
     "model": "gpt-5.6-luna"        // optional; omitted means any model may claim it
   },
   "priority": 0,                    // higher is claimed first
@@ -324,8 +324,8 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
   "email": true,
   "emailBackup": true,
   "emailResources": [
-    {"name": "acspay", "role": "primary", "endpoint": "https://acspay.unitedstates.communication.azure.com", "healthy": true, "cooldownSeconds": 0},
-    {"name": "phublogacs2", "role": "backup", "endpoint": "https://phublogacs2.unitedstates.communication.azure.com", "healthy": true, "cooldownSeconds": 0}
+    {"name": "primary-acs", "role": "primary", "endpoint": "https://primary-acs.unitedstates.communication.azure.com", "healthy": true, "cooldownSeconds": 0},
+    {"name": "backup-acs", "role": "backup", "endpoint": "https://backup-acs.unitedstates.communication.azure.com", "healthy": true, "cooldownSeconds": 0}
   ],
   "queue": {
     "ready": 1,
@@ -687,14 +687,14 @@ happen. Managed workers use the journaled notification route in §2 instead.
   ```jsonc
   {
     "taskId": "…",
-    "to": "someone@gmail.com",
+    "to": "owner@example.com",
     "subject": "MasterBuilder: Timer — Add a reset button complete",
     "status": "accepted",        // ACS took the message. NOT a statement that it was delivered.
     "messageId": "53569b8a-…",   // trace it later as CorrelationId in Log Analytics
-    "resource": "acspay",        // which ACS resource actually sent it
+    "resource": "primary-acs",        // which ACS resource actually sent it
     "role": "primary",
     "failedOver": false,         // true when the primary was down and the backup served it
-    "email": { "configured": true, "backup": true, "degraded": false, "serving": "acspay", "resources": [ … ] }
+    "email": { "configured": true, "backup": true, "degraded": false, "serving": "primary-acs", "resources": [ … ] }
   }
   ```
 
@@ -732,7 +732,7 @@ file as a base64 data URL — megabytes of image or audio to read a page of pros
     "taskId": "…",
     "title": "Timer",
     "app": "Timer",
-    "owner": "someone@gmail.com",
+    "owner": "owner@example.com",
     "instruction": "Add a reset button.",  // the original task, to read beside the report
     "status": "done",
     "model": "claude-opus-5",
@@ -794,7 +794,7 @@ pending, running and completed tables (newest first).
                   "unservedModels": ["…"], "liveAgentModels": ["…"], "stalled": true },
     "waiting":  2,
     "email":    { "configured": true, "backup": true, "degraded": false,
-                  "serving": "acspay", "resources": [ {name, role, endpoint, healthy, cooldownSeconds}, … ] }
+                  "serving": "primary-acs", "resources": [ {name, role, endpoint, healthy, cooldownSeconds}, … ] }
   }
   ```
   `queue` is the [queue health](#queue-health) block, carried here so the dashboard gets it on the

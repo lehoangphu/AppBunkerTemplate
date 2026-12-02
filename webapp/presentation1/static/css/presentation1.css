@@ -466,3 +466,14 @@ body:has(.p1){overflow:hidden;background:#091b25;color:#f5f8fa;color-scheme:dark
 }
 .p1-ending-links a:hover,.p1-ending-links a:focus-visible{border-color:var(--p1-mint)}
 .p1-ending-links span{color:#bdd4d5;font-size:clamp(10px,1.25vw,14px);overflow-wrap:anywhere}
+
+/* Public examples use readable cards in place of private screen captures. */
+.v-native-gallery:has(.v-native-preview .v-card){
+ display:grid;
+ grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:10px;
+}
+.v-native-gallery .v-native-preview:has(.v-card){height:auto}
+.v-native-preview .v-card{height:100%;padding:10px}
+.v-native-focused .v-card{border-color:var(--p1-accent,#79dcca)}
+.v-video-comparison>.v-card{padding:12px}

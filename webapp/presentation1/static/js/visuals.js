@@ -109,59 +109,16 @@ function appDemo(group){
  buttons[0].click();
  return scene;
 }
-function videoComparison(){
+function workflowComparison(){
  const comparison=node("div","v-video-comparison");
- for(const [name,file] of [["Codex Mobile","codex-mobile"],["Master Builder","master-builder"]]){
-  const panel=node("div","v-video-panel"),title=node("strong","",name);
-  const video=node("video","");
-  video.src=new URL("../images/"+file+"-demo.mp4",import.meta.url).href;
-  video.preload="metadata";
-  video.playsInline=true;
-  video.setAttribute("aria-label",name+" demo");
-  const timeline=node("input","v-video-timeline");
-  timeline.type="range";
-  timeline.min="0";
-  timeline.max="0";
-  timeline.step="0.01";
-  timeline.disabled=true;
-  timeline.setAttribute("aria-label",name+" video timeline");
-  const timeText=seconds=>Math.floor(seconds/60)+":"+String(Math.floor(seconds%60)).padStart(2,"0");
-  const sync=()=>{
-   if(!Number.isFinite(video.duration)||video.duration<=0)return;
-   timeline.disabled=false;
-   timeline.max=String(video.duration);
-   timeline.value=String(video.currentTime);
-   timeline.setAttribute("aria-valuetext",timeText(video.currentTime)+" of "+timeText(video.duration));
-  };
-  video.addEventListener("loadedmetadata",sync);
-  video.addEventListener("timeupdate",sync);
-  timeline.addEventListener("input",()=>{
-   video.pause();
-   video.currentTime=timeline.valueAsNumber;
-   sync();
-  });
-  const controls=node("div","v-video-controls");
-  const playback=node("button","v-video-playback");
-  playback.type="button";
-  const syncPlayback=()=>{
-   const playing=!video.paused&&!video.ended;
-   playback.textContent=playing?"❚❚":"▶";
-   playback.setAttribute("aria-label",(playing?"Pause ":"Play ")+name);
-  };
-  for(const event of ["play","pause","ended"])video.addEventListener(event,syncPlayback);
-  playback.addEventListener("click",async()=>{
-   if(!video.paused&&!video.ended){video.pause();return;}
-   try{await video.play();}catch(error){syncPlayback();}
-  });
-  syncPlayback();
-  controls.append(playback,timeline);
-  panel.append(title,video,controls);
-  comparison.append(panel);
- }
+ comparison.append(
+  card("Codex Mobile","Describe a change and follow the coding session from your phone."),
+  card("MasterBuilder","Queue a task for a worker and review its progress from the dashboard.")
+ );
  return comparison;
 }
 function build(kind,part,body,group){
- if(kind==="video-comparison")return videoComparison();
+ if(kind==="video-comparison")return workflowComparison();
  if(kind==="playbook")return playbook(group==="cost-control");
  if(kind==="folders")return appDemo(group);
  const wrap=node("div","v-scene");
@@ -218,13 +175,17 @@ function build(kind,part,body,group){
   wrap.append(architecture());const tag=node("span","v-tag","ONE SHARED FOUNDATION");wrap.append(tag);
  }else if(kind==="native-gallery"){
   const gallery=node("div","v-native-gallery");
-  const descriptions=["TestFlight app list","AppBunker app switcher","AppBunker device settings","Phu Keyboard voice controls"];
-  descriptions.forEach((description,index)=>{
-   const preview=node("div","v-native-preview"),photo=node("img","");
-   photo.alt=description;
-   photo.src=new URL("../images/native-demo-"+(index+1)+".jpg",import.meta.url).href;
-   preview.append(photo);gallery.append(preview);
-  });
+  const previews=[
+   ["App installation","Install the native shell on a supported device."],
+   ["App switcher","Open a tool from the app directory."],
+   ["Device permissions","Manage access to the microphone and other device features."],
+   ["Voice input","Dictate a request from the mobile keyboard."]
+  ];
+  for(const [title,description] of previews){
+   const preview=node("div","v-native-preview");
+   preview.append(card(title,description));
+   gallery.append(preview);
+  }
   return gallery;
  }else if(kind==="roadmap"){
   const row=node("div","v-family v-roadmap");
@@ -350,7 +311,7 @@ export function paintVisual(slide,direction=1){
  if(slide.topic)stage.dataset.topic=String(slide.topic);else delete stage.dataset.topic;
  $("p1-state-label").textContent=slide.label||"";
  $("p1-deck-label").textContent=slide.section||"YOUR PRESENTATION";
- if(id!==key){key=id;container.querySelectorAll(".v-video-panel video").forEach(video=>video.pause());container.replaceChildren();if(kind)container.append(build(renderer,slide.part||0,slide.body,slide.group));}
+ if(id!==key){key=id;container.replaceChildren();if(kind)container.append(build(renderer,slide.part||0,slide.body,slide.group));}
  container.hidden=!kind;
  if(kind==="native-gallery"){
   const gallery=container.firstElementChild;

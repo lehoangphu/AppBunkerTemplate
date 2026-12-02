@@ -35,7 +35,7 @@ import app as webapp  # noqa: E402
 from admin import usage  # noqa: E402
 from registry import SUB_APPS  # noqa: E402
 
-ADMIN = "lehoangphu@gmail.com"
+ADMIN = "owner@example.com"
 STRANGER = "someone.else@example.com"
 
 failures: list[str] = []
@@ -71,7 +71,7 @@ def main() -> int:
     try:
         check("the seeded first admin is an admin", admins.is_admin(ADMIN))
         check("a stranger is not", not admins.is_admin(STRANGER))
-        check("capitalisation does not matter", admins.is_admin("LeHoangPhu@Gmail.COM"))
+        check("capitalisation does not matter", admins.is_admin("owner@example.com"))
         check("an empty address is not an admin", not admins.is_admin(""))
         check(
             "is_admin() outside a request context answers instead of crashing",

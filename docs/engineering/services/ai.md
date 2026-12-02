@@ -15,7 +15,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 ### Second Brain cloud prerequisites
 
 The Second Brain optional storage and OCR resources live in the `your-resource-group` resource group in
-subscription `<configured-resource-id>` (`MSFT Employee 150 with limit`):
+subscription `<configured-resource-id>` (`the primary subscription`):
 
 | Capability | Resource | Tier | Region | Configuration |
 | ---------- | -------- | ---- | ------ | ------------- |
@@ -29,7 +29,7 @@ pipelines are not enabled yet, so provisioning these resources does not change r
 Second Brain semantic retrieval reuses the existing `your-database-server` PostgreSQL Flexible Server
 in `your-resource-group`; no second database server is required. The server allowlist has `vector` enabled and
 the production database has `CREATE EXTENSION vector` applied. The existing
-`your-ai-resource` AI resource in `AI-Hub` now also carries the
+`your-ai-resource` AI resource in `your-resource-group` now also carries the
 `secondbrain-embedding-3-small` (`text-embedding-3-small`, 1536 dimensions) deployment. The app uses
 Microsoft Agent Framework's Azure OpenAI clients for embeddings and grounded chat answers, and stores
 embeddings directly in PostgreSQL `pgvector`.
@@ -130,14 +130,14 @@ for indexing and retrieval bounds.
 
   | Variable | Resource | Resource group | Subscription |
   | -------- | -------- | -------------- | ------------ |
-  | `AZURE_SPEECH_KEY` | `PhuAzureSpeech` | `AI-Hub` | MSFT Employee 150 with limit |
-  | `AZURE_SPEECH_BACKUP_KEY` | `SpeechCentralUS` | `your-ai-resource-group` | 150 credit with pay, no limit |
-  | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_LUNA_KEY`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_FLUX_KEY` | `your-ai-resource` | `AI-Hub` | MSFT Employee 150 with limit |
+  | `AZURE_SPEECH_KEY` | `primary-speech` | `your-resource-group` | the primary subscription |
+  | `AZURE_SPEECH_BACKUP_KEY` | `backup-speech` | `your-ai-resource-group` | the backup subscription |
+  | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_LUNA_KEY`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_FLUX_KEY` | `your-ai-resource` | `your-resource-group` | the primary subscription |
   | `AZURE_GPT_IMAGE_KEY` | `your-ai-resource` | — | — |
-  | `AZURE_MAI_IMAGE_KEY` | `your-ai-resource` | `AI-Hub` | MSFT Employee 150 with limit |
-  | `AZURE_OPENAI_LUNA_BACKUP_KEY`, `AZURE_OPENAI_BACKUP_KEY` | `your-ai-resource` | `your-ai-resource-group` | 150 credit with pay, no limit |
-  | `AZURE_OPENAI_GPT5_KEY` | `phuopenai-resource` | `your-ai-resource-group` | 150 credit with pay, no limit |
-  | `AZURE_PHI4_API_KEY` | `FoundryNoLimit` | `your-ai-resource-group` | 150 credit with pay, no limit |
+  | `AZURE_MAI_IMAGE_KEY` | `your-ai-resource` | `your-resource-group` | the primary subscription |
+  | `AZURE_OPENAI_LUNA_BACKUP_KEY`, `AZURE_OPENAI_BACKUP_KEY` | `your-ai-resource` | `your-ai-resource-group` | the backup subscription |
+  | `AZURE_OPENAI_GPT5_KEY` | `phuopenai-resource` | `your-ai-resource-group` | the backup subscription |
+  | `AZURE_PHI4_API_KEY` | `FoundryNoLimit` | `your-ai-resource-group` | the backup subscription |
   | `AZURE_DEEPSEEK_KEY`, `AZURE_GROK_KEY` | `your-ai-resource` | `AI-PayGo` | **Phu Pay As You Go** |
 
   They are spread across three subscriptions, so `az cognitiveservices account keys list` finds only
@@ -157,7 +157,7 @@ for indexing and retrieval bounds.
 
   ```powershell
   az webapp config appsettings set --resource-group your-resource-group --name your-webapp `
-    --subscription 'MSFT Employee 150 with limit' `
+    --subscription 'the primary subscription' `
     --settings AZURE_PHI4_ENDPOINT=<...> AZURE_PHI4_API_KEY=<...>
   ```
 - Realtime models pin behaviour to a dated `AZURE_OPENAI_API_VERSION`. Use the one already set
@@ -211,7 +211,7 @@ Consequences worth knowing before changing any of it:
 ##### The primary realtime resource is currently dead
 
 `your-ai-resource` returns **401 on both realtime paths**, because its subscription
-(`MSFT Employee 150 with limit`) is disabled and read-only — see the ACS section for why
+(`the primary subscription`) is disabled and read-only — see the ACS section for why
 `az account list` still reports it `Enabled`. Realtime was therefore broken in production across all
 four apps, exactly as ACS was. Measured after wiring the pool: the 401 comes back in ~1.7 s, the
 backup then answers, and the next call skips the dead primary entirely (8.5 s → 4.3 s).
@@ -631,13 +631,13 @@ URL shape again — neither `/openai/…` nor the Black Forest Labs path — so 
 
 Every Speech capability — the two translator demos' browser recognition, Fate Reader's dictation,
 MasterBuilder's "Talk to edit", BookReader's narration and LegalRally's turn-by-turn voice — reads
-this pool, not a key. Six apps, one primary (`PhuAzureSpeech`, `AI-Hub`, MSFT Employee 150 with
-limit) and one backup (`SpeechCentralUS`, `your-ai-resource-group`, `150 credit with pay, no limit`, S0,
+this pool, not a key. Six apps, one primary (`primary-speech`, `your-resource-group`, MSFT Employee 150 with
+limit) and one backup (`backup-speech`, `your-ai-resource-group`, `the backup subscription`, S0,
 `centralus`). The design is `acs_pool.py`'s, and its reasoning transfers verbatim: a failure is
 remembered for `COOLDOWN_SECONDS` (60) rather than rediscovered, and the cooldown expiring **is**
 the fail-back mechanism.
 
-**This was not a precaution — it was a repair.** `PhuAzureSpeech` sits in the disabled subscription,
+**This was not a precaution — it was a repair.** `primary-speech` sits in the disabled subscription,
 so its `issueToken` answers **401** (measured). All six apps had lost their voice in production and
 each reported it as its own local failure. With the pool, every one of them is served by the backup.
 
@@ -731,7 +731,7 @@ rows at a backup resource does not degrade, it breaks — silently, with 401s an
 the user can plainly see.
 
 So `meetingapp_acs_users` and `meetingapp_threads` both carry a **`resource` column** (the endpoint's
-first host label, e.g. `acspay`), and:
+first host label, e.g. `primary-acs`), and:
 
 - identities are keyed `(google_sub, resource)`, so failing over mints a fresh identity on the backup
   and failing back finds the original rather than orphaning it;
@@ -757,21 +757,21 @@ Failing over is invisible to the reader except for the `From` address, which nec
 
 `begin_send(...).result()` returning `Succeeded` means **ACS accepted the message**. It says nothing
 about arrival, and until 2026-08-18 nothing on this platform recorded what happened next: the
-`ACSPAY` resource had **no diagnostic settings and no Event Grid subscription**, so the entire
+`primary-acs` resource had **no diagnostic settings and no Event Grid subscription**, so the entire
 post-acceptance life of every message was invisible. A MasterBuilder worker emailed an app owner
 twice, got `Succeeded` and a message id both times, and neither mail arrived — the owner reported
 that the system "did not send any email", and there was no evidence anywhere that could agree or
 disagree with them.
 
-**Diagnostic logging is now enabled on `ACSPAY`** (`EmailSendMailOperational`,
+**Diagnostic logging is now enabled on `primary-acs`** (`EmailSendMailOperational`,
 `EmailStatusUpdateOperational`, `EmailUserEngagementOperational`) into the Log Analytics workspace
 **`your-ai-resource`** (workspace id `<configured-resource-id>`,
-resource group `ACSPay`, subscription `150 credit with pay, no limit` — the same one the web app is
+resource group `primary-acs`, subscription `the backup subscription` — the same one the web app is
 in). Per-recipient `DeliveryStatus` is what tells you the truth:
 
 ```powershell
 az monitor log-analytics query --workspace <configured-resource-id> `
-  --subscription '150 credit with pay, no limit' -o table --analytics-query `
+  --subscription 'the backup subscription' -o table --analytics-query `
   "ACSEmailStatusUpdateOperational | where TimeGenerated > ago(1d) | where isnotempty(DeliveryStatus) | project TimeGenerated, CorrelationId, RecipientId, DeliveryStatus, IsHardBounce, RecipientMailServerHostName"
 ```
 
@@ -796,24 +796,24 @@ delivery. `webapp/masterbuilder/docs/agent.md` §6.1 makes that a rule for every
 
 ##### Why this exists: both primaries were already dead
 
-Discovered while building it, not predicted. The subscription **`MSFT Employee 150 with limit`** is
+Discovered while building it, not predicted. The subscription **`the primary subscription`** is
 **disabled and read-only** — and `az account list` still reports it `Enabled`, so the only way to see
 it is a write call (`az communication list-key` → `ReadOnlyDisabledSubscription`) or a data-plane
 401. Everything in it is down:
 
 | Down (that subscription) | Serving the platform |
 | ------------------------ | -------------------- |
-| `PhuAzureSpeech` — Speech (both translator demos, Fate Reader dictation, MasterBuilder Talk to edit, BookReader TTS, LegalRally voice) | `SpeechCentralUS` carries all six |
+| `primary-speech` — Speech (both translator demos, Fate Reader dictation, MasterBuilder Talk to edit, BookReader TTS, LegalRally voice) | `backup-speech` carries all six |
 | `your-ai-resource` — realtime, **Luna main**, terra, FLUX.2-pro | realtime and Luna backups carry theirs; FLUX has none |
 | `your-ai-resource` — MAI-Image-2.5-Flash | — no backup |
-| `phublogACS2` — ACS chat/calling **and** email | ACSPAY carries both |
+| `backup-acs` — ACS chat/calling **and** email | primary-acs carries both |
 
 MeetingApp chat/calling and Fate Reader's email share had therefore been **broken in production**
 with nothing reporting it, and so had **every Speech capability on the site** until
 `webapp/speech_pool.py` was added. Restoring that subscription un-breaks the image models by
 itself; the ACS and Speech pools then fail back with no edit.
 
-**Speech keeps `PhuAzureSpeech` first, unlike the ACS pools.** The two cases look alike and are not.
+**Speech keeps `primary-speech` first, unlike the ACS pools.** The two cases look alike and are not.
 ACS reordered because an identity is *scoped to the resource that minted it*, so a resource ordering
 that flips later strands stored rows — the cost of leading with a dead resource there was paid
 against a permanent, stateful hazard. A Speech token is stateless and lives ten minutes, so nothing
@@ -822,11 +822,11 @@ process, which is a few hundred milliseconds a quarter of an hour. That buys aut
 fail-back the moment the subscription is restored, and `needsAttention` in every `/config` payload
 in the meantime, so the dead primary is *visible* rather than quietly demoted.
 
-**Both pools now lead with `ACSPAY`, the resource that actually answers.** Chat used to lead with
-`phublogACS2` on the reasoning that the original arrangement would then restore itself, but leading
+**Both pools now lead with `primary-acs`, the resource that actually answers.** Chat used to lead with
+`backup-acs` on the reasoning that the original arrangement would then restore itself, but leading
 with a resource that is known to be denied means every cold call pays a failure before it can
 succeed — which is a user-visible cost paid to preserve a cosmetic ordering. Fail-back is not lost:
-when the subscription is restored, `phublogACS2` simply becomes a healthy backup again. Leading with
+when the subscription is restored, `backup-acs` simply becomes a healthy backup again. Leading with
 the working resource also avoids a subtler trap the module warns about — an ACS identity is scoped
 to the resource that minted it, so an ordering that flips back later would start minting identities
 on a *different* resource from the ones already stored. (Verified safe to change at the time:
@@ -883,7 +883,7 @@ costs you an hour:
 
 ```powershell
 az webapp config appsettings set --resource-group your-resource-group --name your-webapp `
-  --subscription 'MSFT Employee 150 with limit' `
+  --subscription 'the primary subscription' `
   --settings HERE_API_KEY=<...> HERE_MAPS_JS_KEY=<...> HERE_REFERER=https://appbunker.org/
 ```
 
@@ -912,7 +912,7 @@ Both existing Luna resources now carry `phu-keyboard-gpt-6-luna` (`gpt-6-luna`, 
 
 ### Default Foundry project and keyboard batch transcription — November 26, 2026
 
-Unless the user specifies otherwise, use project `your-ai-resource` on `your-ai-resource`, resource group `your-ai-resource-group`, region `centralus`, subscription `<configured-resource-id>` (`150 credit with pay, no limit`) for new Foundry model allocations. This is a default for new work, not an instruction to migrate existing apps or remove independent backups. Inspect existing deployments before creating one.
+Unless the user specifies otherwise, use project `your-ai-resource` on `your-ai-resource`, resource group `your-ai-resource-group`, region `centralus`, subscription `<configured-resource-id>` (`the backup subscription`) for new Foundry model allocations. This is a default for new work, not an instruction to migrate existing apps or remove independent backups. Inspect existing deployments before creating one.
 
 `gpt-transcribe` version `2026-07-28` is already deployed there. Its verified file transcription URL is `https://your-ai-resource.openai.azure.com/openai/deployments/gpt-transcribe/audio/transcriptions?api-version=2025-04-01-preview`; the v1 audio URL returned DeploymentNotFound during the check. MAI-Transcribe-2 does not need a separate OpenAI deployment: the same AIServices resource supports `https://your-ai-resource.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15` with `enhancedMode.enabled=true` and `enhancedMode.model=MAI-Transcribe-2`. Both endpoints transcribed a short synthetic English WAV successfully; this is not whisper or bilingual accuracy validation. Existing primary and backup model inventories were checked and no new deployment/resource was needed.
 

@@ -17,7 +17,6 @@ try:
 except ImportError:  # pragma: no cover - dependency is installed in deployment
     jwt = None
 
-REPOSITORY = "lehoangphu/prototype"
 GITHUB_API = "https://api.github.com"
 TIMEOUT = (5, 15)
 
@@ -33,6 +32,7 @@ class ProviderError(RuntimeError):
 def configured() -> bool:
     return bool(
         jwt
+        and os.environ.get("GITHUB_FEEDBACK_REPOSITORY", "").strip()
         and os.environ.get("GITHUB_APP_ID")
         and os.environ.get("GITHUB_APP_INSTALLATION_ID")
         and os.environ.get("GITHUB_APP_PRIVATE_KEY")
@@ -83,10 +83,11 @@ def create_issue(*, title: str, body: str, labels: list[str]) -> IssueReceipt:
     """Create one issue, with a bounded request and no retry after uncertainty."""
     if not configured():
         raise ProviderError("GitHub App delivery is not configured")
+    repository = os.environ["GITHUB_FEEDBACK_REPOSITORY"].strip()
     token = _installation_token()
     try:
         response = requests.post(
-            f"{GITHUB_API}/repos/{REPOSITORY}/issues",
+            f"{GITHUB_API}/repos/{repository}/issues",
             headers={
                 "Authorization": f"Bearer {token}",
                 "Accept": "application/vnd.github+json",

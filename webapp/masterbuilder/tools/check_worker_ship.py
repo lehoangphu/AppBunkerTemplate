@@ -38,12 +38,12 @@ class ShippingChecks(unittest.TestCase):
                 ship.deployment_record(repo, "a" * 40, url)
 
     def test_pull_request_must_be_https_and_in_origin_repository(self):
-        repo = "lehoangphu/prototype"
-        self.assertEqual(ship.pr_coordinates("https://github.com/lehoangphu/prototype/pull/12", repo),
+        repo = "example-owner/feedback-repo"
+        self.assertEqual(ship.pr_coordinates("https://github.com/example-owner/feedback-repo/pull/12", repo),
                          (repo, "12"))
         for url in ("https://github.com/elsewhere/prototype/pull/12",
-                    "http://github.com/lehoangphu/prototype/pull/12",
-                    "https://github.com/lehoangphu/prototype/issues/12"):
+                    "http://github.com/example-owner/feedback-repo/pull/12",
+                    "https://github.com/example-owner/feedback-repo/issues/12"):
             with self.subTest(url=url), self.assertRaises(ship.ShipError):
                 ship.pr_coordinates(url, repo)
 
@@ -56,10 +56,10 @@ class ShippingChecks(unittest.TestCase):
                 self.assertFalse(ship.allowed_host(host))
 
     def test_completed_evidence_is_tied_to_merged_main_pr_and_successful_run(self):
-        repo = "lehoangphu/prototype"
+        repo = "example-owner/feedback-repo"
         commit = "a" * 40
-        pr_url = "https://github.com/lehoangphu/prototype/pull/12"
-        run_url = "https://github.com/lehoangphu/prototype/actions/runs/6789"
+        pr_url = "https://github.com/example-owner/feedback-repo/pull/12"
+        run_url = "https://github.com/example-owner/feedback-repo/actions/runs/6789"
         info = {"url": pr_url, "state": "MERGED", "baseRefName": "main",
                 "isDraft": False, "mergeCommit": {"oid": commit}}
         run = {"url": run_url, "status": "completed", "conclusion": "success",
@@ -75,8 +75,8 @@ class ShippingChecks(unittest.TestCase):
             ship.verify(repo, pr_url, commit, run_url, "https://appbunker.org/example")
 
     def test_recorded_deployment_can_be_a_verified_main_descendant(self):
-        repo = "lehoangphu/prototype"
-        url = "https://github.com/lehoangphu/prototype/actions/runs/123"
+        repo = "example-owner/feedback-repo"
+        url = "https://github.com/example-owner/feedback-repo/actions/runs/123"
         record = {"path": ship.WORKFLOW, "status": "completed", "conclusion": "success",
                   "head_branch": "main", "event": "push", "head_sha": "b" * 40, "html_url": url}
         with patch.object(ship, "gh_json", side_effect=[record, {"status": "ahead"}]):
@@ -91,11 +91,11 @@ class ShippingChecks(unittest.TestCase):
     def test_failed_original_run_can_reconcile_a_later_successful_deployment(self):
         failed = {"headSha": "a" * 40, "headBranch": "main", "event": "push",
                   "databaseId": 1, "status": "completed", "conclusion": "failure"}
-        later = {"url": "https://github.com/lehoangphu/prototype/actions/runs/2", "headSha": "b" * 40}
+        later = {"url": "https://github.com/example-owner/feedback-repo/actions/runs/2", "headSha": "b" * 40}
         with patch.object(ship, "gh_json", side_effect=[[failed], [later]]), \
              patch.object(ship, "deployment_record", return_value=later) as verified:
-            self.assertEqual(ship.deployment_for("lehoangphu/prototype", "a" * 40, wait=False), later)
-            verified.assert_called_once_with("lehoangphu/prototype", "a" * 40, later["url"])
+            self.assertEqual(ship.deployment_for("example-owner/feedback-repo", "a" * 40, wait=False), later)
+            verified.assert_called_once_with("example-owner/feedback-repo", "a" * 40, later["url"])
 
     def test_production_host_defaults_and_configured_origin(self):
         for value in ("", "   ", "http://wrong.example", "https://user:password@wrong.example"):
@@ -109,9 +109,9 @@ class ShippingChecks(unittest.TestCase):
             self.assertFalse(ship.allowed_host("other.example"))
 
     def test_merge_response_loss_is_reconciled_before_any_retry(self):
-        repo = "lehoangphu/prototype"
+        repo = "example-owner/feedback-repo"
         commit = "b" * 40
-        pr_url = "https://github.com/lehoangphu/prototype/pull/12"
+        pr_url = "https://github.com/example-owner/feedback-repo/pull/12"
         opened = {"url": pr_url, "state": "OPEN", "baseRefName": "main",
                   "isDraft": False, "headRefOid": "c" * 40}
         merged = {**opened, "state": "MERGED", "mergeCommit": {"oid": commit}}
@@ -123,8 +123,8 @@ class ShippingChecks(unittest.TestCase):
         self.assertIn("--match-head-commit", mocked.call_args.args[0])
 
     def test_configured_checks_are_watched_before_merge(self):
-        repo = "lehoangphu/prototype"
-        pr_url = "https://github.com/lehoangphu/prototype/pull/12"
+        repo = "example-owner/feedback-repo"
+        pr_url = "https://github.com/example-owner/feedback-repo/pull/12"
         head = "c" * 40
         merge = "d" * 40
         opened = {"url": pr_url, "state": "OPEN", "baseRefName": "main",
@@ -138,14 +138,14 @@ class ShippingChecks(unittest.TestCase):
         self.assertIn("checks", mocked.call_args_list[0].args[0])
 
     def test_ship_persists_verified_evidence_for_the_adapter(self):
-        evidence = {"pullRequest": "https://github.com/lehoangphu/prototype/pull/12",
+        evidence = {"pullRequest": "https://github.com/example-owner/feedback-repo/pull/12",
                     "mergeCommit": "d" * 40,
-                    "deploymentUrl": "https://github.com/lehoangphu/prototype/actions/runs/6789",
+                    "deploymentUrl": "https://github.com/example-owner/feedback-repo/actions/runs/6789",
                     "liveUrl": "https://appbunker.org/example",
                     "deployedCommit": "d" * 40}
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "shipping-evidence.json"
-            with patch.object(ship, "github_repo", return_value="lehoangphu/prototype"), \
+            with patch.object(ship, "github_repo", return_value="example-owner/feedback-repo"), \
                  patch.object(ship, "ship", return_value=evidence), \
                  patch.dict(os.environ, {"MB_SHIPPING_EVIDENCE_FILE": str(path)}, clear=False), \
                  contextlib.redirect_stdout(io.StringIO()):

@@ -43,9 +43,9 @@ registers the blueprint), `webapp/templates/index.html` (the masthead button),
 
 | Scope | Stored in | Who | Grants |
 | ----- | --------- | --- | ------ |
-| **Platform** | `home_admins` | `lehoangphu@gmail.com` | The console: everyone's usage |
-| MasterBuilder | `masterbuilder_users.role`, `ADMIN_EMAILS` | `lehoangphu@gmail.com` | File work for any app; no demo limit |
-| Anle | `ANLE_ADMIN_EMAIL` | `lequocan2001@gmail.com` | Edit that one site's wall |
+| **Platform** | `home_admins` | `owner@example.com` | The console: everyone's usage |
+| MasterBuilder | `masterbuilder_users.role`, `ADMIN_EMAILS` | `owner@example.com` | File work for any app; no demo limit |
+| Anle | `ANLE_ADMIN_EMAIL` | `owner@example.com` | Edit that one site's wall |
 
 The same address appearing in more than one is **intentional, not drift**. Merging them would mean
 granting someone the right to edit an app's content also handed them every other app's usage data.
@@ -64,7 +64,7 @@ when the database is unreachable.
 
 ### Seeding and configuration
 
-`SEED_ADMINS = ("lehoangphu@gmail.com",)` plus `APPBUNKER_ADMIN_EMAILS` (comma-separated).
+`APPBUNKER_ADMIN_EMAILS` supplies the comma-separated bootstrap list. Fresh deployments have no built-in admin account.
 `_seed()` runs on every schema init, not only at creation, so an address added to the environment is
 persisted into the table on the next start.
 

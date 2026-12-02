@@ -7,6 +7,8 @@ from dotenv import load_dotenv
 from flask import Flask, abort, jsonify, render_template, request
 from flask_sock import Sock
 
+load_dotenv()
+
 import admins
 import auth
 import catalog
@@ -22,7 +24,6 @@ from presentation1 import bp as presentation1_bp
 from presentation1.stream import register_stream as register_presentation1_stream
 from registry import SUB_APPS
 
-load_dotenv()
 
 app = Flask(__name__)
 freshness.init_app(app)
