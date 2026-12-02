@@ -1,0 +1,580 @@
+{% extends "base.html" %}
+
+{% block title %}MasterBuilder — Prototype{% endblock %}
+
+{% block head %}
+{# The loading screen's CSS is inlined, not linked, and that is the whole point of it: it is the
+   one thing on this page that must paint before anything else is fetched, so it may not depend on
+   masterbuilder.css (33 KB), on an image, or on a font. Every value below is a literal or a var()
+   with a literal fallback, so it renders correctly even on its own. Keep it small and keep it
+   here — moving it to a file reintroduces exactly the round trip it exists to avoid. #}
+<style>
+  /* --- MasterBuilder loading screen (critical, inlined — see the note above) ------------------ */
+  .mb-loading {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+    background: var(--bg, #fbfbfa);
+    color: var(--text, #0f0f0f);
+    opacity: 1;
+    transition: opacity 0.28s ease;
+  }
+  /* Belt and braces: style.css carries the `!important` rule, but this screen has to behave even
+     if it is the only stylesheet that arrived. */
+  .mb-loading[hidden] { display: none !important; }
+  .mb-loading.is-gone { opacity: 0; pointer-events: none; }
+
+  .mb-loading-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.1rem;
+  }
+
+  .mb-loading-mark { display: flex; gap: 0.34rem; }
+  .mb-loading-mark span {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 2px;
+    background: var(--accent, #e0301e);
+    animation: mb-loading-brick 1.05s ease-in-out infinite;
+  }
+  .mb-loading-mark span:nth-child(2) { animation-delay: 0.12s; }
+  .mb-loading-mark span:nth-child(3) { animation-delay: 0.24s; }
+  @keyframes mb-loading-brick {
+    0%, 100% { transform: translateY(0) scaleY(1); opacity: 0.35; }
+    45%      { transform: translateY(-0.4rem) scaleY(1.18); opacity: 1; }
+  }
+
+  .mb-loading-text {
+    margin: 0;
+    font-size: clamp(1.15rem, 5.2vw, 1.7rem);
+    font-weight: 650;
+    letter-spacing: 0.01em;
+    text-align: center;
+  }
+  .mb-loading-ch {
+    display: inline-block;
+    animation: mb-loading-wave 1.6s ease-in-out infinite;
+  }
+  @keyframes mb-loading-wave {
+    0%, 62%, 100% { transform: translateY(0); opacity: 0.5; }
+    26%           { transform: translateY(-0.24em); opacity: 1; }
+  }
+
+  .mb-loading-bar {
+    width: min(15rem, 66vw);
+    height: 3px;
+    border-radius: 999px;
+    background: var(--line, #e6e4e0);
+    overflow: hidden;
+  }
+  .mb-loading-bar span {
+    display: block;
+    width: 38%;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent, #e0301e);
+    animation: mb-loading-sweep 1.25s ease-in-out infinite;
+  }
+  @keyframes mb-loading-sweep {
+    0%   { transform: translateX(-110%); }
+    100% { transform: translateX(330%); }
+  }
+
+  /* The accessible name, announced once by the role="status" container. The animated letters are
+     aria-hidden so a screen reader is not read 22 separate characters. */
+  .mb-loading-sr {
+    position: absolute;
+    width: 1px; height: 1px;
+    margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Motion is the message here, so it is not removed outright — the letters stop travelling and
+     the whole line breathes instead, which still reads as "working" without moving anything. */
+  @media (prefers-reduced-motion: reduce) {
+    .mb-loading-ch,
+    .mb-loading-mark span,
+    .mb-loading-bar span { animation: none; }
+    .mb-loading-ch { opacity: 1; }
+    .mb-loading-bar span { width: 100%; }
+    .mb-loading-text { animation: mb-loading-breathe 2.4s ease-in-out infinite; }
+  }
+  @keyframes mb-loading-breathe {
+    0%, 100% { opacity: 0.55; }
+    50%      { opacity: 1; }
+  }
+</style>
+{# masterbuilder.css is fetched *without blocking rendering*, and that is what finally lets the
+   screen above paint on time. Inlining its CSS (done here already) removes the loading screen's own
+   round trip, but a render-blocking <link> blocks first paint for the whole document — so the
+   browser still could not draw the inlined screen until 33 KB of app stylesheet had arrived. That
+   is why reopening the app was still a blank couple of seconds after the screen was added: not a
+   missing loading screen, a stylesheet nobody could paint around.
+
+   `media="print"` is how a stylesheet is fetched at normal priority without blocking rendering; the
+   onload handler promotes it to `all` the moment it lands. The <noscript> copy keeps the app fully
+   styled with JavaScript off, where that handler never runs. The loading screen covers the unstyled
+   intermediate state, and only lifts once the stylesheet has genuinely applied — see `styled()`
+   below. #}
+<link rel="stylesheet" media="print" onload="this.media='all'"
+  href="{{ url_for('masterbuilder.static', filename='css/masterbuilder.css') }}" />
+<noscript>
+  <link rel="stylesheet" href="{{ url_for('masterbuilder.static', filename='css/masterbuilder.css') }}" />
+  <style>.mb-loading { display: none !important; }</style>
+</noscript>
+{% endblock %}
+
+{% block content %}
+{% set mb_loading_label = "Master Builder Loading" %}
+{% set mb_boot_assets = [
+     url_for('masterbuilder.static', filename='css/masterbuilder.css'),
+     url_for('masterbuilder.static', filename='js/masterbuilder.js')
+   ] %}
+{# `data-boot-assets` is what the page asks the platform service worker to keep locally (see
+   static/sw.js). Per-app assets are not cached by default, so this is an explicit opt-in and the
+   list is built from url_for rather than written out, so it cannot drift from what is linked. #}
+<div class="mb-loading" id="mb-loading" role="status" aria-live="polite"
+  data-boot-assets='{{ mb_boot_assets|tojson }}'>
+  <div class="mb-loading-inner">
+    <div class="mb-loading-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+    <p class="mb-loading-text" aria-hidden="true">
+      {%- for ch in mb_loading_label -%}
+      <span class="mb-loading-ch" style="animation-delay:{{ loop.index0 * 55 }}ms">{% if ch == " " %}&#160;{% else %}{{ ch }}{% endif %}</span>
+      {%- endfor -%}
+    </p>
+    <span class="mb-loading-sr">{{ mb_loading_label }}</span>
+    <div class="mb-loading-bar" aria-hidden="true"><span></span></div>
+  </div>
+</div>
+<script>
+  (function () {
+    "use strict";
+    var el = document.getElementById("mb-loading");
+    if (!el) return;
+
+    var MIN_VISIBLE_MS = 420;   // below this the animation reads as a flicker, not a loading screen
+    var STYLE_WAIT_MS = 5000;   // ceiling on waiting for a stylesheet that no longer blocks paint
+    var FAILSAFE_MS = 12000;    // this screen must never be able to trap the page behind it
+    var started = Date.now();
+    var hidden = false;
+    var waiting = false;
+
+    // masterbuilder.css no longer blocks rendering, which is what lets this screen paint on time —
+    // and is exactly why lifting it is no longer safe the moment the app has booted. Uncovering
+    // before the stylesheet has applied would reveal the unstyled page this screen exists to hide.
+    // `--mb-css` is the sentinel masterbuilder.css sets, and it is the honest test: it is true only
+    // once the CSSOM really contains those rules, whether they came from the network or the service
+    // worker's boot cache.
+    function styled() {
+      return getComputedStyle(document.documentElement)
+        .getPropertyValue("--mb-css").trim() === "1";
+    }
+
+    function finish() {
+      if (hidden) return;
+      hidden = true;
+      window.setTimeout(function () {
+        el.classList.add("is-gone");
+        window.setTimeout(function () { el.setAttribute("hidden", ""); }, 320);
+      }, Math.max(0, MIN_VISIBLE_MS - (Date.now() - started)));
+    }
+
+    function hide() {
+      if (hidden || waiting) return;
+      waiting = true;
+      var giveUpAt = Date.now() + STYLE_WAIT_MS;
+      // setTimeout rather than requestAnimationFrame: rAF does not fire in a background tab, so an
+      // app restored from one would stay covered indefinitely.
+      (function whenStyled() {
+        if (styled() || Date.now() >= giveUpAt) { finish(); return; }
+        window.setTimeout(whenStyled, 32);
+      })();
+    }
+
+    // masterbuilder.js calls this the moment the dashboard has finished booting.
+    window.mbLoading = { done: hide, startedAt: started };
+
+    // Two backstops, because a loading screen that outlives its app is worse than none: `load`
+    // covers a boot that threw before calling done(), and the timer covers a `load` that never
+    // fires because some subresource stalled. The timer calls finish() rather than hide(), so the
+    // hard release cannot itself be held up waiting for a stylesheet that is never coming.
+    window.addEventListener("load", function () { window.setTimeout(hide, 80); });
+    window.setTimeout(finish, FAILSAFE_MS);
+
+    // --- Keep the boot assets locally --------------------------------------------------------
+    // First load pays for masterbuilder.css/js over the network; from then on the service worker
+    // answers them out of Cache Storage, so the render-blocking CSS is already local and this
+    // screen paints as soon as the HTML lands. Asked for after `load` so it never competes with
+    // the very fetches it is caching.
+    var urls = [];
+    try { urls = JSON.parse(el.getAttribute("data-boot-assets") || "[]"); } catch (e) { urls = []; }
+    if (urls.length && "serviceWorker" in navigator) {
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.ready.then(function (reg) {
+          if (reg && reg.active) reg.active.postMessage({ type: "cache-boot-assets", urls: urls });
+        }).catch(function () { /* no service worker: the screen still works, just not cached */ });
+      });
+    }
+  })();
+</script>
+
+<main class="mb">
+  <div class="mb-langbar">
+    <div class="mb-lang" role="group" aria-label="Language / Ngôn ngữ">
+      <button type="button" class="mb-lang-btn" data-lang="en" aria-pressed="true">English</button>
+      <button type="button" class="mb-lang-btn" data-lang="vi" aria-pressed="false">Tiếng Việt</button>
+    </div>
+  </div>
+
+  <section class="hero hero-sub">
+    <h1>MasterBuilder</h1>
+    <p class="lede" data-i18n="lede">A task queue that agent sessions pull work from. Add tasks here; an agent claims
+      each one by removing it, so two agents never do the same work.</p>
+  </section>
+
+  <div class="mb-tabs" role="tablist" aria-label="MasterBuilder views">
+    <button class="mb-tab is-active" id="mb-tab-builder" type="button" role="tab"
+      aria-selected="true" aria-controls="mb-panel-builder" data-i18n="tab.builder">Task builder</button>
+    <button class="mb-tab" id="mb-tab-queue" type="button" role="tab"
+      aria-selected="false" aria-controls="mb-panel-queue"><span data-i18n="tab.queue">Queue</span>
+      <span id="mb-count" class="mb-count">0</span></button>
+    {% if is_admin_user %}
+    <button class="mb-tab" id="mb-tab-admin" type="button" role="tab"
+      aria-selected="false" aria-controls="mb-panel-admin" data-i18n="tab.admin">admin</button>
+    {% endif %}
+    <button class="mb-tab" id="mb-tab-stat" type="button" role="tab"
+      aria-selected="false" aria-controls="mb-panel-stat" data-i18n="tab.stat">Stat</button>
+  </div>
+
+  <section class="mb-card mb-panel" id="mb-panel-builder" role="tabpanel"
+    aria-labelledby="mb-tab-builder">
+    <h2 data-i18n="builder.heading">Task builder</h2>
+    {% if auth_enabled and not signed_in %}
+    <p class="mb-note mb-note-warn" data-i18n="builder.signinWarn">Sign in to see the apps you own and file tasks for them.</p>
+    {% endif %}
+    <div id="mb-account" class="mb-account" hidden>
+      <strong id="mb-account-role"></strong>
+      <span id="mb-account-usage" class="mb-account-usage"></span>
+      <p id="mb-account-note" class="mb-note"></p>
+      <button id="mb-upgrade" class="mb-btn" type="button" data-i18n="account.requestUpgrade">Request upgrade</button>
+    </div>
+    <form id="mb-add" class="mb-form" autocomplete="off">
+      <label class="mb-field">
+        <span data-i18n="field.appName">App name</span>
+        <select id="mb-app" class="mb-input mb-select" required {% if auth_enabled and not signed_in %}disabled{% endif %}>
+          {% for app in apps %}
+          <option value="{{ app }}">{{ app }}</option>
+          {% endfor %}
+          {% if is_admin_user %}
+          <option value="AppBunker">AppBunker</option>
+          {% endif %}
+          <option value="__new__" data-i18n="option.newApp" {% if auth_enabled and not signed_in %}disabled{% endif %}>Create a new app…</option>
+        </select>
+      </label>
+      <label class="mb-field" id="mb-newapp-field" hidden>
+        <span data-i18n="field.newAppName">New app name</span>
+        <input id="mb-newapp" class="mb-input" type="text"
+          data-i18n-placeholder="placeholder.newApp"
+          placeholder="Name of the new app to build" />
+      </label>
+      <div id="mb-instruction-group">
+        <div class="mb-field mb-field-instruction">
+          <div class="mb-field-head">
+            <label class="mb-field-label" for="mb-instruction" data-i18n="field.instruction">Task instruction</label>
+            <div class="mb-field-actions">
+              <button type="button" class="mb-btn mb-btn-icon" id="mb-clear" hidden
+                aria-label="Clear the instruction" data-i18n-aria="clear.label"
+                title="Clear the instruction" data-i18n-title="clear.label">
+                <span class="mb-clear-icon" aria-hidden="true">✕</span>
+              </button>
+              <button type="button" class="mb-btn mb-btn-icon" id="mb-fs-open"
+                aria-label="Maximize" data-i18n-aria="fs.open" title="Maximize" data-i18n-title="fs.open">
+                <span class="mb-fs-icon" aria-hidden="true">⤢</span>
+              </button>
+            </div>
+          </div>
+          <div class="mb-talk-wave" id="mb-talk-wave" hidden aria-hidden="true">
+            <div class="mb-talk-wave-panel">
+              <div class="mb-talk-wave-bars" id="mb-talk-wave-bars"></div>
+            </div>
+          </div>
+          <textarea id="mb-instruction" class="mb-input mb-textarea" rows="8"
+            data-i18n-placeholder="placeholder.instruction"
+            placeholder="Describe the work the agent should do" required></textarea>
+        </div>
+        <!-- The live transcript, directly beneath the waveform strip so the two read as one
+             recording HUD: the bars say audio is arriving, this says what was heard. Finalised
+             words and the recogniser's in-flight hypothesis are separate spans, written adjacent
+             with no whitespace between them so the markup cannot inject a stray space. -->
+        <div class="mb-talk-transcript" id="mb-talk-transcript" hidden
+          data-i18n-aria="talk.transcriptAria" aria-label="Live transcript">
+          <p class="mb-talk-transcript-body" id="mb-talk-transcript-body"><span
+            class="mb-talk-transcript-final" id="mb-talk-transcript-final"></span><span
+            class="mb-talk-transcript-partial" id="mb-talk-transcript-partial"></span><span
+            class="mb-talk-transcript-empty" id="mb-talk-transcript-empty"
+            data-i18n="talk.transcriptEmpty">Your words appear here as you speak.</span></p>
+        </div>
+        <div class="mb-row mb-row-talk" id="mb-talk-row" hidden>
+          <button class="mb-btn mb-btn-talk" id="mb-talk" type="button" aria-pressed="false"
+                  data-sdk-url="{{ url_for('masterbuilder.static', filename='vendor/speech.sdk.bundle-min.js') }}">
+            <span class="mb-talk-dot" aria-hidden="true"></span>
+            <span class="mb-talk-airpods" id="mb-talk-airpods" hidden aria-hidden="true" title="">
+              <!-- AirPods glyph: two stems with their buds, drawn from currentColor so it
+                   inherits the button's state colour (including the listening red). -->
+              <svg viewBox="0 0 24 24" width="16" height="16" focusable="false" aria-hidden="true">
+                <path fill="currentColor" d="M8 2.5A3.5 3.5 0 0 0 4.5 6v2.2a3.5 3.5 0 0 0 2.6 3.39V18a2.4 2.4 0 0 0 4.8 0V6A3.5 3.5 0 0 0 8 2.5Zm0 1.8A1.7 1.7 0 0 1 9.7 6v3.9a1.7 1.7 0 1 1-3.4 0V6A1.7 1.7 0 0 1 8 4.3Zm8 -1.8A3.5 3.5 0 0 0 12.5 6v12a2.4 2.4 0 0 0 4.8 0v-6.41A3.5 3.5 0 0 0 19.5 8.2V6A3.5 3.5 0 0 0 16 2.5Zm0 1.8A1.7 1.7 0 0 1 17.7 6v3.9a1.7 1.7 0 1 1-3.4 0V6A1.7 1.7 0 0 1 16 4.3Z"/>
+              </svg>
+            </span>
+            <span class="mb-talk-label" data-i18n="talk.label">Talk to edit</span>
+          </button>
+          <span id="mb-talk-status" class="mb-note mb-talk-status" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+      <div class="mb-field mb-field-files">
+        <span class="mb-field-label" data-i18n="field.files">Files</span>
+        <p class="mb-note mb-files-hint" data-i18n="files.hint">Attach one or more files — pictures, audio, PDFs (optional).</p>
+        <div class="mb-files-controls">
+          <label class="mb-btn mb-btn-attach" for="mb-files">
+            <span data-i18n="files.add">Add files</span>
+          </label>
+          {# No `accept` filter: a task may need to carry anything the worker should look at — a
+             screenshot, a voice memo, a specification PDF, a log. The size caps in store.py are
+             what bound it, not the file type. #}
+          <input id="mb-files" class="mb-files-input" type="file" multiple />
+          <span id="mb-files-count" class="mb-note mb-files-count" hidden></span>
+        </div>
+        <ul id="mb-files-list" class="mb-files-list"></ul>
+        <p id="mb-files-error" class="mb-note mb-note-warn" hidden></p>
+      </div>
+      <div class="mb-row">
+        <button class="mb-btn mb-btn-primary" type="submit" data-i18n="btn.addTask" {% if auth_enabled and not signed_in %}disabled{% endif %}>Add task</button>
+      </div>
+      <p id="mb-add-note" class="mb-note" hidden></p>
+    </form>
+    <details class="mb-advanced" id="mb-advanced">
+      <summary data-i18n="advanced.heading">Advanced</summary>
+      <label class="mb-field mb-advanced-model">
+        <span data-i18n="field.model">Selected LLM Model</span>
+        <select id="mb-model" class="mb-input mb-select" {% if auth_enabled and not signed_in %}disabled{% endif %}>
+          <option value="" data-i18n="option.anyModel">Any available model</option>
+        </select>
+        <span class="mb-note" data-i18n="model.hint">Choices come from registered agents with a fresh heartbeat.</span>
+      </label>
+      <details class="mb-agents" id="mb-agents">
+        <summary data-i18n="agents.heading">Registered agents</summary>
+        <p class="mb-note" data-i18n="agents.hint">Online agents appear here while they send heartbeats.</p>
+        <p id="mb-agents-error" class="mb-note mb-note-warn" hidden></p>
+        <ul id="mb-agents-list" class="mb-agents-list"></ul>
+      </details>
+    </details>
+  </section>
+
+  <section class="mb-card mb-panel" id="mb-panel-queue" role="tabpanel"
+    aria-labelledby="mb-tab-queue" hidden>
+    <div class="mb-queue-head mb-queue-head-bare">
+      <button id="mb-refresh" class="mb-btn" type="button" data-i18n="btn.refresh">Refresh</button>
+    </div>
+    <div id="mb-bulk-actions" class="mb-bulk-actions" {% if not can_manage_queue %}hidden{% endif %}>
+      <span id="mb-selected-count" class="mb-bulk-count" aria-live="polite"></span>
+      <label class="mb-bulk-action">
+        <span data-i18n="bulk.action">Action</span>
+        <select id="mb-bulk-action" class="mb-input mb-select">
+          <option value="requeue" data-i18n="bulk.requeue">Requeue</option>
+          <option value="complete" data-i18n="bulk.complete">Mark as done</option>
+          <option value="remove" data-i18n="bulk.remove">Remove</option>
+        </select>
+      </label>
+      <button id="mb-bulk-apply" class="mb-btn mb-btn-primary" type="button" data-i18n="bulk.apply">Apply</button>
+      <button id="mb-bulk-clear" class="mb-btn" type="button" data-i18n="bulk.clear">Clear</button>
+    </div>
+    <p id="mb-board-error" class="mb-note mb-note-warn" hidden></p>
+    <p id="mb-stalled" class="mb-note mb-note-warn mb-stalled" role="status" aria-live="polite" hidden></p>
+    <p id="mb-email-health" class="mb-note mb-note-warn mb-stalled" role="status" aria-live="polite" hidden></p>
+
+    <div class="mb-board">
+      <div class="mb-tablewrap" data-board="pending">
+        <div class="mb-table-head">
+          <h3><span data-i18n="board.pending">Pending</span> <span class="mb-count" data-count="pending">0</span></h3>
+        </div>
+        <div class="mb-table-scroll">
+          <table class="mb-table">
+            <thead>
+              <tr><th class="mb-col-select"><input class="mb-select-all" type="checkbox" data-board="pending"
+                    data-i18n-aria="bulk.selectAll" aria-label="Select all visible tasks" /></th><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
+                <th class="mb-col-when" data-i18n="col.added">Added</th></tr>
+            </thead>
+            <tbody data-rows="pending"></tbody>
+          </table>
+        </div>
+        <div class="mb-pager" data-pager="pending"></div>
+      </div>
+
+      <div class="mb-tablewrap" data-board="running">
+        <div class="mb-table-head">
+          <h3><span data-i18n="board.running">Running</span> <span class="mb-count" data-count="running">0</span></h3>
+        </div>
+        <div class="mb-table-scroll">
+          <table class="mb-table">
+            <thead>
+              <tr><th class="mb-col-select"><input class="mb-select-all" type="checkbox" data-board="running"
+                    data-i18n-aria="bulk.selectAll" aria-label="Select all visible tasks" /></th><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
+                <th class="mb-col-when" data-i18n="col.claimed">Claimed</th></tr>
+            </thead>
+            <tbody data-rows="running"></tbody>
+          </table>
+        </div>
+        <div class="mb-pager" data-pager="running"></div>
+      </div>
+
+      <div class="mb-tablewrap" data-board="completed">
+        <div class="mb-table-head">
+          <h3><span data-i18n="board.completed">Completed</span> <span class="mb-count" data-count="completed">0</span></h3>
+        </div>
+        <div class="mb-table-scroll">
+          <table class="mb-table">
+            <thead>
+              <tr><th class="mb-col-select"><input class="mb-select-all" type="checkbox" data-board="completed"
+                    data-i18n-aria="bulk.selectAll" aria-label="Select all visible tasks" /></th><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
+                <th class="mb-col-when" data-i18n="col.completed">Completed</th>
+                <th class="mb-col-dur" data-i18n="col.runDur">Running</th><th class="mb-col-dur" data-i18n="col.waitDur">Waiting</th>
+                <th class="mb-col-cost" data-i18n="col.cost">Cost</th></tr>
+            </thead>
+            <tbody data-rows="completed"></tbody>
+          </table>
+        </div>
+        <div class="mb-pager" data-pager="completed"></div>
+      </div>
+    </div>
+  </section>
+
+  {% if is_admin_user %}
+  <section class="mb-card mb-panel" id="mb-panel-admin" role="tabpanel"
+    aria-labelledby="mb-tab-admin" hidden>
+    <div class="mb-queue-head">
+      <h2 data-i18n="admin.heading">User administration</h2>
+      <button id="mb-admin-refresh" class="mb-btn" type="button" data-i18n="btn.refresh">Refresh</button>
+    </div>
+    <p id="mb-admin-error" class="mb-note mb-note-warn" hidden></p>
+    <div class="mb-admin-section">
+      <h3 data-i18n="admin.users">Users</h3>
+      <div class="mb-table-scroll">
+        <table class="mb-table mb-admin-table">
+          <thead><tr><th data-i18n="admin.email">Email</th><th data-i18n="admin.role">Role</th>
+            <th data-i18n="admin.tasks">Tasks</th><th data-i18n="admin.request">Upgrade</th></tr></thead>
+          <tbody id="mb-admin-users"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="mb-admin-section">
+      <h3 data-i18n="admin.requests">Pending requests</h3>
+      <div class="mb-table-scroll">
+        <table class="mb-table mb-admin-table">
+          <thead><tr><th data-i18n="admin.email">Email</th><th data-i18n="admin.message">Message</th>
+            <th data-i18n="admin.created">Requested</th><th data-i18n="admin.action">Action</th></tr></thead>
+          <tbody id="mb-admin-requests"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="mb-card mb-panel" id="mb-panel-stat" role="tabpanel"
+    aria-labelledby="mb-tab-stat" hidden>
+    <div class="mb-queue-head">
+      <h2 data-i18n="stat.heading">Statistics</h2>
+      <button id="mb-stat-refresh" class="mb-btn" type="button" data-i18n="btn.refresh">Refresh</button>
+    </div>
+    <p id="mb-stat-error" class="mb-note mb-note-warn" hidden></p>
+    <p class="mb-note mb-stat-note" data-i18n="stat.tzNote">Time buckets are in UTC.</p>
+
+    <div class="mb-stat-cards" id="mb-stat-cards"></div>
+
+    <h3 class="mb-stat-subhead" data-i18n="stat.perApp">Tasks per app</h3>
+    <div class="mb-stat-block" id="mb-stat-app"></div>
+
+    <div class="mb-stat-toolbar" role="tablist" aria-label="Breakdown">
+      <button class="mb-seg is-active" type="button" data-view="day" data-i18n="stat.byDay">By day</button>
+      <button class="mb-seg" type="button" data-view="week" data-i18n="stat.byWeek">By week</button>
+      <button class="mb-seg" type="button" data-view="user" data-i18n="stat.byUser">By user</button>
+    </div>
+    <div class="mb-stat-block" id="mb-stat-view"></div>
+  </section>
+
+  <div class="mb-overlay" id="mb-confirm" hidden role="dialog" aria-modal="true"
+    aria-labelledby="mb-confirm-title">
+    <div class="mb-overlay-card">
+      <h2 id="mb-confirm-title" data-i18n="confirm.title">Confirm task</h2>
+      <p class="mb-confirm-lede" id="mb-confirm-lede" data-i18n="confirm.lede">Please confirm that you want to add this task.</p>
+      <dl class="mb-confirm-meta">
+        <dt data-i18n="confirm.app">App</dt>
+        <dd id="mb-confirm-app"></dd>
+      </dl>
+      <div class="mb-confirm-model">
+        <label class="mb-confirm-inst-label" for="mb-confirm-model"
+          data-i18n="confirm.model">Model</label>
+        <select id="mb-confirm-model" class="mb-input mb-select">
+          <option value="" data-i18n="option.anyModel">Any available model</option>
+        </select>
+        <p class="mb-note mb-confirm-model-hint" data-i18n="confirm.modelHint">Change the model here if you want a different one to pick this task up.</p>
+      </div>
+      <p class="mb-confirm-inst-label" data-i18n="confirm.instruction">Task instruction</p>
+      <div class="mb-confirm-inst" id="mb-confirm-instruction"></div>
+      <div class="mb-confirm-pics-wrap" id="mb-confirm-files-wrap" hidden>
+        <p class="mb-confirm-inst-label" data-i18n="confirm.files">Files</p>
+        <div class="mb-confirm-pics" id="mb-confirm-files"></div>
+      </div>
+      <div class="mb-overlay-actions">
+        <button class="mb-btn" id="mb-confirm-back" type="button" data-i18n="btn.back">Back to edit</button>
+        <button class="mb-btn mb-btn-primary" id="mb-confirm-submit" type="button">
+          <span data-i18n="btn.submit">Submit</span>
+          <span class="mb-submit-spinner" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="mb-overlay mb-fs" id="mb-fs" hidden role="dialog" aria-modal="true"
+    aria-labelledby="mb-fs-title">
+    <div class="mb-fs-card">
+      <div class="mb-fs-head">
+        <h2 id="mb-fs-title" data-i18n="fs.title">Task instruction</h2>
+        <button type="button" class="mb-btn mb-btn-icon" id="mb-fs-close"
+          aria-label="Minimize" data-i18n-aria="fs.close" title="Minimize" data-i18n-title="fs.close">
+          <span class="mb-fs-icon" aria-hidden="true">⤡</span>
+        </button>
+      </div>
+      <div class="mb-fs-body" id="mb-fs-body"></div>
+    </div>
+  </div>
+
+  <div class="mb-overlay mb-fs" id="mb-report" hidden role="dialog" aria-modal="true"
+    aria-labelledby="mb-report-title">
+    <div class="mb-fs-card">
+      <div class="mb-fs-head">
+        <h2 id="mb-report-title" data-i18n="report.title">Completion report</h2>
+        <button type="button" class="mb-btn mb-btn-icon" id="mb-report-close"
+          aria-label="Close" data-i18n-aria="report.close" title="Close" data-i18n-title="report.close">
+          <span class="mb-fs-icon" aria-hidden="true">✕</span>
+        </button>
+      </div>
+      <div class="mb-report-meta" id="mb-report-meta"></div>
+      <div class="mb-fs-body mb-report-body" id="mb-report-body"></div>
+    </div>
+  </div>
+</main>
+{% endblock %}
+
+{% block scripts %}
+{# The platform's voice-to-text engine — this app's own "Talk to edit" recogniser, moved to
+   `static/js/dictation.js` so Fate Reader's Hỏi đáp box runs on the same one. It must execute before
+   the page script, which creates its dictation on it. #}
+<script src="{{ url_for('static', filename='js/dictation.js') }}"></script>
+<script src="{{ url_for('masterbuilder.static', filename='js/masterbuilder.js') }}"></script>
+{% endblock %}

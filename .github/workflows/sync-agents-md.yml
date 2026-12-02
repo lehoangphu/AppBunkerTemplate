@@ -1,0 +1,59 @@
+name: Sync AGENTS.md to Child Repos
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'AGENTS.md'
+      - '.github/sync-targets.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout AppBunkerTemplate
+        uses: actions/checkout@v4
+
+      - name: Sync AGENTS.md to targets
+        env:
+          GH_SYNC_TOKEN: ${{ secrets.GH_SYNC_TOKEN }}
+        run: |
+          if [ -z "$GH_SYNC_TOKEN" ]; then
+            echo "::error::GH_SYNC_TOKEN secret is missing"
+            exit 1
+          fi
+
+          if [ ! -f ".github/sync-targets.json" ]; then
+            echo "No .github/sync-targets.json found. Skipping."
+            exit 0
+          fi
+
+          REPOS=$(jq -r '.[]' .github/sync-targets.json)
+
+          for repo in $REPOS; do
+            echo "=== Syncing to $repo ==="
+            rm -rf /tmp/target_repo
+            if git clone --depth 1 "https://x-access-token:${GH_SYNC_TOKEN}@github.com/${repo}.git" /tmp/target_repo; then
+              cp AGENTS.md /tmp/target_repo/AGENTS.md
+              cd /tmp/target_repo
+              if [ -n "$(git status --porcelain AGENTS.md)" ]; then
+                git config user.name "github-actions[bot]"
+                git config user.email "github-actions[bot]@users.noreply.github.com"
+                git add AGENTS.md
+                git commit -m "Sync AGENTS.md from AppBunkerTemplate"
+                git push origin main
+                echo "Successfully pushed AGENTS.md to $repo"
+              else
+                echo "AGENTS.md is already up to date in $repo"
+              fi
+              cd - > /dev/null
+              rm -rf /tmp/target_repo
+            else
+              echo "::warning::Failed to clone $repo. Skipping."
+            fi
+          done

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Offline — Prototype</title>
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: grid;
+        place-items: center;
+        padding: max(1.5rem, env(safe-area-inset-top)) 1.5rem;
+        background: #0f1020;
+        color: #f4f4f8;
+        font-family: Inter, "Segoe UI", -apple-system, BlinkMacSystemFont, Helvetica, Arial,
+          sans-serif;
+        text-align: center;
+      }
+      .card {
+        max-width: 22rem;
+      }
+      .mark {
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 1.25rem;
+        border-radius: 14px;
+        background: #e0301e;
+        display: grid;
+        place-items: center;
+      }
+      .mark span {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #0f1020;
+      }
+      h1 {
+        font-size: 1.35rem;
+        margin: 0 0 0.5rem;
+      }
+      p {
+        margin: 0 0 1.5rem;
+        line-height: 1.5;
+        color: #b9b9c6;
+      }
+      button {
+        font: inherit;
+        font-size: 1rem;
+        border: 0;
+        border-radius: 10px;
+        padding: 0.65rem 1.3rem;
+        background: #4b4ea3;
+        color: #fff;
+        cursor: pointer;
+      }
+      button:active {
+        transform: translateY(1px);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="mark" aria-hidden="true"><span></span></div>
+      <h1>You're offline</h1>
+      <p>This app needs a connection to load. Check your network and try again.</p>
+      <button type="button" onclick="location.reload()">Retry</button>
+    </div>
+  </body>
+</html>

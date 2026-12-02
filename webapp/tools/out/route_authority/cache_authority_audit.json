@@ -1,0 +1,50 @@
+{
+  "rows": [
+    {
+      "code": "A",
+      "offKey": "7d7440b2a1d9dffcb43b411915048b28b2328b858e2cfd4eb793370048813d4c",
+      "onKey": "311f4637ed174649bec59f8be765083d52abd673cd872041d05f1135d228d1e5",
+      "distinct": true
+    },
+    {
+      "code": "B",
+      "offKey": "3dea3aba6fd39b52f80eb76e2f860a055e66721b4b747992ff771109b3f6d377",
+      "onKey": "98da1e26b8b9297c8e37ea9f18bbbad0a96bffff3e4373e60b4ffc54e164301c",
+      "distinct": true
+    },
+    {
+      "code": "C",
+      "offKey": "2446406497b69382b265dfb167f6fddb32c15ebd24450ed059b68f936b00a2f1",
+      "onKey": "ea497c4ad94de9a7729d62e3b440a60b561f0945410920c9d8f567b432488dab",
+      "distinct": true
+    },
+    {
+      "code": "D",
+      "offKey": "a91a08ebc56c9be21279e8a46c3f3863220c5929f5e267f295c8c87ebb313594",
+      "onKey": "7816f589eae41f2da9effb2c311477d0055b26167774ecc502b268b417b70267",
+      "distinct": true
+    },
+    {
+      "code": "E",
+      "offKey": "e974f04004b5ef85d8100dc1b4c7ea1bd0c2a058ee0086dcc6541bdacd3caf55",
+      "onKey": "efa8b5f9ef53656fb9617ab355025af1fc1f07f28e9883d7dd30c18f4d8d064d",
+      "distinct": true
+    },
+    {
+      "code": "F",
+      "offKey": "1591eebe8c29e8ee493604dcf061b56c238504ed8ad72a19d5118f1fcce23f4b",
+      "onKey": "2b007eca00e0c3669c9edb886163f94163fbb5b2cf182499c036edbc589fcdcd",
+      "distinct": true
+    },
+    {
+      "code": "G",
+      "offKey": "cd1e4e2594b97657475dd71bd36d6daf21cb2819ad72b4446f4acb19319f32af",
+      "onKey": "c112ba2bcb97973d7c01692f00ae6f6e590bc3645a6000bcf7a09583b881bd7c",
+      "distinct": true
+    }
+  ],
+  "allDistinct": true,
+  "oldKeyUnchanged": true,
+  "legacyKey": "7d7440b2a1d9dffcb43b411915048b28b2328b858e2cfd4eb793370048813d4c",
+  "note": "OLD carries the empty pipeline token on purpose: both directions are separated because NEW writes under a key OLD cannot form, and no cached reading is orphaned merely by shipping the wiring."
+}

@@ -1,0 +1,207 @@
+name: MasterBuilder queue watchdog
+
+# The watchdog for the dispatcher must not live on the machine it watches.
+#
+# Dispatch runs through managed OS services or legacy scheduled workers. Legacy agents park on
+# `POST /wait`, and their dropped claims are requeued by the stale sweep. Managed claims instead
+# pause for explicit operator review, as do interrupted legacy notifications; an empty ready queue
+# must not hide those failures.
+#
+# It cannot cover the machine being asleep, the app being closed, or the scheduler itself being
+# switched off. Those are exactly the states where nothing local is left to raise a hand, which is
+# why this check runs here instead: GitHub's infrastructure has no shared failure domain with that
+# desktop, so "the dispatcher is gone" and "the dispatcher says it is fine" can never be the same
+# observation.
+#
+# `masterbuilder.md` nominated this step in as many words: "stalled is reported, not acted on ... If
+# every worker dies at 3 a.m. the queue still waits for a human to look."
+#
+# One assumption above turned out to be false, and the fleet check exists because of it. "A crashed
+# agent is replaced by the next scheduled one" is only true if the crashed run *ends*. A scheduled
+# run that never terminates keeps its workflow shut, because the scheduler skips a workflow whose
+# previous run is still active — so that worker is gone until a human intervenes. Worse, every alarm
+# below is conditioned on ready work existing, so with an empty queue the whole check was silent:
+# measured, two of five workers were dead for 63 and 37 hours while this job printed "Queue healthy"
+# every 15 minutes. `fleet.dormant` reports the models that have stopped being served, and needs no
+# ready work to notice.
+
+on:
+  schedule:
+    # Every 15 minutes. The queue's own stale timeout is 30 minutes, so this is comfortably inside
+    # the window where a stranded task is still worth shouting about rather than already requeued.
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+# `GET /masterbuilder/config` is deliberately tokenless — the whole point of that endpoint is that
+# the stall signal survives every worker being dead, including whoever was holding a token. So this
+# job needs no secret, and can therefore run from a fork or a re-run without any privileged setup.
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # Each deployment supplies its own queue; a template must never watch the source instance.
+    if: ${{ vars.MASTERBUILDER_PRODUCTION_URL != '' }}
+    runs-on: ubuntu-latest
+    env:
+      MASTERBUILDER_PRODUCTION_URL: ${{ vars.MASTERBUILDER_PRODUCTION_URL }}
+    steps:
+      - name: Ask the queue whether anything is listening
+        id: probe
+        run: |
+          set -uo pipefail
+          URL="${MASTERBUILDER_PRODUCTION_URL%/}/config"
+
+          # Three attempts before believing it. A single failed curl is far more likely to be a
+          # transient App Service blip than a genuine outage, and a watchdog that cries wolf gets
+          # muted — which costs more than having no watchdog at all.
+          for attempt in 1 2 3; do
+            if body=$(curl -fsS --max-time 30 "$URL"); then
+              echo "$body" > config.json
+              break
+            fi
+            echo "attempt $attempt failed"
+            body=""
+            sleep 10
+          done
+
+          if [ -z "${body:-}" ]; then
+            echo "unreachable=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "unreachable=false" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+
+          with open("config.json", encoding="utf-8") as handle:
+              cfg = json.load(handle)
+
+          queue = cfg.get("queue") or {}
+          # Every field degrades to null when the database is down; treat "unknown" as "not stalled"
+          # so a database outage is reported as its own thing rather than as a phantom stall.
+          ready = queue.get("ready") or 0
+          age = queue.get("readyOldestAgeSeconds") or 0
+          stalled = bool(queue.get("stalled"))
+          managed_paused = queue.get("managedPaused") or 0
+          unserved = queue.get("unservedModels") or []
+
+          # Fleet liveness is independent of the queue: every check above needs ready work to exist
+          # before it can fire, so an empty queue silences all of them while workers die.
+          fleet = cfg.get("fleet") or {}
+          dormant = fleet.get("dormant") or []
+          # "model (Nh)" per stopped worker, longest-silent first — the server already sorted them.
+          summary = ", ".join(
+              f"{d.get('model')} ({round((d.get('silentSeconds') or 0) / 3600)}h)" for d in dormant
+          )
+
+          print(f"ready={ready}")
+          print(f"age={int(age)}")
+          print(f"stalled={str(stalled).lower()}")
+          print(f"managed_paused={int(managed_paused)}")
+          print(f"unserved={','.join(unserved)}")
+          print(f"waiting={cfg.get('waiting') or 0}")
+          print(f"doc_version={cfg.get('agentDocVersion') or 0}")
+          print(f"live={','.join(fleet.get('live') or [])}")
+          print(f"dormant_count={len(dormant)}")
+          print(f"dormant={summary}")
+          PY
+
+      - name: Report
+        # Values are passed through the environment, never interpolated into the script body.
+        # `unserved` and `dormant` carry model names an agent chose at registration, and a
+        # `${{ }}` substitution would splice those straight into the shell source — the classic
+        # workflow script-injection shape. The server also sanitises the labels; these are two
+        # independent defences because either one alone is a single point of failure.
+        env:
+          UNREACHABLE: ${{ steps.probe.outputs.unreachable }}
+          READY: ${{ steps.probe.outputs.ready }}
+          AGE: ${{ steps.probe.outputs.age }}
+          STALLED: ${{ steps.probe.outputs.stalled }}
+          MANAGED_PAUSED: ${{ steps.probe.outputs.managed_paused }}
+          UNSERVED: ${{ steps.probe.outputs.unserved }}
+          WAITING: ${{ steps.probe.outputs.waiting }}
+          DORMANT_COUNT: ${{ steps.probe.outputs.dormant_count }}
+          DORMANT: ${{ steps.probe.outputs.dormant }}
+          LIVE: ${{ steps.probe.outputs.live }}
+        run: |
+          set -uo pipefail
+
+          if [ "${UNREACHABLE:-}" = "true" ]; then
+            echo "::error title=MasterBuilder unreachable::/masterbuilder/config did not answer after 3 attempts."
+            echo "The site may be down, or DNS/TLS may have broken. Check /health first."
+            exit 1
+          fi
+
+          # Defaults, so `set -u` cannot abort the job when an older deploy omits a field.
+          READY="${READY:-0}"
+          AGE="${AGE:-0}"
+          STALLED="${STALLED:-false}"
+          MANAGED_PAUSED="${MANAGED_PAUSED:-0}"
+          WAITING="${WAITING:-0}"
+          DORMANT_COUNT="${DORMANT_COUNT:-0}"
+
+          echo "ready=$READY  oldest=${AGE}s  stalled=$STALLED  waiting=$WAITING  unserved=[${UNSERVED:-}]"
+          echo "fleet live=[${LIVE:-}]  dormant=[${DORMANT:-}]"
+          echo "managedPaused=$MANAGED_PAUSED"
+
+          # Paused claims remain running, not ready. Report independently, without suppressing
+          # the existing stall/age alarms when both problems are present.
+          if [ "$MANAGED_PAUSED" -gt 0 ]; then
+            echo "::error title=MasterBuilder tasks paused::$MANAGED_PAUSED task(s) paused and require review. Check each task's reason. For managed tasks, inspect supervisor status before explicitly resuming or requeueing. For interrupted legacy notifications, check the email outcome before manual dashboard recovery. Do not automatically rerun tasks or restart workers to bypass the pause."
+          fi
+
+          # Fleet liveness also does not need ready work. A legacy worker whose scheduled run never
+          # terminates permanently disables its own trigger (docs/agent.md §0.2), so it does not
+          # come back on its own and no amount of waiting will fix it.
+          #
+          # Reported but not fatal: the queue may be perfectly well served by the workers that
+          # remain, and failing the job would then be crying wolf about capacity rather than
+          # correctness. It becomes an error only when the shortfall is also costing throughput,
+          # which the two checks below already detect.
+          if [ "${DORMANT_COUNT:-0}" -gt 0 ]; then
+            echo "::warning title=MasterBuilder worker stopped::$DORMANT_COUNT model(s) were being served and have gone quiet: $DORMANT. Live: [${LIVE:-none}]. For managed OS services, inspect supervisor status and review paused claims before explicitly resuming or requeueing. For legacy scheduled workers, check Copilot Automations for a run stuck 'running'; stop that run, then let its schedule restart it."
+          fi
+
+          # Two independent alarms, because they mean different things and want different fixes.
+          #
+          # `stalled` is the server's own verdict: ready work exists that nothing alive can claim.
+          # It is the precise signal, and it fires even when the age is still small. But it has
+          # three very different causes, and telling someone to check the wrong one wastes the
+          # alert:
+          #
+          #   - nothing is parked at all  -> the dispatcher really is down;
+          #   - the model went dormant    -> a workflow for it exists and has stopped, so the fix
+          #                                  is to restart that worker, NOT to re-file the task;
+          #   - agents ARE parked         -> they just do not serve that model, so the task was
+          #                                  filed against a model name no workflow runs (a retired
+          #                                  model, or a typo). Restarting the app fixes nothing.
+          #
+          # The middle case used to be reported as the last one, which sent people to re-file a
+          # perfectly good task against a different model instead of reviving the worker that was
+          # always meant to run it.
+          if [ "$STALLED" = "true" ]; then
+            if [ "${DORMANT_COUNT:-0}" -gt 0 ]; then
+              echo "::error title=MasterBuilder worker stopped::Ready work is unserved (${UNSERVED:-none}) and $DORMANT_COUNT model(s) that used to be served have gone quiet: $DORMANT. Do NOT re-file the task. Inspect managed OS service supervisor status, or check legacy Copilot Automations for a run stuck 'running' that prevents its schedule restarting it."
+            elif [ "$WAITING" -gt 0 ]; then
+              echo "::error title=MasterBuilder model unserved::$WAITING agent(s) are parked, but none can claim the ready work — its model is unserved (${UNSERVED:-none}). The dispatcher is healthy; the task is aimed at a model no worker serves. Re-file it against a live model, or configure a managed OS service or legacy scheduled worker for that one."
+            else
+              echo "::error title=MasterBuilder dispatcher down::Ready work (unserved models: ${UNSERVED:-none}) and NO agent is parked at all. Inspect managed OS services and supervisor status; for legacy scheduled workers, check that the Copilot app is open and its workflows are enabled and scheduled."
+            fi
+            exit 1
+          fi
+
+          # The age alarm catches the case `stalled` cannot see: an agent that is registered and
+          # heartbeating, so the model looks served, but is somehow not taking work. A queued task
+          # older than 25 minutes is about to hit the 30-minute stale sweep, so this is the last
+          # moment a human can act before the queue starts recycling work on its own.
+          if [ "$READY" -gt 0 ] && [ "$AGE" -gt 1500 ]; then
+            echo "::error title=MasterBuilder queue backing up::$READY task(s) ready and the oldest has waited ${AGE}s with $WAITING agent(s) parked. Nothing is stalled by the server's test, so an agent is alive but not claiming — inspect managed OS service supervisor status, or legacy Copilot Automations run history for failed runs."
+            exit 1
+          fi
+
+          if [ "$MANAGED_PAUSED" -gt 0 ]; then
+            exit 1
+          fi
+
+          echo "Queue healthy."

@@ -1,0 +1,68 @@
+{# Shared sign-in control, rendered on every app via base.html and in the home masthead. #}
+<div class="auth" data-auth>
+  {% if current_user %}
+    {% if current_user.picture %}
+    <img class="auth-avatar" src="{{ current_user.picture }}" alt="" referrerpolicy="no-referrer" />
+    {% endif %}
+    <span class="auth-name" title="{{ current_user.email or '' }}">{{ current_user.name }}</span>
+    <form class="auth-form" method="post" action="{{ url_for('auth.logout') }}" target="_top">
+      <input type="hidden" name="next" value="{{ request.full_path }}" />
+      <button class="auth-btn" type="submit">Sign out</button>
+    </form>
+  {% else %}
+    <button class="auth-btn" type="button" data-auth-open>Sign in</button>
+  {% endif %}
+</div>
+
+{% if not current_user %}
+<div class="auth-modal" data-auth-modal hidden>
+  <div class="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-dialog-title">
+    <button class="auth-modal-close" type="button" data-auth-close aria-label="Close">&times;</button>
+    <h2 id="auth-dialog-title">Sign in</h2>
+    <div class="auth-tabs" role="tablist" aria-label="Account actions">
+      <button class="auth-tab is-active" type="button" role="tab" aria-selected="true" data-auth-tab="signin">Sign in</button>
+      <button class="auth-tab" type="button" role="tab" aria-selected="false" data-auth-tab="signup">Sign up</button>
+    </div>
+    <form class="auth-modal-form" data-auth-form="signin" method="post" action="{{ url_for('auth.login') }}">
+      <input type="hidden" name="next" value="{{ request.full_path }}" />
+      <label for="modal-signin-username">Username</label>
+      <input id="modal-signin-username" name="username" type="text" autocomplete="username" required />
+      <label for="modal-signin-password">Password</label>
+      <input id="modal-signin-password" name="password" type="password" autocomplete="current-password" required />
+      <button class="auth-btn auth-submit" type="submit">Sign in</button>
+    </form>
+    <form class="auth-modal-form" data-auth-form="signup" method="post" action="{{ url_for('auth.signup') }}" hidden>
+      <input type="hidden" name="next" value="{{ request.full_path }}" />
+      <label for="modal-signup-username">Username</label>
+      <input id="modal-signup-username" name="username" type="text" autocomplete="username" required />
+      <label for="modal-signup-password">Password</label>
+      <input id="modal-signup-password" name="password" type="password" autocomplete="new-password" required />
+      <label for="modal-signup-email">Recovery email</label>
+      <input id="modal-signup-email" name="email" type="email" autocomplete="email" required />
+      <button class="auth-btn auth-submit" type="submit">Create account</button>
+    </form>
+  </div>
+</div>
+<script>
+  (() => {
+    const modal = document.querySelector('[data-auth-modal]');
+    const open = document.querySelector('[data-auth-open]');
+    if (!modal || !open) return;
+    const close = () => { modal.hidden = true; };
+    open.addEventListener('click', () => { modal.hidden = false; modal.querySelector('input').focus(); });
+    modal.querySelector('[data-auth-close]').addEventListener('click', close);
+    modal.addEventListener('click', (event) => { if (event.target === modal) close(); });
+    modal.querySelectorAll('[data-auth-tab]').forEach((tab) => tab.addEventListener('click', () => {
+      const mode = tab.dataset.authTab;
+      modal.querySelectorAll('[data-auth-tab]').forEach((item) => {
+        const active = item === tab;
+        item.classList.toggle('is-active', active);
+        item.setAttribute('aria-selected', active);
+      });
+      modal.querySelectorAll('[data-auth-form]').forEach((form) => { form.hidden = form.dataset.authForm !== mode; });
+      modal.querySelector(`[data-auth-form="${mode}"] input`).focus();
+    }));
+    document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !modal.hidden) close(); });
+  })();
+</script>
+{% endif %}

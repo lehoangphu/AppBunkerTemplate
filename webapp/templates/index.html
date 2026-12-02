@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+
+{% block title %}Prototype{% endblock %}
+
+{% block auth_chrome %}{% endblock %}
+
+{% block content %}
+<header class="masthead">
+  <div class="masthead-left">
+    <a class="wordmark" href="{{ url_for('index') }}">
+      <span class="mark" aria-hidden="true"></span>
+      Prototype
+    </a>
+    <a class="masthead-nav" id="app-back" href="{{ url_for('index') }}" hidden>&larr; All applications</a>
+  </div>
+  <div class="masthead-right">
+    <a class="masthead-open" id="app-open" href="#" target="_top" hidden title="Open in full view" aria-label="Open app in full view">
+      <span aria-hidden="true">&#8599;</span> Full view
+    </a>
+    {# Admins only. This is a display decision, not the access control: every /admin route checks
+       the role server-side, because a hidden button is not a gate and the URL is guessable.
+       target="_top" so it breaks out when an app is framed below the masthead. #}
+    {% if is_platform_admin %}
+    <a class="masthead-admin" href="{{ url_for('admin.index') }}" target="_top" title="AppBunker admin console">Admin</a>
+    {% endif %}
+    {% include "_auth.html" %}
+    <span class="status">
+      <span class="dot" aria-hidden="true"></span>
+      Live
+    </span>
+  </div>
+</header>
+
+<main class="launcher">
+  <div id="directory">
+    <section class="hero">
+      <h1>A quiet home for<br />small, useful apps.</h1>
+      <p class="lede">
+        Every app built here is listed below. Nothing more, nothing less.
+      </p>
+    </section>
+
+    <section class="directory-list" aria-labelledby="apps-heading">
+      <div class="section-head">
+        <h2 id="apps-heading">Applications</h2>
+        <div class="dir-controls">
+          <div class="dir-tools">
+            <div class="seg" id="app-sort" role="tablist" aria-label="Sort applications">
+              <button class="seg-btn is-on" type="button" role="tab" aria-selected="true" data-sort="latest">Latest</button>
+              <button class="seg-btn" type="button" role="tab" aria-selected="false" data-sort="popular">Popular</button>
+            </div>
+            <label class="dir-search">
+              <input id="app-search" type="search" placeholder="Search apps" autocomplete="off" spellcheck="false" aria-label="Search applications" />
+            </label>
+          </div>
+          <span class="count" id="app-count">{{ '%02d' % apps|length }}</span>
+        </div>
+      </div>
+
+      {% if apps %}
+      <ul class="grid" id="app-grid">
+        {% for item in apps %}
+        <li
+          data-slug="{{ item.slug }}"
+          data-name="{{ item.name }}"
+          data-desc="{{ item.description }}"
+          data-opens="{{ item.opens }}"
+          data-first-seen="{{ item.first_seen_at.isoformat() if item.first_seen_at else '' }}"
+        >
+          <a class="card" href="{{ item.url }}" data-app="{{ item.slug }}">
+            {% if item.tag %}<span class="tag">{{ item.tag }}</span>{% endif %}
+            <h3>{{ item.name }}</h3>
+            <p>{{ item.description }}</p>
+            <span class="go" aria-hidden="true">&rarr;</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+
+      <div class="empty" id="app-empty" hidden>
+        <p class="empty-title">No apps match your search</p>
+        <p class="empty-note">Try a different word.</p>
+      </div>
+      {% else %}
+      <div class="empty">
+        <p class="empty-title">No applications yet</p>
+        <p class="empty-note">
+          This is where apps will appear once the first one ships.
+        </p>
+      </div>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="app-frame" id="app-frame" hidden>
+    <!-- Permissions must be delegated explicitly: a framed page is denied geolocation and the wake
+         lock even on the same origin, which LegalRally needs. `web-share` is spelled out for the
+         same reason — Fate Reader hands the native share sheet a generated PDF file, and a frame
+         that is refused the feature falls back to a download the reader then cannot attach.
+         Install prompts are top-level only, so drivers are still nudged to the "Full view" button. -->
+    <iframe
+      id="app-iframe"
+      title="Application"
+      src="about:blank"
+      allow="geolocation; screen-wake-lock; microphone; autoplay; web-share; display-capture"
+    ></iframe>
+  </section>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/launcher.js') }}" defer></script>
+{% endblock %}

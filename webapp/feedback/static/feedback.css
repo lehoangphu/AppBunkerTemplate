@@ -1,0 +1,59 @@
+.feedback {
+  position: fixed;
+  right: 1rem;
+  bottom: calc(1rem + var(--safe-bottom));
+  z-index: 40;
+}
+.feedback-trigger,
+.feedback-tools button,
+.feedback-attach,
+.feedback-submit,
+.feedback-cancel {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  min-height: 2.5rem;
+  padding: 0.45rem 0.85rem;
+}
+.feedback-trigger { box-shadow: 0 0.35rem 1.25rem #0002; font-size: 0.875rem; }
+.feedback-trigger span { color: var(--accent); }
+.feedback-dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem - var(--safe-top) - var(--safe-bottom));
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0;
+  box-shadow: 0 1.5rem 5rem #0004;
+}
+.feedback-dialog::backdrop { background: #0008; }
+.feedback-form { padding: 1.25rem; }
+.feedback-head, .feedback-actions { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.feedback-kicker { color: var(--muted); font-size: 0.7rem; letter-spacing: 0.12em; margin: 0; text-transform: uppercase; }
+.feedback-head h2 { font-size: 1.25rem; margin: 0.2rem 0 0; }
+.feedback-close { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 1.5rem; }
+.feedback-note, .feedback-status { color: var(--muted); font-size: 0.875rem; }
+.feedback-label { display: block; font-size: 0.875rem; font-weight: 600; margin: 1rem 0 0.35rem; }
+.feedback-form textarea { border: 1px solid var(--line); border-radius: 0.4rem; background: var(--bg); color: var(--text); display: block; font: inherit; min-height: 7rem; padding: 0.7rem; resize: vertical; width: 100%; }
+.feedback-tools { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.8rem; }
+.feedback-tools button, .feedback-attach { font-size: 0.8rem; min-height: 2.2rem; }
+.feedback-tools button:disabled, .feedback-attach:has(input:disabled) { cursor: not-allowed; opacity: 0.45; }
+.feedback-attach input { height: 1px; opacity: 0; position: absolute; width: 1px; }
+.feedback-preview { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.7rem; }
+.feedback-chip { align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 0.3rem; color: var(--muted); display: inline-flex; font-size: 0.75rem; gap: 0.35rem; padding: 0.25rem 0.45rem; }
+.feedback-chip-remove { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 1rem; line-height: 1; padding: 0; }
+.feedback-status { min-height: 1.4rem; margin: 0.75rem 0; }
+.feedback-status[data-error="true"] { color: #b42318; }
+.feedback-submit { background: var(--accent); border-color: var(--accent); color: white; }
+.feedback-cancel { background: transparent; }
+.feedback-actions { justify-content: flex-end; margin-top: 1rem; }
+.feedback-annotator { align-items: center; background: #000b; display: flex; inset: 0; justify-content: center; padding: 1rem; position: fixed; z-index: 100; }
+.feedback-annotator-card { background: var(--surface); border-radius: 0.7rem; max-height: calc(100dvh - 2rem); max-width: min(56rem, 100%); padding: 0.7rem; }
+.feedback-annotator canvas { background: #111; display: block; max-height: calc(100dvh - 7rem); max-width: 100%; touch-action: none; }
+.feedback-annotator-card > div { display: flex; gap: 0.5rem; justify-content: flex-end; padding-top: 0.6rem; }
+.feedback-annotator button { border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text); cursor: pointer; font: inherit; min-height: 2.3rem; padding: 0.4rem 0.8rem; }
+@media (max-width: 42rem) { .feedback { bottom: calc(0.7rem + var(--safe-bottom)); right: 0.7rem; } .feedback-trigger { min-height: 2.8rem; } }

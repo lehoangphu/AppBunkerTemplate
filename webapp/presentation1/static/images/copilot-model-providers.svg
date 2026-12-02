@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1688" height="908" viewBox="0 0 1688 908" role="img" aria-label="Model providers, illustrative example">
+  <style>text{font-family:system-ui,sans-serif}.label{fill:#a5f0d2;font-size:44px}.value{fill:#f5f8fa;font-size:50px}</style>
+  <rect width="1688" height="908" rx="56" fill="#12303c"/>
+  <text x="105" y="145" fill="#f5f8fa" font-size="76" font-weight="700">Model providers</text>
+  <text x="105" y="231" fill="#a5f0d2" font-size="38">ILLUSTRATIVE EXAMPLE</text>
+  <text x="105" y="400" class="label">Built-in provider</text><text x="570" y="400" class="value">GitHub Copilot</text><text x="105" y="564" class="label">Custom provider</text><text x="570" y="564" class="value">Microsoft Foundry</text><text x="105" y="728" class="label">Model</text><text x="570" y="728" class="value">Example language model</text>
+</svg>

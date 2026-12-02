@@ -1,0 +1,288 @@
+{
+  "capturedAt": "2026-08-18T22:07:02Z",
+  "flagState": "",
+  "compositionVersion": "FR_REPORT_COMPOSITION_v4.0",
+  "compositionRegistryHash": "07f66e59bbede054",
+  "rendererVersion": "FR_CLAIM_RENDERER_v4.0",
+  "narrativePolicyVersion": "FR_NARRATIVE_POLICY_v4.0",
+  "presentationPolicyVersion": "FR_REPORT_PRESENTATION_v1.0",
+  "frameworks": [
+    "OLD_REPORT",
+    "NEW_FRAMEWORK_V1"
+  ],
+  "charts": {
+    "A": {
+      "label": "main fixture",
+      "fixture": [
+        6,
+        5,
+        1987,
+        10,
+        "nữ"
+      ],
+      "viewYear": 2026,
+      "semanticSnapshotId": "463fe46fbe7009b7",
+      "provenanceHash": "0a16e798eabf3520",
+      "reportBuildId": "1dd519893f92c4c4",
+      "sectionIds": [
+        "INPUT_AND_STRUCTURE",
+        "FOUNDATION",
+        "CORE_MENH_THAN_PHUC",
+        "PATTERNS_AND_HIGHLIGHTS",
+        "TOPICS",
+        "NATAL_SYNTHESIS",
+        "DECADE",
+        "ANNUAL"
+      ],
+      "sectionCount": 8,
+      "topicIds": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "technicalAssertionsHash": "4dae27f600ef9ad5",
+      "renderedLinesHash": "0939eafeed075a0e"
+    },
+    "B": {
+      "label": "previous missingRequirements case",
+      "fixture": [
+        5,
+        2,
+        1992,
+        5,
+        "nam"
+      ],
+      "viewYear": 2026,
+      "semanticSnapshotId": "5b77b50dd83e5e66",
+      "provenanceHash": "0a16e798eabf3520",
+      "reportBuildId": "baf3f917ca5f8bbc",
+      "sectionIds": [
+        "INPUT_AND_STRUCTURE",
+        "FOUNDATION",
+        "CORE_MENH_THAN_PHUC",
+        "PATTERNS_AND_HIGHLIGHTS",
+        "TOPICS",
+        "NATAL_SYNTHESIS",
+        "DECADE",
+        "ANNUAL"
+      ],
+      "sectionCount": 8,
+      "topicIds": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "technicalAssertionsHash": "60254b731666086d",
+      "renderedLinesHash": "acf48aefd433a3d4"
+    },
+    "C": {
+      "label": "VCD candidate",
+      "fixture": [
+        12,
+        11,
+        1975,
+        3,
+        "nam"
+      ],
+      "viewYear": 2026,
+      "semanticSnapshotId": "68f923460fc56935",
+      "provenanceHash": "0a16e798eabf3520",
+      "reportBuildId": "559e8aa953be3aba",
+      "sectionIds": [
+        "INPUT_AND_STRUCTURE",
+        "FOUNDATION",
+        "CORE_MENH_THAN_PHUC",
+        "PATTERNS_AND_HIGHLIGHTS",
+        "TOPICS",
+        "NATAL_SYNTHESIS",
+        "DECADE",
+        "ANNUAL"
+      ],
+      "sectionCount": 8,
+      "topicIds": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "technicalAssertionsHash": "44a2ac6e8d9bdadf",
+      "renderedLinesHash": "fdb01b192dc37eb5"
+    },
+    "D": {
+      "label": "Tý/Tỵ regression",
+      "fixture": [
+        23,
+        9,
+        2001,
+        0,
+        "nữ"
+      ],
+      "viewYear": 2026,
+      "semanticSnapshotId": "f6d95294cc6555e8",
+      "provenanceHash": "0a16e798eabf3520",
+      "reportBuildId": "eeea445f07c64ffa",
+      "sectionIds": [
+        "INPUT_AND_STRUCTURE",
+        "FOUNDATION",
+        "CORE_MENH_THAN_PHUC",
+        "PATTERNS_AND_HIGHLIGHTS",
+        "TOPICS",
+        "NATAL_SYNTHESIS",
+        "DECADE",
+        "ANNUAL"
+      ],
+      "sectionCount": 8,
+      "topicIds": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "technicalAssertionsHash": "114d13cb1d2cd09d",
+      "renderedLinesHash": "acb1bf87492ed047"
+    },
+    "E": {
+      "label": "opposite sex / other year",
+      "fixture": [
+        6,
+        5,
+        1987,
+        10,
+        "nam"
+      ],
+      "viewYear": 2031,
+      "semanticSnapshotId": "01e8471401def14f",
+      "provenanceHash": "0a16e798eabf3520",
+      "reportBuildId": "7960bc0d9b400a46",
+      "sectionIds": [
+        "INPUT_AND_STRUCTURE",
+        "FOUNDATION",
+        "CORE_MENH_THAN_PHUC",
+        "PATTERNS_AND_HIGHLIGHTS",
+        "TOPICS",
+        "NATAL_SYNTHESIS",
+        "DECADE",
+        "ANNUAL"
+      ],
+      "sectionCount": 8,
+      "topicIds": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "technicalAssertionsHash": "c4db1e0c9b850833",
+      "renderedLinesHash": "31a1f0a283f8c8b3"
+    },
+    "F": {
+      "label": "Tuần/Triệt candidate",
+      "fixture": [
+        18,
+        7,
+        1968,
+        14,
+        "nữ"
+      ],
+      "viewYear": 2026,
+      "semanticSnapshotId": "b1979263cf989c29",
+      "provenanceHash": "0a16e798eabf3520",
+      "reportBuildId": "de8cc340e3c7fa8c",
+      "sectionIds": [
+        "INPUT_AND_STRUCTURE",
+        "FOUNDATION",
+        "CORE_MENH_THAN_PHUC",
+        "PATTERNS_AND_HIGHLIGHTS",
+        "TOPICS",
+        "NATAL_SYNTHESIS",
+        "DECADE",
+        "ANNUAL"
+      ],
+      "sectionCount": 8,
+      "topicIds": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "technicalAssertionsHash": "bee347a16e649456",
+      "renderedLinesHash": "24445723f6494c61"
+    },
+    "G": {
+      "label": "source-pending configuration",
+      "fixture": [
+        2,
+        1,
+        1955,
+        21,
+        "nam"
+      ],
+      "viewYear": 2026,
+      "semanticSnapshotId": "f9f5c5ba0cfc52b8",
+      "provenanceHash": "0a16e798eabf3520",
+      "reportBuildId": "0322ef5be38443e8",
+      "sectionIds": [
+        "INPUT_AND_STRUCTURE",
+        "FOUNDATION",
+        "CORE_MENH_THAN_PHUC",
+        "PATTERNS_AND_HIGHLIGHTS",
+        "TOPICS",
+        "NATAL_SYNTHESIS",
+        "DECADE",
+        "ANNUAL"
+      ],
+      "sectionCount": 8,
+      "topicIds": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "technicalAssertionsHash": "c1fdde20ba7c25b6",
+      "renderedLinesHash": "928ddc137a1d1840"
+    }
+  }
+}

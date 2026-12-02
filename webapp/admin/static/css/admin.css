@@ -1,0 +1,412 @@
+/* Admin console.
+   Every colour comes from the shared tokens in static/css/style.css, so dark mode works with no
+   extra rules — the palette is redefined there under prefers-color-scheme and everything here
+   follows automatically. Hardcoding a colour is what breaks dark mode one app at a time. */
+
+.ad {
+  width: min(100%, 76rem);
+  margin: 0 auto;
+  padding: 0 1.5rem 4rem;
+}
+
+.ad-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 2rem 0 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.ad-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.ad-back {
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ad-back:hover {
+  color: var(--text);
+}
+
+.ad h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  letter-spacing: -0.01em;
+}
+
+.ad-periods {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.ad-period {
+  padding: 0.4rem 0.85rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  border-right: 1px solid var(--line);
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.ad-period:last-child {
+  border-right: 0;
+}
+
+.ad-period:hover {
+  color: var(--text);
+}
+
+.ad-period.is-on {
+  background: var(--text);
+  color: var(--surface);
+}
+
+.ad-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2.5rem;
+  padding: 1.5rem 0;
+}
+
+.ad-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.ad-stat-n {
+  font-size: 1.75rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.ad-stat-l {
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ad-panel {
+  margin-top: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.ad-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.ad-panel-head h2 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.ad-hint {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* The table is wider than a phone; let it scroll on its own axis rather than forcing the page
+   sideways, which would take the header and every other panel with it. */
+.ad-scroll {
+  overflow-x: auto;
+}
+
+.ad-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.ad-table th,
+.ad-table td {
+  padding: 0.7rem 1.25rem;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.ad-table th {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ad-table th:hover {
+  color: var(--text);
+}
+
+.ad-table th[aria-sort]::after {
+  content: "\2193";
+  margin-left: 0.35rem;
+  font-size: 0.7rem;
+}
+
+.ad-table th[aria-sort="ascending"]::after {
+  content: "\2191";
+}
+
+.ad-table th.ad-th-text,
+.ad-table td.ad-app {
+  text-align: left;
+}
+
+.ad-table tbody tr {
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.ad-table tbody tr:hover,
+.ad-table tbody tr:focus-visible {
+  background: var(--bg);
+  outline: none;
+}
+
+.ad-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* Deliberately not `display: flex`. A flex `<td>` is taken out of the table layout algorithm, and
+   the row's bottom border then spans only the flex content instead of the whole cell — which shows
+   up as borders that visibly stop and restart down the App column. Inline children with a margin
+   get the same look and keep the cell a cell. */
+.ad-app-name {
+  font-weight: 600;
+}
+
+.ad-app-slug {
+  margin-left: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.ad-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.ad-dim {
+  color: var(--muted);
+}
+
+/* An em dash means "not measured". It must read as absent data, never as a measured zero, so it is
+   deliberately quieter than a number rather than styled like one. */
+.ad-nil {
+  color: var(--line);
+}
+
+.ad-new {
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* A declared scenario that has never fired. Dimmed, but present: a feature nobody has used is a
+   finding, and hiding the row would hide it. */
+.ad-quiet .ad-app-name {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.ad-detail-body h3 {
+  margin: 1.75rem 0 0.75rem;
+  font-size: 0.95rem;
+}
+
+.ad-trend.is-up {
+  color: #1a7f4b;
+}
+
+.ad-trend.is-down {
+  color: var(--accent);
+}
+
+.ad-tag {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.65rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ad-note {
+  margin: 0;
+  padding: 0.9rem 1.25rem;
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+}
+
+.ad-note-warn {
+  margin-top: 1.5rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  color: var(--text);
+}
+
+.ad-admins {
+  margin: 0;
+  padding: 0.5rem 0;
+  list-style: none;
+}
+
+.ad-admins li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 1.25rem;
+}
+
+.ad-admin-email {
+  font-size: 0.85rem;
+}
+
+/* --- Detail overlay ------------------------------------------------------------------------ */
+
+.ad-detail {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.ad-detail[hidden] {
+  display: none;
+}
+
+/* An inset:0 overlay is top-anchored in every way that matters, so it owes the safe-area insets
+   itself — see AGENTS.md. Without --safe-top the close button sits under the Dynamic Island. */
+.ad-detail-card {
+  width: min(100%, 46rem);
+  max-height: calc(100vh - var(--safe-top) - 2rem);
+  margin-top: calc(var(--safe-top) + 2rem);
+  padding-bottom: var(--safe-bottom);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.ad-detail-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.ad-detail-head h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.ad-close {
+  padding: 0 0.4rem;
+  font-size: 1.4rem;
+  line-height: 1;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.ad-close:hover {
+  color: var(--text);
+}
+
+.ad-detail-body {
+  padding: 1.25rem;
+}
+
+.ad-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.75rem;
+  margin-bottom: 1.5rem;
+}
+
+/* A bar chart of daily opens. Pure CSS heights — a charting library would be a new dependency for
+   one panel, and the shape is the whole point, not the pixels. */
+.ad-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 7rem;
+  padding-top: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.ad-bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  min-height: 1px;
+  background: var(--text);
+  opacity: 0.75;
+  border-radius: 1px 1px 0 0;
+}
+
+.ad-bar:hover {
+  opacity: 1;
+}
+
+.ad-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 0.4rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.ad-empty {
+  padding: 1.5rem 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+@media (max-width: 40rem) {
+  .ad {
+    padding: 0 1rem 3rem;
+  }
+
+  .ad-summary {
+    gap: 1.5rem;
+  }
+
+  .ad-table th,
+  .ad-table td {
+    padding: 0.6rem 0.85rem;
+  }
+}

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="{{ pwa.viewport }}" />
+    <title>{% block title %}Prototype{% endblock %}</title>
+    {# Keep this site out of search results. The header set by webapp/robots.py is the directive
+       that actually counts (it covers JSON, assets and PDFs too); this tag is the belt to that
+       braces, for anything that reads the HTML but not the response headers. #}
+    {% if robots_meta %}<meta name="robots" content="{{ robots_meta }}" />{% endif %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+    <link rel="stylesheet" href="{{ url_for('feedback.static', filename='feedback.css') }}" />
+
+    {# Progressive Web App: each app (and this launcher) is installable with its own identity. The
+       `pwa` values come from a context processor that picks the right app from the request path.
+       The Apple meta are required because older iOS ignores the manifest — they make "Add to Home
+       Screen" launch standalone with the correct title, icon and status bar. An app that ships its
+       own manifest/icons (e.g. LegalRally) overrides the whole `pwa` block. #}
+    {% block pwa %}
+    <link rel="manifest" href="{{ pwa.manifest_url }}" />
+    <meta name="theme-color" content="{{ pwa.theme_color }}" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="{{ pwa.status_bar_style }}" />
+    <meta name="apple-mobile-web-app-title" content="{{ pwa.title }}" />
+    <link rel="apple-touch-icon" href="{{ pwa.apple_touch_url }}" />
+    {% endblock %}
+
+    {% block head %}{% endblock %}
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ pwa.favicon_url }}" />
+  </head>
+  <body>
+    <div class="shell">
+      {% block auth_chrome %}
+      <div class="auth-fixed">{% include "_auth.html" %}</div>
+      {% endblock %}
+      {% block content %}{% endblock %}
+      {% block site_footer %}
+      <footer class="site-footer">
+        <a href="{{ url_for('privacy') }}">Privacy policy</a>
+      </footer>
+      {% endblock %}
+    </div>
+    {% include "_feedback.html" %}
+    {% block scripts %}{% endblock %}
+    <script src="{{ url_for('feedback.static', filename='feedback.js') }}" defer></script>
+    <script>
+      // Register the one root-scoped service worker (offline shell + faster static loads). It is
+      // deliberately conservative: it never caches pages, APIs or realtime traffic — see static/sw.js.
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", function () {
+          navigator.serviceWorker.register("/sw.js").catch(function () {});
+        });
+      }
+    </script>
+  </body>
+</html>

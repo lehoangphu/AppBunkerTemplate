@@ -1,0 +1,143 @@
+name: Build and deploy Python app to Azure Web App - AppBunkerTemplate
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  AZURE_WEBAPP_NAME: AppBunkerTemplate
+  PYTHON_VERSION: '3.14'
+
+permissions:
+  contents: read
+
+# One job, not two.
+#
+# The split used to exist only to hand ``release.zip`` from a build job to a deploy job, and the
+# only way to do that is an uploaded artifact. That hop had a cost nobody had priced: artifacts
+# count against the **account-wide** Actions storage quota, and when that quota filled, every deploy
+# of this app began failing at the upload step -- with an error about storage that names no
+# repository, on a run whose build had already succeeded. Two consecutive deploys of a healthy
+# `main` failed that way before the cause was found, and the site silently stayed on an older
+# revision while `main` looked fine. This repository was holding **zero** artifacts at the time; the
+# quota had been filled by an unrelated one.
+#
+# Nothing was gained for that cost: no other job consumed the artifact, and nobody downloads a build
+# of this site by hand. Building and deploying in one job removes the hop entirely, so this workflow
+# now stores nothing and cannot be blocked by a quota it does not use.
+#
+# Everything the deployment actually depends on is unchanged, and all of it is load-bearing -- see
+# AGENTS.md, "Deployment constraints": the zip is still made **from inside `webapp/`**, so `app.py`
+# and `requirements.txt` land at the package root where Oryx needs them; authentication is still
+# OIDC via `azure/login@v2` with `id-token: write`, never a publish profile, because SCM basic
+# authentication is disabled on the web app by design.
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies and verify the app imports
+        working-directory: webapp
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -c "import app; print('WSGI callable:', app.app)"
+
+      # Zipped from inside webapp/ so the package root is the app root. Do not change this to zip
+      # the repository root: Oryx looks for requirements.txt at the top of the package and would
+      # stop installing dependencies entirely, and the app would fail at startup on an import.
+      - name: Zip the deployment package
+        working-directory: webapp
+        # ship.py verifies the live main revision through this public, non-secret marker.
+        # Generate it for each build so the package identifies the exact workflow commit.
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          printf '{"sha":"%s"}\n' "$RELEASE_SHA" > static/release.json
+          zip -r ../release.zip . -x '.venv/*' '*__pycache__*'
+
+      - name: Log in to Azure with OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_C65754D2B5C44A8BAEE1A31C8160CFD7 }}
+          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_C8CA25C98C274CFD9F2E204D62152F7E }}
+          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_D306781841A646C2BA261B433F041BAE }}
+
+      - name: Enable Oryx build automation
+        run: |
+          RESOURCE_GROUP="$(az webapp list --query "[?name=='${AZURE_WEBAPP_NAME}'].resourceGroup | [0]" --output tsv)"
+          az webapp config appsettings set --name "$AZURE_WEBAPP_NAME" --resource-group "$RESOURCE_GROUP" \
+            --settings SCM_DO_BUILD_DURING_DEPLOYMENT=1 --output none
+
+      - name: Deploy to Azure Web App
+        id: deploy-to-webapp
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.AZURE_WEBAPP_NAME }}
+          slot-name: Production
+          package: release.zip
+
+      - name: Restart the deployed App Service
+        run: |
+          RESOURCE_GROUP="$(az webapp list --query "[?name=='${AZURE_WEBAPP_NAME}'].resourceGroup | [0]" --output tsv)"
+          if [ -z "$RESOURCE_GROUP" ]; then
+            echo "::error::Could not find App Service $AZURE_WEBAPP_NAME in the authenticated Azure subscription"
+            exit 1
+          fi
+          az webapp restart --name "$AZURE_WEBAPP_NAME" --resource-group "$RESOURCE_GROUP"
+
+      - name: Inspect App Service runtime configuration
+        run: |
+          RESOURCE_GROUP="$(az webapp list --query "[?name=='${AZURE_WEBAPP_NAME}'].resourceGroup | [0]" --output tsv)"
+          az webapp show --name "$AZURE_WEBAPP_NAME" --resource-group "$RESOURCE_GROUP" \
+            --query '{kind:kind,linuxFxVersion:siteConfig.linuxFxVersion}' --output json
+          az webapp config appsettings list --name "$AZURE_WEBAPP_NAME" --resource-group "$RESOURCE_GROUP" --output json |
+            python3 -c 'import json, sys; settings = {item["name"]: item.get("value", "") for item in json.load(sys.stdin)}; keys = ("WEBSITE_RUN_FROM_PACKAGE", "SCM_DO_BUILD_DURING_DEPLOYMENT", "ENABLE_ORYX_BUILD"); print(json.dumps({key: ("1" if settings.get(key) == "1" else "unset" if not settings.get(key) else "external URL configured (redacted)" if key == "WEBSITE_RUN_FROM_PACKAGE" and settings[key].startswith(("http://", "https://")) else "configured (redacted)" if key == "WEBSITE_RUN_FROM_PACKAGE" else settings[key]) for key in keys}, indent=2))'
+
+      - name: Warm up and verify the deployed app
+        env:
+          APP_URL: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
+        run: |
+          APP_URL="${APP_URL%/}"
+          CUSTOM_URL="${CUSTOM_URL%/}"
+
+          warm() {
+            local url="$1"
+            local status
+            for attempt in $(seq 1 8); do
+              status=$(curl -L --connect-timeout 5 --max-time 45 --silent --show-error \
+                --output /dev/null --write-out '%{http_code}' "$url" || true)
+              if [ "$status" = "200" ]; then
+                echo "$url is ready"
+                return 0
+              fi
+              echo "$url returned ${status:-no response}; retrying ($attempt/8)"
+              sleep 10
+            done
+            echo "::error::$url did not become ready"
+            return 1
+          }
+
+          test -n "$APP_URL"
+          warm "$APP_URL/health"
+          warm "$APP_URL/"
+          warm "$APP_URL/masterbuilder"
+
+          expected_apps="$(cd webapp && .venv/bin/python -c 'from registry import SUB_APPS; print(len(SUB_APPS))')"
+          deployed_apps="$(curl --fail --silent --show-error "$APP_URL/health" | webapp/.venv/bin/python -c 'import json, sys; print(json.load(sys.stdin).get("apps", ""))')"
+          if [ "$deployed_apps" != "$expected_apps" ]; then
+            echo "::error::Deployed app count is $deployed_apps; expected $expected_apps"
+            exit 1
+          fi
