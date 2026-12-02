@@ -55,7 +55,7 @@ alone. Opening states stay neutral. Topic metadata survives editor, import/expor
 round trips without affecting the spoken-cue fingerprint; decks without it keep their styling.
 The architecture shrinks to half width beside the prompt playbook and highlights the relevant
 resource. Stock curves are illustrative, not market data.
-The stage uses app-owned artwork and a lightweight canvas atmosphere; no remote image assets.
+The stage uses app-owned artwork, local screenshots, and a lightweight canvas atmosphere; no remote image assets.
 Progressive reveals, word-level transitions and the architecture FLIP animation respect reduced motion.
 Canvas pauses when hidden and is capped at 25fps. Artwork scales into the available stage instead
 of cropping or forcing mobile scrolling.
@@ -378,9 +378,11 @@ viewport and scales to the available slide area. Slide transitions skip cloning 
 
 ## Part 3 — The possibilities are endless
 
-Slide 17 uses four illustrative cards for installation, app switching, permissions and voice.
-Four advances focus those cards in order, and Back reverses the sequence. All five states share
-slide number 17.
+Slide 17 opens with four supplied iPhone screenshots side by side in upload order. Four
+advances focus TestFlight, the AppBunker switcher, AppBunker settings, and Phu Keyboard.
+The selected screenshot grows within the stage while the others shrink without changing
+order. Back reverses the sequence. All five states share slide number 17. The opening gallery
+uses the deck's flying-word transition from slide 16. The four focus advances animate only the images.
 
 Slides 15–17 introduce Codex Remote on a phone, the earlier Master Builder workflow, and native mobile apps. Slides 18–19 cover mobile design and lead into the preserved slide 20, “Say it. Shape it. Ship it.” The overview cards summarize the workflow until presenter screenshots are available. The default deck now ends at slide 20.
 
@@ -415,5 +417,3 @@ installs the source project's StockSim job. See `docs/engineering/deployment.md`
 
 
 The template deployment loads both demo slides from https://appbunker.org. The template only hosts a subset of the apps, so the live demo URLs explicitly use the production origin.
-
-The public presentation uses illustrative workflow cards for mobile and worker examples. Private device screenshots and session recordings are excluded from the shipped static assets.
