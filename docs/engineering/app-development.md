@@ -147,7 +147,7 @@ SUB_APPS: list[SubApp] = [
         description="One short sentence on what it does.",
         url="/xyz",
         tag="In development",  # optional; drop it once the app is real
-        owner="creator@gmail.com",  # the Google account that owns the app
+        owner="owner@example.com",  # the Google account that owns the app
     ),
 ]
 ```

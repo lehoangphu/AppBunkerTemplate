@@ -6,7 +6,6 @@ on:
       - main
     paths:
       - 'AGENTS.md'
-      - '.github/sync-targets.json'
   workflow_dispatch:
 
 permissions:
@@ -21,24 +20,21 @@ jobs:
 
       - name: Sync AGENTS.md to targets
         env:
+          GH_SYNC_TARGETS: ${{ secrets.GH_SYNC_TARGETS }}
           GH_SYNC_TOKEN: ${{ secrets.GH_SYNC_TOKEN }}
         run: |
+          if [ -z "$GH_SYNC_TARGETS" ]; then
+            echo "No private sync target list configured. Skipping."
+            exit 0
+          fi
           if [ -z "$GH_SYNC_TOKEN" ]; then
             echo "::error::GH_SYNC_TOKEN secret is missing"
             exit 1
           fi
-
-          if [ ! -f ".github/sync-targets.json" ]; then
-            echo "No .github/sync-targets.json found. Skipping."
-            exit 0
-          fi
-
-          REPOS=$(jq -r '.[]' .github/sync-targets.json)
-
+          REPOS=$(jq -er 'if type == "array" and all(.[]; type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")) then join(" ") else error("Invalid sync targets") end' <<< "$GH_SYNC_TARGETS")
           for repo in $REPOS; do
-            echo "=== Syncing to $repo ==="
             rm -rf /tmp/target_repo
-            if git clone --depth 1 "https://x-access-token:${GH_SYNC_TOKEN}@github.com/${repo}.git" /tmp/target_repo; then
+            if git clone --depth 1 "https://x-access-token:${GH_SYNC_TOKEN}@github.com/${repo}.git" /tmp/target_repo >/dev/null 2>&1; then
               cp AGENTS.md /tmp/target_repo/AGENTS.md
               cd /tmp/target_repo
               if [ -n "$(git status --porcelain AGENTS.md)" ]; then
@@ -49,11 +45,11 @@ jobs:
                 git push origin main
                 echo "Successfully pushed AGENTS.md to $repo"
               else
-                echo "AGENTS.md is already up to date in $repo"
+                echo "A configured target is already up to date"
               fi
               cd - > /dev/null
               rm -rf /tmp/target_repo
             else
-              echo "::warning::Failed to clone $repo. Skipping."
+              echo "::warning::Failed to clone a configured target."
             fi
           done

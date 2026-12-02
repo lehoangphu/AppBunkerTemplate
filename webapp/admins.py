@@ -52,7 +52,7 @@ ADMIN_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 
 # The first admin of AppBunker. Seeded into the table on first read, so a fresh database comes up
 # with a way in rather than locking everybody out of the console.
-SEED_ADMINS = ("lehoangphu@gmail.com",)
+SEED_ADMINS = ()
 
 # Comma-separated extra addresses, for adding an admin without a deploy (an App Service setting) and
 # for bootstrapping a deployment whose database has not been reachable yet.

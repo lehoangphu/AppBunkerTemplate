@@ -36,7 +36,7 @@ def main() -> None:
 
     entry = next((item for item in SUB_APPS if item.url == "/prank_sound"), None)
     require(entry is not None, "Prank Sound is missing from the registry")
-    require(entry.owner == "patrick.lebao@gmail.com", "registry owner does not match task owner")
+    require(entry.owner == "owner@example.com", "registry owner does not match task owner")
 
     manifest = client.get("/prank_sound/manifest.webmanifest")
     require(manifest.status_code == 200, "Prank Sound manifest must return 200")

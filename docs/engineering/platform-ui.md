@@ -495,7 +495,7 @@ per-app login.
   App Service. In Google Cloud Console the OAuth client must register a redirect URI **per host and
   port** it runs on: `http://localhost:{8000,9002,9003}/auth/callback` for dev and
   `https://appbunker.org/auth/callback`, `https://www.appbunker.org/auth/callback`,
-  `https://appbunker2-d4dcdwa3hncbaadb.westus3-01.azurewebsites.net/auth/callback` for prod.
+  `https://deployment.example/auth/callback` for prod.
 
 ## The admin console — one platform role, separate from every app's own
 

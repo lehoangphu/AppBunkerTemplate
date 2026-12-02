@@ -1,6 +1,6 @@
 # Feedback widget — how it works
 
-The platform feedback widget is rendered by the shared Flask shell on every page. It is visible only to a Google-authenticated user and submits bounded text plus optional browser-captured media for review by AppBunker platform admins. Delivery is server-side to a GitHub Issue in `lehoangphu/prototype`; media stays in a private Azure Blob container and is served only through an admin-gated route.
+The platform feedback widget is rendered by the shared Flask shell on every page. It is visible only to a Google-authenticated user and submits bounded text plus optional browser-captured media for review by AppBunker platform admins. Delivery is server-side to a GitHub Issue in the configured server-side repository; media stays in a private Azure Blob container and is served only through an admin-gated route.
 
 ## File map
 
@@ -57,15 +57,16 @@ The partial provides text, screenshot, screen-recording, voice-note, element-sel
 
 | Variable | Purpose | Missing value |
 | -------- | ------- | ------------- |
-| `AZURE_BLOB_STORAGE_CONNECTION_STRING` | server-side access to account `protfeedbackmedia` | media disabled |
+| `AZURE_BLOB_STORAGE_CONNECTION_STRING` | server-side access to account `your-storage-account` | media disabled |
 | `AZURE_BLOB_STORAGE_ACCOUNT` | documented storage account identity | not required when the connection string is valid |
 | `AZURE_BLOB_STORAGE_CONTAINER` | private container, default `feedback-media` | default used |
 | `FEEDBACK_MEDIA_RETENTION_DAYS` | expiry metadata, default 30, bounded 1–365 | default used |
+| `GITHUB_FEEDBACK_REPOSITORY` | private issue destination in `owner/repository` form | Issue delivery disabled |
 | `GITHUB_APP_ID` | restricted GitHub App id | Issue delivery disabled |
 | `GITHUB_APP_INSTALLATION_ID` | installation allowed to access the target repository | Issue delivery disabled |
 | `GITHUB_APP_PRIVATE_KEY` | PEM key, with `\\n` allowed in `.env` | Issue delivery disabled |
 
-The GitHub App must have repository **Issues: Read and write** plus the usual **Metadata: Read-only** permission, with no webhook required. Install it only on `lehoangphu/prototype`; use the installation id from that repository-scoped installation. The private key and all three GitHub settings are server-side only.
+The GitHub App must have repository **Issues: Read and write** plus the usual **Metadata: Read-only** permission, with no webhook required. Install it only on `example-owner/feedback-repo`; use the installation id from that repository-scoped installation. The private key and all three GitHub settings are server-side only.
 
 ## Degradation and security
 

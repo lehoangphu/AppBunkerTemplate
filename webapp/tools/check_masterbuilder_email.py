@@ -66,16 +66,16 @@ HEALTHY = {
     "configured": True,
     "backup": True,
     "degraded": False,
-    "serving": "acspay",
-    "resources": [resource("acspay", "primary", True), resource("phublogacs2", "backup", True)],
+    "serving": "primary-acs",
+    "resources": [resource("primary-acs", "primary", True), resource("backup-acs", "backup", True)],
 }
 
 FAILED_OVER = {
     "configured": True,
     "backup": True,
     "degraded": True,
-    "serving": "phublogacs2",
-    "resources": [resource("acspay", "primary", False), resource("phublogacs2", "backup", True)],
+    "serving": "backup-acs",
+    "resources": [resource("primary-acs", "primary", False), resource("backup-acs", "backup", True)],
 }
 
 ALL_DOWN = {
@@ -83,7 +83,7 @@ ALL_DOWN = {
     "backup": True,
     "degraded": True,
     "serving": None,
-    "resources": [resource("acspay", "primary", False), resource("phublogacs2", "backup", False)],
+    "resources": [resource("primary-acs", "primary", False), resource("backup-acs", "backup", False)],
 }
 
 UNCONFIGURED = {
@@ -184,8 +184,8 @@ def main() -> int:
             for label, email, want_visible, want_words in (
                 ("healthy", HEALTHY, False, []),
                 ("unconfigured", UNCONFIGURED, False, []),
-                ("failed over", FAILED_OVER, True, ["acspay", "phublogacs2"]),
-                ("all down", ALL_DOWN, True, ["acspay", "phublogacs2"]),
+                ("failed over", FAILED_OVER, True, ["primary-acs", "backup-acs"]),
+                ("all down", ALL_DOWN, True, ["primary-acs", "backup-acs"]),
             ):
                 page = browser.new_page(viewport={"width": 1200, "height": 900})
                 visible, text = read_banner(page, args.base, email)

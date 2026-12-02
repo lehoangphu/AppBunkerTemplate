@@ -1,23 +1,23 @@
 ---
 name: add-new-appbunker
-description: Provision and deploy a new AppBunker instance on Azure and GitHub. Use whenever the user asks to create, duplicate, provision, or add a new AppBunker webapp (e.g. given a name like "AppBunkerPeter" or "AppBunkerXYZ"). Creates the GitHub repository from template repo AppBunkerTemplate, registers it in AppBunkerTemplate for automatic AGENTS.md push sync, creates the Azure Web App under plan <app-service-plan>, creates a matching PostgreSQL database on <database-server>, configures connection strings, copies environment variables from the reference webapp, configures GitHub Actions OIDC deployment, and verifies the live webapp.
+description: Provision and deploy a new AppBunker instance on Azure and GitHub. Use whenever the user asks to create, duplicate, provision, or add a new AppBunker webapp (e.g. given a name like "ExampleApp" or "AppBunkerXYZ"). Creates the GitHub repository from template repo AppBunkerTemplate, registers it in AppBunkerTemplate for automatic AGENTS.md push sync, creates the Azure Web App under plan <app-service-plan>, creates a matching PostgreSQL database on <database-server>, configures connection strings, copies environment variables from the reference webapp, configures GitHub Actions OIDC deployment, and verifies the live webapp.
 ---
 
 # Add New AppBunker Instance Runbook
 
 This skill provisions a complete, independent AppBunker instance from the **`AppBunkerTemplate`** template repository (`lehoangphu/AppBunkerTemplate`), deployed to Azure App Service with its own PostgreSQL database, cloned environment variables, and automated GitHub Actions CI/CD.
 
-It also registers the new repository in `AppBunkerTemplate/.github/sync-targets.json` so updates to `AGENTS.md` in `AppBunkerTemplate` are automatically pushed to this instance.
+It also registers the new repository in the template repository’s private Actions configuration so updates to `AGENTS.md` in `AppBunkerTemplate` are automatically pushed to this instance.
 
 ## Inputs & Naming Conventions
 
-Given a new AppBunker name (e.g. `<NewAppName>`, such as `AppBunkerPeter`):
+Given a new AppBunker name (e.g. `<NewAppName>`, such as `ExampleApp`):
 
 | Variable | Value / Formula | Example |
 |---|---|---|
-| `APP_NAME` | Given name | `AppBunkerPeter` |
+| `APP_NAME` | Given name | `ExampleApp` |
 | `TEMPLATE_REPO` | `lehoangphu/AppBunkerTemplate` | `lehoangphu/AppBunkerTemplate` |
-| `GH_REPO` | `lehoangphu/<APP_NAME>` | `lehoangphu/AppBunkerPeter` |
+| `GH_REPO` | `lehoangphu/<APP_NAME>` | `lehoangphu/ExampleApp` |
 | `DB_NAME` | `<lower_case_app_name>database` | `appbunkerpeterdatabase` |
 | `RESOURCE_GROUP` | `<resource-group>` | `<resource-group>` |
 | `LOCATION` | `westus3` | `westus3` |
@@ -26,7 +26,7 @@ Given a new AppBunker name (e.g. `<NewAppName>`, such as `AppBunkerPeter`):
 | `DB_USER` | `<database-user>` | `<database-user>` |
 | `DB_PASS` | `<database-password>` | `<database-password>` |
 | `REF_APP` | `AppBunkerTemplate` | `AppBunkerTemplate` |
-| `MANAGED_IDENTITY` | `<APP_NAME>-identity` | `AppBunkerPeter-identity` |
+| `MANAGED_IDENTITY` | `<APP_NAME>-identity` | `ExampleApp-identity` |
 
 ---
 
@@ -42,32 +42,15 @@ Given a new AppBunker name (e.g. `<NewAppName>`, such as `AppBunkerPeter`):
    gh repo create "lehoangphu/$APP_NAME" --template "lehoangphu/AppBunkerTemplate" --private
    ```
 
-3. **Clone locally to dedicated folder** (e.g. `Q:\g\Agent\AntiGravity\<APP_NAME>`):
+3. **Clone locally to dedicated folder** (e.g. `.\<APP_NAME>`):
    ```powershell
-   git clone "https://github.com/lehoangphu/$APP_NAME.git" "Q:\g\Agent\AntiGravity\$APP_NAME"
+   git clone "https://github.com/lehoangphu/$APP_NAME.git" ".\$APP_NAME"
    ```
 
-4. **Register in `AppBunkerTemplate/.github/sync-targets.json` for automated `AGENTS.md` sync**:
-   Ensure the new repository receives continuous updates whenever `AGENTS.md` is updated in `AppBunkerTemplate`:
-   ```powershell
-   $templateDir = "Q:\g\Agent\AntiGravity\AppBunkerTemplate"
-   if (-not (Test-Path -LiteralPath $templateDir)) {
-       git clone "https://github.com/lehoangphu/AppBunkerTemplate.git" $templateDir
-   }
-   git -C $templateDir pull origin main
-
-   $targetsFile = Join-Path $templateDir ".github\sync-targets.json"
-   $targets = Get-Content -Raw -LiteralPath $targetsFile | ConvertFrom-Json
-   $repoFullName = "lehoangphu/$APP_NAME"
-
-   if ($targets -notcontains $repoFullName) {
-       $targets += $repoFullName
-       $targets | ConvertTo-Json | Set-Content -LiteralPath $targetsFile -Encoding UTF8
-       git -C $templateDir add .github/sync-targets.json
-       git -C $templateDir commit -m "Register $repoFullName for automated AGENTS.md sync"
-       git -C $templateDir push origin main
-   }
-   ```
+4. **Register the private sync target** by updating the template repository's
+   `GH_SYNC_TARGETS` Actions secret (a JSON array of `owner/repository` strings). Maintain
+   the complete list in the operator's private configuration. GitHub does not reveal the
+   current secret value. Do not commit the child repository list.
 
 ---
 

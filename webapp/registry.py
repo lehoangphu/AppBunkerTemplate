@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,7 @@ class SubApp:
 
 
 # Apps that predate app-ownership are grandfathered to the platform's original owner.
-GRANDFATHER_OWNER = "lehoangphu@gmail.com"
+GRANDFATHER_OWNER = os.environ.get("APPBUNKER_OWNER_EMAIL", "").strip()
 
 
 SUB_APPS: list[SubApp] = [

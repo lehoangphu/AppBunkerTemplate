@@ -6,7 +6,7 @@ voice — used to read one ``AZURE_SPEECH_KEY``/``AZURE_SPEECH_REGION`` pair dir
 six apps, no second chance: when that resource stopped answering, every one of them lost its voice
 at the same moment and each reported it as its own local failure.
 
-That is not hypothetical. ``PhuAzureSpeech`` sits in the ``MSFT Employee 150 with limit``
+That is not hypothetical. ``primary-speech`` sits in the ``the primary subscription``
 subscription, which is disabled and read-only, so ``issueToken`` there answers **401** — measured,
 not assumed. Recognition and narration were down across the site with nothing saying so.
 

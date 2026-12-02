@@ -22,7 +22,7 @@ The dashboard has three tabs plus an admin-only **Users** tab. **Task builder** 
 instruction** box. The picker is **owner-scoped** — it lists only the apps the signed-in user owns
 (from `registry.SUB_APPS`, filtered by `SubApp.owner == current_user().email`), plus a "Create a new
 app…" choice that reveals a free-text field. **Admin accounts** (listed in
-`masterbuilder.api.ADMIN_EMAILS`, currently `lehoangphu@gmail.com`, matched case-insensitively) are
+`masterbuilder.api.ADMIN_EMAILS`, currently `owner@example.com`, matched case-insensitively) are
 the exception: they see **every** app in the picker, plus a hardcoded `AppBunker` option for generic
 work spanning the platform, and may file a task against any of them. **Signed
 out** (with Google sign-in configured) the
@@ -73,7 +73,7 @@ are available to signed-in normal/admin users; demo users can still view the que
 it. When it is not configured, the existing open dashboard behavior remains.
 
 The admin-only **admin** tab lists every persisted account and the pending upgrade requests. The
-sole administrator (`lehoangphu@gmail.com`) can approve a pending request, atomically promoting its
+sole administrator (`owner@example.com`) can approve a pending request, atomically promoting its
 demo account to normal; approved requests remain available through the admin API's audit response.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
@@ -228,7 +228,7 @@ Nothing in the platform could tell the two explanations apart, because:
 
 - **The historical client sent outside MasterBuilder.** That has been replaced by server-side
   `mailer.py` and, for managed workers, journaled notification receipts.
-- **ACS `Succeeded` means accepted, not delivered**, and the `ACSPAY` resource had no diagnostic
+- **ACS `Succeeded` means accepted, not delivered**, and the `primary-acs` resource had no diagnostic
   settings and no Event Grid subscription, so nothing recorded delivery.
 - **The sender is an Azure-managed test subdomain with no mailbox**, so a rejection bounces to
   nowhere and reaches no human.
@@ -236,7 +236,7 @@ Nothing in the platform could tell the two explanations apart, because:
 Three layers of silence stacked on one another, and the visible result was an owner and a worker
 holding contradictory accounts with no evidence between them. Two things came out of it:
 
-1. **Diagnostic logging is enabled on `ACSPAY`** into Log Analytics, so per-recipient
+1. **Diagnostic logging is enabled on `primary-acs`** into Log Analytics, so per-recipient
    `DeliveryStatus` now exists. `AGENTS.md` has the query and the workspace id.
 2. Managed claims retain the ACS message ID in **receipt metadata**, without changing the report
    shared by queue and email. Say *accepted*, not *delivered*, unless delivery was verified.
@@ -264,7 +264,7 @@ itself" design noted above, and the reason is narrow enough to state in one sent
 The worker used to send the §6 notification with the machine's `send-email` skill, which reads a
 single `ACS_EMAIL_CONNECTION_STRING`. It has one Azure Communication Services resource and no idea
 that `ACS_EMAIL_BACKUP_CONNECTION_STRING` exists. So a resource-level outage — the ordinary kind
-here, since the subscription holding `phublogACS2` is disabled and read-only — meant the
+here, since the subscription holding `backup-acs` is disabled and read-only — meant the
 notification did not go out at all, and because the email is the *last* step of a task, nothing
 downstream noticed. That is the same shape as every other failure in this app's history: a silence
 with no observer.
@@ -695,7 +695,7 @@ must exist in **both** `en` and `vi` — so run it after touching either file.
 Every app has an **owner**: the Google account (email) responsible for it. `SubApp.owner` in
 `registry.py` carries it. Apps built through MasterBuilder inherit the email of whoever filed the
 task (captured in `payload.owner` and set on the new app's `SubApp`); every app that predates
-ownership is grandfathered to `registry.GRANDFATHER_OWNER` (`lehoangphu@gmail.com`). When a worker
+ownership is grandfathered to `registry.GRANDFATHER_OWNER` (`owner@example.com`). When a worker
 builds a new app from a task, it must set `owner=<payload.owner>` on the app's `SubApp`.
 
 **`POST /api/tasks` enforces owner matching server-side** (in addition to the picker's client-side
@@ -705,11 +705,11 @@ scoping, which is convenience only). With Google sign-in configured:
 - **an existing registry app** → the signed-in email must equal that app's `SubApp.owner` or be
   listed in `SubApp.admins`, else `403 forbidden` ("You can only add tasks for apps you own.", with `app` in the body).
   You cannot file work against an app you do not own or administer. App administrators (e.g.
-  `Thainam83vn@gmail.com` and `Tazingdong@gmail.com` for `StockSim`, or `Peter.lethien@gmail.com` for `Music Note Learning` and `Reading grade 2`) see their administered apps in the picker and may file tasks to update them;
+  `owner@example.com` and `owner@example.com` for `StockSim`, or `owner@example.com` for `Music Note Learning` and `Reading grade 2`) see their administered apps in the picker and may file tasks to update them;
 - **a new app** (`payload.createApp`) → always allowed; the signer becomes its owner.
 
 **Admins bypass the app-match check.** An account in `masterbuilder.api.ADMIN_EMAILS`
-(currently `lehoangphu@gmail.com`, matched case-insensitively via `api.is_admin`) may file a task
+(currently `owner@example.com`, matched case-insensitively via `api.is_admin`) may file a task
 against **any** app. When an admin files against an existing app, `payload.owner` is stamped with
 that **app's** registered owner (so the app owner is the one credited/notified), not the admin's
 email; for a new or unknown app the admin becomes the owner. A signed-in admin also sees every app
@@ -995,7 +995,7 @@ media query (`<pre>` excepted by name). 128 checks in total across the two pages
 
 When Google sign-in is configured, MasterBuilder persists one account per signed-in email in
 `masterbuilder_users`. Existing task/app owners are grandfathered as `normal`; the existing
-`lehoangphu@gmail.com` account is `admin`. Any other first-seen account is `demo` and may schedule
+`owner@example.com` account is `admin`. Any other first-seen account is `demo` and may schedule
 three lifetime tasks. The counter is not reduced when tasks are removed. A demo account at the limit
 receives `403 upgrade_required`, may submit one pending request, and an administrator can approve it
 to promote the account to `normal`. Bearer-token agent operations do not use account quotas. When
@@ -1969,8 +1969,8 @@ resources and moves between them by itself.
 
 | Role | Resource | Region | Subscription |
 | ---- | -------- | ------ | ------------ |
-| primary | `PhuAzureSpeech` (`AI-Hub`) | `centralus` | MSFT Employee 150 with limit |
-| backup | `SpeechCentralUS` (`AI_150NoLimit`) | `centralus` | 150 credit with pay, no limit |
+| primary | `primary-speech` (`your-resource-group`) | `centralus` | the primary subscription |
+| backup | `backup-speech` (`AI_150NoLimit`) | `centralus` | the backup subscription |
 
 **This is a repair, not a precaution.** The primary's subscription is disabled, so its `issueToken`
 answers **401** — measured, not assumed. Before the pool existed this app read `AZURE_SPEECH_KEY`
