@@ -192,7 +192,7 @@ function build(kind,part,body,group){
   const example=node("figure",""),image=node("img","");
   image.width=1788;image.height=1082;
   image.alt="Illustrative Microsoft Foundry deployment details.";
-  image.src=new URL("../images/foundry-deployment.svg",import.meta.url).href;
+  image.src=new URL("../images/foundry-deployment.webp",import.meta.url).href;
   example.append(image,node("figcaption","","Earlier deployment example: gpt-5.6-luna"));
   wrap.append(modelCard(),example);
  }else if(kind==="tokens"){
@@ -205,7 +205,7 @@ function build(kind,part,body,group){
    const image=node("img","");
    image.width=1688;image.height=908;
    image.alt="Illustrative model providers, including Microsoft Foundry.";
-   image.src=new URL("../images/copilot-model-providers.svg",import.meta.url).href;
+   image.src=new URL("../images/copilot-model-providers.webp",import.meta.url).href;
    wrap.append(node("p","v-harness-copy",body),image);
   }else{
    const steps=node("div","v-provider");steps.dataset.at="1";["Settings","Model providers","Microsoft Foundry","Endpoint + key"].forEach((text,i)=>{const pill=node("span","",text);pill.style.setProperty("--i",i);steps.append(pill);});wrap.append(steps);
